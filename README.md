@@ -76,7 +76,14 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     (Accept pre-focused, Back = reject), progress + Cancel. Verified
     phone-as-TV: QR screen renders, 256 MB PC→phone receive hash-identical
     into the SAF folder. Real-TV/emulator 5 GB gate still pending hardware.
-    mDNS / subnet sweep next.
+  - Discovery ladder complete (2026-12-11, parallel agents + integration
+    fixes): mDNS register/browse (`_easytransfer._tcp`) and UDP subnet
+    sweep (probe→unicast announce reply) in the engine; CLI `serve`
+    registers/browses mDNS, `send --sweep` finds a receiver with no `--to`;
+    Android discovery merges multicast+mDNS+sweep into one deduped peer
+    list (self/IPv6 filtered). Verified: PC logs phone via sweep+mDNS,
+    phone lists PC once by name, sweep-only send to phone hash-identical.
+    Next: P2 Windows GUI (Tauri; needs MSVC Build Tools on this machine).
 - [ ] P2 — Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

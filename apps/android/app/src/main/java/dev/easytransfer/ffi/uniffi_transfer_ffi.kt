@@ -773,6 +773,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once_gated(
     ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_sweep_peers(
+    ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_method_discoveryhandle_is_running(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_method_discoveryhandle_peers(
@@ -853,6 +855,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_once_gated(`dir`: RustBuffer.ByValue,`port`: Short,`handler`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_uniffi_transfer_ffi_fn_func_sweep_peers(`ownFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun ffi_uniffi_transfer_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_uniffi_transfer_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -987,7 +991,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_serve_once() and 0xFFFF) != 28686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_discovery() and 0xFFFF) != 42910) {
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_discovery() and 0xFFFF) != 61225) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send() and 0xFFFF) != 15193) {
@@ -997,6 +1001,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once_gated() and 0xFFFF) != 36381) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_sweep_peers() and 0xFFFF) != 6532) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_method_discoveryhandle_is_running() and 0xFFFF) != 15037) {
@@ -2559,7 +2566,9 @@ public object FfiConverterSequenceTypePrepareFile: FfiConverterRustBuffer<List<P
 
         /**
          * Start announcing ourselves as (`alias`, `device_type`) and listening
-         * for peers. `fingerprint` is our stable device id (self-filter key).
+         * for peers via multicast + mDNS browse (both feed [`DiscoveryHandle::peers`],
+         * deduped). Also registers ourselves on mDNS for the handle's lifetime.
+         * `fingerprint` is our stable device id (self-filter key).
          */ fun `startDiscovery`(`alias`: kotlin.String, `fingerprint`: kotlin.String, `deviceType`: kotlin.String): DiscoveryHandle {
             return FfiConverterTypeDiscoveryHandle.lift(
     uniffiRustCall() { _status ->
@@ -2620,6 +2629,22 @@ public object FfiConverterSequenceTypePrepareFile: FfiConverterRustBuffer<List<P
         FfiConverterString.lower(`dir`),
         FfiConverterUShort.lower(`port`),
         FfiConverterTypePrepareHandler.lower(`handler`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * One-shot subnet sweep (~1 s): probe every host on the local /24 and
+         * return peers that answered (excluding our own fingerprint).
+         * Blocking — call from a background thread.
+         */ fun `sweepPeers`(`ownFingerprint`: kotlin.String): List<PeerRecord> {
+            return FfiConverterSequenceTypePeerRecord.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_sweep_peers(
+    
+        
+        FfiConverterString.lower(`ownFingerprint`),_status)
 }
     )
     }

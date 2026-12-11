@@ -369,8 +369,44 @@ impl DiscoveryHandle {
     }
 }
 
+fn peer_record(peer: transfer_core::discovery::PeerInfo) -> PeerRecord {
+    PeerRecord {
+        ip: peer.ip,
+        alias: peer.announce.alias,
+        device_type: peer.announce.device_type,
+        port: peer.announce.port,
+        fingerprint: peer.announce.fingerprint,
+    }
+}
+
+fn push_peer(peers: &Arc<Mutex<Vec<PeerRecord>>>, record: PeerRecord) {
+    let mut list = peers.lock().unwrap();
+    // Dedup by fingerprint when present (one entry per device even if
+    // multicast/mDNS/sweep report different IPs for it), else ip+fp.
+    list.retain(|p| {
+        let same_device = if record.fingerprint.is_empty() {
+            p.ip == record.ip && p.fingerprint == record.fingerprint
+        } else {
+            p.fingerprint == record.fingerprint
+        };
+        !same_device
+    });
+    list.push(record);
+}
+
+fn peer_callback(
+    peers: Arc<Mutex<Vec<PeerRecord>>>,
+) -> Option<transfer_core::discovery::PeerCallback> {
+    Some(Arc::new(move |peer| {
+        let record = peer_record(peer);
+        push_peer(&peers, record);
+    }))
+}
+
 /// Start announcing ourselves as (`alias`, `device_type`) and listening
-/// for peers. `fingerprint` is our stable device id (self-filter key).
+/// for peers via multicast + mDNS browse (both feed [`DiscoveryHandle::peers`],
+/// deduped). Also registers ourselves on mDNS for the handle's lifetime.
+/// `fingerprint` is our stable device id (self-filter key).
 #[uniffi::export]
 pub fn start_discovery(
     alias: String,
@@ -385,22 +421,34 @@ pub fn start_discovery(
     let thread_running = running.clone();
     let thread_cancel = cancel.clone();
     std::thread::spawn(move || {
-        let cb_peers = thread_peers.clone();
-        let on_peer: Option<transfer_core::discovery::PeerCallback> =
-            Some(Arc::new(move |peer| {
-                let record = PeerRecord {
-                    ip: peer.ip,
-                    alias: peer.announce.alias,
-                    device_type: peer.announce.device_type,
-                    port: peer.announce.port,
-                    fingerprint: peer.announce.fingerprint,
-                };
-                let mut list = cb_peers.lock().unwrap();
-                // Engine reports first sightings only, but belt-and-braces:
-                // replace any stale entry for the same ip+fingerprint.
-                list.retain(|p| !(p.ip == record.ip && p.fingerprint == record.fingerprint));
-                list.push(record);
-            }));
+        // mDNS registration lives as long as this discovery thread.
+        let mdns_reg = transfer_core::discovery::mdns_register(
+            &alias,
+            &fingerprint,
+            &device_type,
+            transfer_core::protocol::DEFAULT_PORT,
+        )
+        .ok();
+        // mDNS browse on its own blocking thread, same peer list.
+        let mdns_peers = thread_peers.clone();
+        let mdns_cancel = thread_cancel.clone();
+        let own_fingerprint = fingerprint.clone();
+        std::thread::spawn(move || {
+            // mDNS browse also resolves our own service: filter self out
+            // (multicast loop already self-filters in the engine).
+            let cb_peers = mdns_peers;
+            let cb: Option<transfer_core::discovery::PeerCallback> =
+                Some(Arc::new(move |peer| {
+                    if peer.announce.fingerprint == own_fingerprint {
+                        return;
+                    }
+                    let record = peer_record(peer);
+                    push_peer(&cb_peers, record);
+                }));
+            let _ = transfer_core::discovery::mdns_browse_blocking(&mdns_cancel, &cb);
+        });
+
+        let on_peer = peer_callback(thread_peers.clone());
         if let Ok(rt) = runtime() {
             let _ = rt.block_on(transfer_core::discovery::discovery_loop(
                 alias,
@@ -410,6 +458,9 @@ pub fn start_discovery(
                 &on_peer,
             ));
         }
+        if let Some(reg) = mdns_reg {
+            reg.shutdown();
+        }
         thread_running.store(false, Ordering::SeqCst);
     });
 
@@ -418,4 +469,22 @@ pub fn start_discovery(
         running,
         cancel,
     })
+}
+
+/// One-shot subnet sweep (~1 s): probe every host on the local /24 and
+/// return peers that answered (excluding our own fingerprint).
+/// Blocking — call from a background thread.
+#[uniffi::export]
+pub fn sweep_peers(own_fingerprint: String) -> Vec<PeerRecord> {
+    let found: Arc<Mutex<Vec<PeerRecord>>> = Arc::new(Mutex::new(Vec::new()));
+    let cb = peer_callback(found.clone());
+    if let Ok(rt) = runtime() {
+        let _ = rt.block_on(transfer_core::discovery::sweep_subnet(
+            &new_cancel_token(),
+            &cb,
+            &own_fingerprint,
+        ));
+    }
+    let peers = found.lock().unwrap().clone();
+    peers
 }

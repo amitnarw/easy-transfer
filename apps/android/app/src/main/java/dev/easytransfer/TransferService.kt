@@ -18,6 +18,7 @@ import dev.easytransfer.ffi.DiscoveryHandle
 import dev.easytransfer.ffi.TransferHandle
 import dev.easytransfer.ffi.TransferSnapshot
 import dev.easytransfer.ffi.startDiscovery
+import dev.easytransfer.ffi.sweepPeers
 import dev.easytransfer.ffi.startSend
 import dev.easytransfer.ffi.startServeOnceGated
 import java.util.UUID
@@ -111,6 +112,10 @@ class TransferService : Service() {
 
     @Volatile
     private var discoveryHandle: DiscoveryHandle? = null
+
+    /** Peers found by the one-shot subnet sweep at discovery start. */
+    @Volatile
+    private var sweepExtra: List<PeerUi> = emptyList()
 
     private var multicastLock: WifiManager.MulticastLock? = null
 
@@ -319,11 +324,25 @@ class TransferService : Service() {
         notifyStatus()
         scope.launch {
             while (handle.isRunning()) {
-                val list = handle.peers().map {
+                val fromDiscovery = handle.peers().map {
                     PeerUi("${it.alias} (${it.deviceType})", "${it.ip}:${it.port}")
                 }
+                val list = (fromDiscovery + sweepExtra).distinctBy { it.address }
                 if (list != peers.value) peers.value = list
                 delay(1000)
+            }
+        }
+        // One-shot subnet sweep as multicast/mDNS fallback (merges into list).
+        scope.launch {
+            try {
+                val found = sweepPeers(deviceFingerprint())
+                if (found.isNotEmpty()) {
+                    sweepExtra = found.map {
+                        PeerUi("${it.alias} (${it.deviceType})", "${it.ip}:${it.port}")
+                    }
+                }
+            } catch (t: Throwable) {
+                // Sweep is best-effort; discovery continues regardless.
             }
         }
     }
@@ -334,6 +353,7 @@ class TransferService : Service() {
             runCatching { it.close() }
         }
         discoveryHandle = null
+        sweepExtra = emptyList()
         releaseMulticastLock()
         peers.value = emptyList()
     }

@@ -1,10 +1,11 @@
 //! Headless EasyTransfer CLI — the P0 gate vehicle (docs/12-roadmap.md).
 //!
 //!   easy-transfer serve [--dir DIR] [--port N] [--ip IP]
-//!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES]
+//!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep]
 //!   easy-transfer hash <FILE>
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use transfer_core::protocol::{CHUNK_SIZE, DEFAULT_PORT};
 
 fn usage() -> ! {
@@ -12,8 +13,10 @@ fn usage() -> ! {
         "EasyTransfer CLI (P0)\n\n\
          USAGE:\n  \
          easy-transfer serve [--dir DIR] [--port N] [--ip IP]\n  \
-         easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES]\n  \
+         easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep]\n  \
          easy-transfer hash <FILE>\n\n\
+         --sweep (send only, no value): if --to is absent, sweep the local\n\
+         subnet for a receiver and send to the first peer found.\n\
          Resume: kill serve mid-transfer, restart it, re-run send —\n\
          only missing chunks are re-sent. Verify speed vs `iperf3`."
     );
@@ -60,6 +63,27 @@ async fn main() -> anyhow::Result<()> {
                 )
                 .await;
             });
+            // mDNS registration + browsing alongside multicast. Both are
+            // best-effort: failures must never prevent serve() from running.
+            match transfer_core::discovery::mdns_register(&alias, &fingerprint, "desktop", port) {
+                Ok(reg) => {
+                    eprintln!("[easy-transfer] mDNS registered as {alias} on port {port}");
+                    // Keep reg alive for process lifetime: leak it via
+                    // mem::forget — the serve future runs to process end.
+                    std::mem::forget(reg);
+                }
+                Err(e) => {
+                    eprintln!("[easy-transfer] mDNS register failed (continuing): {e:#}")
+                }
+            }
+            let mdns_token = transfer_core::transfer::new_cancel_token();
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) =
+                    transfer_core::discovery::mdns_browse_blocking(&mdns_token, &None)
+                {
+                    eprintln!("[easy-transfer] mDNS browse failed (continuing): {e:#}");
+                }
+            });
             // QR pairing payload on stdout (logs stay on stderr so the QR
             // stays clean/scannable). Best-effort: never fail serve.
             let ip = ip_override.unwrap_or_else(transfer_core::discovery::local_ipv4);
@@ -96,19 +120,21 @@ async fn main() -> anyhow::Result<()> {
             transfer_core::transfer::serve(dir, port).await
         }
         "send" => {
-            let to = opt(&args, "--to").unwrap_or_else(|| {
-                eprintln!("error: --to IP:PORT is required\n");
-                usage();
-            });
             let chunk_size: u64 = opt(&args, "--chunk-size")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(CHUNK_SIZE);
             let mut files: Vec<PathBuf> = Vec::new();
+            let mut sweep = false;
             let mut i = 1;
             while i < args.len() {
                 let a = &args[i];
                 if a == "--to" || a == "--chunk-size" {
                     i += 2;
+                    continue;
+                }
+                if a == "--sweep" {
+                    sweep = true;
+                    i += 1;
                     continue;
                 }
                 if a.starts_with("--") {
@@ -122,6 +148,67 @@ async fn main() -> anyhow::Result<()> {
                 eprintln!("error: at least one FILE is required\n");
                 usage();
             }
+            // --to wins over --sweep; --to is only required when --sweep
+            // is absent.
+            let to = match opt(&args, "--to") {
+                Some(to) => to,
+                None if sweep => {
+                    let sweep_alias = std::env::var("COMPUTERNAME")
+                        .or_else(|_| std::env::var("HOSTNAME"))
+                        .unwrap_or_else(|_| "desktop".to_string());
+                    let sweep_fp =
+                        transfer_core::discovery::fingerprint_for(&sweep_alias, DEFAULT_PORT);
+                    let peers: Arc<Mutex<Vec<transfer_core::discovery::PeerInfo>>> =
+                        Arc::new(Mutex::new(Vec::new()));
+                    let peers_cb = Arc::clone(&peers);
+                    let on_peer: Option<transfer_core::discovery::PeerCallback> = Some(
+                        Arc::new(move |peer: transfer_core::discovery::PeerInfo| {
+                            eprintln!(
+                                "[easy-transfer] sweep found {} at {}:{}",
+                                peer.announce.alias, peer.ip, peer.announce.port
+                            );
+                            if let Ok(mut guard) = peers_cb.lock() {
+                                guard.push(peer);
+                            }
+                        }),
+                    );
+                    let cancel = transfer_core::transfer::new_cancel_token();
+                    if let Err(e) = transfer_core::discovery::sweep_subnet(
+                        &cancel,
+                        &on_peer,
+                        &sweep_fp,
+                    )
+                    .await
+                    {
+                        anyhow::bail!("subnet sweep failed: {e:#}");
+                    }
+                    drop(on_peer);
+                    let first = {
+                        let guard = peers
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("sweep peer list lock poisoned"))?;
+                        guard.first().cloned()
+                    };
+                    match first {
+                        Some(peer) => {
+                            eprintln!(
+                                "[easy-transfer] sweep using {} at {}:{}",
+                                peer.announce.alias, peer.ip, peer.announce.port
+                            );
+                            format!("{}:{}", peer.ip, peer.announce.port)
+                        }
+                        None => {
+                            anyhow::bail!(
+                                "sweep found no peers (is a receiver running with serve?)"
+                            );
+                        }
+                    }
+                }
+                None => {
+                    eprintln!("error: --to IP:PORT is required (or pass --sweep)\n");
+                    usage();
+                }
+            };
             let t0 = std::time::Instant::now();
             let alias = std::env::var("COMPUTERNAME")
                 .or_else(|_| std::env::var("HOSTNAME"))
