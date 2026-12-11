@@ -49,7 +49,7 @@
 
 Shells: Android (UniFFI + foreground service) ✅ implemented; desktop
 Tauri 🟡 first slice implemented 2026-12-11 (send/manual-peer,
-prompted receive+trust, hash; discovery picker + installer remain);
+prompted receive+trust, hash, discovery picker, tray, installers);
 signaling server is a `/health` placeholder; browser receiver is a
 static placeholder.
 

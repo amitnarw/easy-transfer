@@ -7,8 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{Emitter, Manager, State};
-use transfer_core::discovery::{fingerprint_for, local_ipv4, QrPayload};
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, State, WindowEvent};
+use transfer_core::discovery::{fingerprint_for, local_ipv4, PeerCallback, PeerInfo, QrPayload};
 use transfer_core::protocol::{CHUNK_SIZE, DEFAULT_PORT};
 use transfer_core::transfer::{
     new_cancel_token, CancelToken, PrepareCallback, PrepareRequest as EnginePrepareRequest,
@@ -63,6 +66,42 @@ struct LogEvent {
 
 fn emit_log(app: &tauri::AppHandle, message: impl Into<String>) {
     let _ = app.emit("transfer-log", LogEvent { message: message.into() });
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PeerFoundEvent {
+    alias: String,
+    device_type: String,
+    ip: String,
+    port: u16,
+    fingerprint: String,
+    // Exactly one of "multicast" | "mDNS" | "sweep".
+    via: String,
+}
+
+/// Engine peer callback → `peer-found` events. Mirrors the FFI peer
+/// mapping (`peer.announce.*` + `peer.ip`); the engine already
+/// self-filters in `discovery_loop`/`sweep_subnet`, and mDNS browse
+/// does not, so filter our own fingerprint here uniformly.
+fn make_peer_callback(
+    app: tauri::AppHandle,
+    own_fingerprint: String,
+    via: &'static str,
+) -> Option<PeerCallback> {
+    Some(Arc::new(move |peer: PeerInfo| {
+        if !own_fingerprint.is_empty() && peer.announce.fingerprint == own_fingerprint {
+            return;
+        }
+        let event = PeerFoundEvent {
+            alias: peer.announce.alias.clone(),
+            device_type: peer.announce.device_type.clone(),
+            ip: peer.ip.clone(),
+            port: peer.announce.port,
+            fingerprint: peer.announce.fingerprint.clone(),
+            via: via.to_string(),
+        };
+        let _ = app.emit("peer-found", event);
+    }))
 }
 
 // ---------- shared state ----------
@@ -703,6 +742,150 @@ async fn stop_serve(state: State<'_, AppState>, id: String) -> Result<(), String
     cancel_by_id(&state.shared(), &id)
 }
 
+// ---------- discovery (multicast + mDNS browse/register, subnet sweep) ----------
+
+#[tauri::command]
+async fn start_discovery(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    alias: String,
+    fingerprint: String,
+) -> Result<String, String> {
+    let alias = alias.trim().to_string();
+    let fingerprint = if fingerprint.trim().is_empty() {
+        fingerprint_for(&alias, DEFAULT_PORT)
+    } else {
+        fingerprint.trim().to_string()
+    };
+
+    let shared = state.shared();
+    let id = next_id(&shared, "disc");
+    let cancel = new_cancel_token();
+    lock(&shared.transfers).insert(id.clone(), cancel.clone());
+
+    emit_log(&app, format!("[easy-transfer] discovery started as {alias}"));
+
+    // (a) Multicast announce/listen; peers emit "peer-found" (via "multicast").
+    let discovery_cancel = cancel.clone();
+    let discovery_app = app.clone();
+    let discovery_alias = alias.clone();
+    let discovery_fingerprint = fingerprint.clone();
+    let on_peer = make_peer_callback(app.clone(), fingerprint.clone(), "multicast");
+    let _ = tauri::async_runtime::spawn(async move {
+        let result = transfer_core::discovery::discovery_loop(
+            discovery_alias,
+            discovery_fingerprint,
+            "desktop".to_string(),
+            &discovery_cancel,
+            &on_peer,
+        )
+        .await;
+        if let Err(e) = result {
+            if !discovery_cancel.load(Ordering::SeqCst) {
+                emit_log(
+                    &discovery_app,
+                    format!("[easy-transfer] discovery ended: {e:#}"),
+                );
+            }
+        }
+    });
+
+    // (b)+(c) mDNS register + browse on a blocking thread. The engine
+    // `mdns_browse_blocking` has no duration parameter: it loops
+    // internally until cancelled, so a single call blocks for the
+    // session; the surrounding loop only retries (~2 s cadence) if it
+    // returns/errors while not cancelled. The registration handle is
+    // created and held alive in this same task for the whole session
+    // (mirroring CLI serve / FFI discovery lifetimes) and shut down
+    // when the cancel token is set. Register/browse failures are
+    // log-only and never fail the command.
+    let mdns_cancel = cancel.clone();
+    let mdns_app = app.clone();
+    let mdns_alias = alias.clone();
+    let mdns_fingerprint = fingerprint.clone();
+    let mdns_on_peer = make_peer_callback(app.clone(), fingerprint.clone(), "mDNS");
+    let _ = tokio::task::spawn_blocking(move || {
+        let registration = match transfer_core::discovery::mdns_register(
+            &mdns_alias,
+            &mdns_fingerprint,
+            "desktop",
+            DEFAULT_PORT,
+        ) {
+            Ok(reg) => {
+                emit_log(
+                    &mdns_app,
+                    format!(
+                        "[easy-transfer] mDNS registered as {mdns_alias} on port {DEFAULT_PORT}"
+                    ),
+                );
+                Some(reg)
+            }
+            Err(e) => {
+                emit_log(
+                    &mdns_app,
+                    format!("[easy-transfer] mDNS register failed (continuing): {e:#}"),
+                );
+                None
+            }
+        };
+        while !mdns_cancel.load(Ordering::SeqCst) {
+            match transfer_core::discovery::mdns_browse_blocking(&mdns_cancel, &mdns_on_peer) {
+                Ok(()) => {}
+                Err(e) => {
+                    if mdns_cancel.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    emit_log(
+                        &mdns_app,
+                        format!("[easy-transfer] mDNS browse failed (continuing): {e:#}"),
+                    );
+                }
+            }
+            if mdns_cancel.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        if let Some(reg) = registration {
+            reg.shutdown();
+        }
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+async fn stop_discovery(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let shared = state.shared();
+    let token = lock(&shared.transfers)
+        .remove(&id)
+        .ok_or_else(|| format!("unknown discovery id: {id}"))?;
+    token.store(true, Ordering::SeqCst);
+    emit_log(&app, "[easy-transfer] discovery stopped");
+    Ok(())
+}
+
+#[tauri::command]
+async fn sweep_now(app: tauri::AppHandle, fingerprint: String) -> Result<usize, String> {
+    let own_fingerprint = fingerprint.trim().to_string();
+    let on_peer = make_peer_callback(app.clone(), own_fingerprint.clone(), "sweep");
+    let cancel = new_cancel_token();
+    emit_log(&app, "[easy-transfer] sweeping subnet for peers");
+    // `sweep_subnet` is async (~800 ms collect), so awaiting it here is
+    // the non-blocking equivalent of a spawn_blocking wrapper.
+    let count = transfer_core::discovery::sweep_subnet(&cancel, &on_peer, &own_fingerprint)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    emit_log(
+        &app,
+        format!("[easy-transfer] subnet sweep found {count} peer(s)"),
+    );
+    Ok(count)
+}
+
 #[tauri::command]
 async fn respond_prepare(
     app: tauri::AppHandle,
@@ -743,6 +926,53 @@ fn main() {
                 let state = app.state::<AppState>();
                 *lock(&state.0.config_dir) = Some(config_dir);
             }
+
+            // System tray: right-click menu; left-click shows the window.
+            let show_item = MenuItem::with_id(app, "show", "Show EasyTransfer", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+            let _tray = TrayIconBuilder::new()
+                .icon(Image::from_bytes(include_bytes!("../icons/icon.png"))?)
+                .menu(&menu)
+                .tooltip("EasyTransfer")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+
+            // Close-to-tray: hide instead of quitting; tray "Quit"
+            // (`app.exit(0)`) bypasses this and still exits.
+            if let Some(window) = app.get_webview_window("main") {
+                let window_for_close = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = window_for_close.hide();
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -752,6 +982,9 @@ fn main() {
             cancel_transfer,
             start_serve,
             stop_serve,
+            start_discovery,
+            stop_discovery,
+            sweep_now,
             respond_prepare
         ])
         .run(tauri::generate_context!())

@@ -3,8 +3,8 @@
 > **Implementation status (2026-12-11):** Decision below stands, but read
 > the matrix/version notes against reality: Android-phone, desktop-GUI
 > (first slice, 2026-12-11), and Rust-engine paths are proven. TV is
-> plain Compose (no `tv-material`); Windows GUI discovery picker and
-> installer bundling remain, and
+> plain Compose (no `tv-material`); Windows GUI (discovery, tray,
+> installers) shipped 2026-12-11, and
 > several "pinned" versions were researched, not adopted — see corrections
 > inline.
 
@@ -27,7 +27,7 @@
 | RN + Expo | RN | JS bridge | tvos fork (lags releases) | Electron only; no RN-Windows WebRTC | ❌ base64 data-path tax |
 | Flutter + Dart | Flutter | Dart | community-grade | Flutter desktop | prototype only |
 | KMP + Compose (Kotlin engine) | Compose | JVM/ART | ✅ `androidx.tv:tv-material` | Compose Desktop ~120 MB | excellent, but user picked Tauri |
-| **Rust engine + Compose UI + Tauri/React UI** | Compose + React | **Rust (once)** | ✅ first-party TV | ✅ ~5–10 MB | ✅ **chosen — but status (2026-12-11): TV is plain Compose/Material3, NO `androidx.tv`; Windows GUI first slice shipped 2026-12-11 (MSVC Build Tools installed; installer bundling pending); ~5–10 MB binary parity claim still unproven (raw exe ~10.3 MB before bundling). Android-phone + desktop + Rust engine proven.** |
+| **Rust engine + Compose UI + Tauri/React UI** | Compose + React | **Rust (once)** | ✅ first-party TV | ✅ ~5–10 MB | ✅ **chosen — but status (2026-12-11): TV is plain Compose/Material3, NO `androidx.tv`; Windows GUI shipped 2026-12-11 (MSVC Build Tools installed; NSIS+MSI bundles built and silent-install tested); ~5–10 MB binary parity claim still unproven (raw exe ~10.3 MB, NSIS setup 2.6 MB). Android-phone + desktop + Rust engine proven.** |
 | Rust + 3 native UIs | Compose/SwiftUI/React | Rust | ✅ | ✅ | most work, no benefit |
 | Two engines (Kotlin+Rust) | Compose + React | 2× | ✅ | ✅ | +40% work, divergence risk |
 

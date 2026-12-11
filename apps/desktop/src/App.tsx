@@ -46,6 +46,15 @@ interface ServeStarted {
   qr: string;
 }
 
+interface PeerFound {
+  alias: string;
+  device_type: string;
+  ip: string;
+  port: number;
+  fingerprint: string;
+  via: string;
+}
+
 function generateFingerprint(): string {
   const cryptoObj = globalThis.crypto as Crypto | undefined;
   if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
@@ -109,6 +118,11 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+function peerKey(p: PeerFound): string {
+  const fp = typeof p.fingerprint === "string" ? p.fingerprint.trim() : "";
+  return fp.length > 0 ? fp : `${p.ip}:${p.port}`;
+}
+
 export default function App() {
   const [version, setVersion] = useState<string>("…");
   const [alias, setAlias] = useState<string>(loadInitialAlias);
@@ -127,6 +141,10 @@ export default function App() {
 
   const [hashPath, setHashPath] = useState<string>("");
   const [hashResult, setHashResult] = useState<string>("");
+
+  const [discoveryId, setDiscoveryId] = useState<string | null>(null);
+  const [sweeping, setSweeping] = useState<boolean>(false);
+  const [peers, setPeers] = useState<PeerFound[]>([]);
 
   const [prepareQueue, setPrepareQueue] = useState<PrepareRequest[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
@@ -203,6 +221,34 @@ export default function App() {
         else unlisteners.push(un3);
       } catch (e) {
         if (!disposed) appendLogRef.current(`listen transfer-log failed: ${errText(e)}`);
+      }
+
+      try {
+        const un4 = await listen<PeerFound>("peer-found", (event) => {
+          if (disposed) return;
+          const p = event.payload;
+          if (!p || typeof p.ip !== "string" || p.ip.length === 0) return;
+          const found: PeerFound = {
+            alias: typeof p.alias === "string" ? p.alias : "",
+            device_type: typeof p.device_type === "string" ? p.device_type : "",
+            ip: p.ip,
+            port: typeof p.port === "number" ? p.port : Number(p.port ?? 0),
+            fingerprint: typeof p.fingerprint === "string" ? p.fingerprint : "",
+            via: typeof p.via === "string" && p.via.length > 0 ? p.via : "unknown",
+          };
+          const key = peerKey(found);
+          setPeers((prev) => {
+            const idx = prev.findIndex((existing) => peerKey(existing) === key);
+            if (idx === -1) return [...prev, found];
+            const next = [...prev];
+            next[idx] = found;
+            return next;
+          });
+        });
+        if (disposed) un4();
+        else unlisteners.push(un4);
+      } catch (e) {
+        if (!disposed) appendLogRef.current(`listen peer-found failed: ${errText(e)}`);
       }
     };
 
@@ -374,6 +420,50 @@ export default function App() {
     }
   };
 
+  const startDiscovery = async () => {
+    if (discoveryId !== null) return;
+    clearStatus();
+    try {
+      const id = await invoke<string>("start_discovery", { alias, fingerprint });
+      setDiscoveryId(id);
+      appendLog(`Discovery started (${id})`);
+    } catch (e) {
+      fail("start_discovery failed", e);
+    }
+  };
+
+  const stopDiscovery = async () => {
+    if (!discoveryId) return;
+    clearStatus();
+    try {
+      await invoke<void>("stop_discovery", { id: discoveryId });
+      appendLog(`Discovery stopped (${discoveryId})`);
+      setDiscoveryId(null);
+    } catch (e) {
+      fail("stop_discovery failed", e);
+    }
+  };
+
+  const sweepNow = async () => {
+    if (sweeping) return;
+    clearStatus();
+    setSweeping(true);
+    try {
+      const count = await invoke<number>("sweep_now", { fingerprint });
+      appendLog(`sweep found ${count} peer(s)`);
+    } catch (e) {
+      fail("sweep_now failed", e);
+    } finally {
+      setSweeping(false);
+    }
+  };
+
+  const selectPeer = (found: PeerFound) => {
+    clearStatus();
+    setPeer(`${found.ip}:${found.port}`);
+    appendLog(`peer selected: ${found.alias} at ${found.ip}:${found.port}`);
+  };
+
   const pickHashFile = async () => {
     clearStatus();
     setHashResult("");
@@ -460,6 +550,53 @@ export default function App() {
             New
           </button>
         </div>
+      </section>
+
+      <section className="card">
+        <h2>Discover</h2>
+        <div className="row">
+          <button
+            type="button"
+            onClick={() => void startDiscovery()}
+            disabled={discoveryId !== null}
+          >
+            Start discovery
+          </button>
+          <button
+            type="button"
+            onClick={() => void stopDiscovery()}
+            disabled={discoveryId === null}
+          >
+            Stop discovery
+          </button>
+          <button type="button" onClick={() => void sweepNow()} disabled={sweeping}>
+            Sweep now
+          </button>
+          <button type="button" onClick={() => setPeers([])} disabled={peers.length === 0}>
+            Clear
+          </button>
+        </div>
+        <p className="discovery-status">
+          {discoveryId ? `Discovery: listening (${discoveryId})` : "Discovery: off"}
+        </p>
+        {peers.length === 0 ? (
+          <p className="hint">No peers yet — start discovery (peers on the same LAN appear here)</p>
+        ) : (
+          <ul className="peer-list">
+            {peers.map((found) => (
+              <li key={peerKey(found)}>
+                <button
+                  type="button"
+                  className="peer-row"
+                  title="Use as peer"
+                  onClick={() => selectPeer(found)}
+                >
+                  {`${found.alias} (${found.device_type}) · ${found.ip}:${found.port} · ${found.via}`}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="card">

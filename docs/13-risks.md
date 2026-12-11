@@ -59,7 +59,7 @@
 16. **Tauri/desktop build blocked.** ~~P2 Windows GUI build is blocked on
     MSVC Build Tools on the dev machine.~~ **Retired 2026-12-11:** minimal
     MSVC Build Tools installed (VS 18 BuildTools); desktop app builds and
-    runs via `tauri build` (installer bundling still pending).
+    runs via `tauri build` (NSIS/MSI bundles built, silent-install tested).
 17. **Per-chunk persist + double-hash costs.** Bitmap save/flush +
     file reopen per 4 MiB chunk, sender whole-file hash pre-pass +
     per-chunk re-read/re-hash, receiver per-chunk alloc/hash/flush +

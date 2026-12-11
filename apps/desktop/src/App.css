@@ -277,3 +277,39 @@ button.danger {
   margin-top: 16px;
   margin-bottom: 0;
 }
+
+.discovery-status {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #c9d1d9;
+}
+
+.peer-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.peer-list li {
+  margin-bottom: 6px;
+}
+
+.peer-list li:last-child {
+  margin-bottom: 0;
+}
+
+.peer-row {
+  width: 100%;
+  text-align: left;
+  background: #12151a;
+  border: 1px solid #3a434f;
+  color: #e8eaed;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+}
+
+.peer-row:hover:not(:disabled) {
+  background: #232a35;
+  border-color: #2b6cb0;
+}

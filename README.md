@@ -99,9 +99,16 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     directions hash-identical, prompt accept/trust/auto-accept/reject
     exercised — incl. fixing a prepare-bridge deadlock (std mpsc
     instead of tokio-oneshot forwarder task).
-    Remaining P2: GUI discovery peer picker + mDNS browse, installer.
-    Next: finish P2 remainder, then P3 WAN.
-- [ ] P2 - Windows GUI (Tauri)
+  - P2 remainder complete (2026-12-11, parallel agents): GUI discovery
+    (multicast + mDNS register/browse + one-shot sweep, deduped peer
+    picker with click-to-fill), tray icon with close-to-tray and
+    Quit/Show menu, full `tauri build` bundles — NSIS setup (2.63 MB)
+    + MSI (3.97 MB), silent install→launch→uninstall verified.
+    Discovery→send to phone hash-identical; tray cycle verified
+    (close hides, click restores, Quit exits). P2 phase done except
+    polish (code signing, Explorer shell integration).
+    Next: P3 WAN (signaling + TURN + SPAKE2 pairing, per roadmap).
+- [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode
 - [ ] P5 — iOS (Compose Multiplatform)

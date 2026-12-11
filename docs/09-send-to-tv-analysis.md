@@ -49,5 +49,5 @@ LocalSend-v2 interop (SFTTV peers remain siloed — acceptable).
 - Resume — ✅ delivered (own protocol, Android/CLI; bitmap + BLAKE3).
 - Folder transfer — ❌ flattened/not implemented.
 - WAN fallback — ❌ placeholder (signaling crate only; P3).
-- Windows PC→TV — ❌ GUI first slice shipped 2026-12-11 (manual peer; TV-specific UX and installer remain).
+- Windows PC→TV — 🟡 GUI shipped 2026-12-11 (manual + discovered peers, installers; TV-specific UX remains).
 - LocalSend-v2 interop — ❌ none. (SFTTV interop also none — see port/protocol note above.)
