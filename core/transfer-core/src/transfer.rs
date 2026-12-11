@@ -233,6 +233,18 @@ pub async fn serve(dir: PathBuf, port: u16) -> anyhow::Result<()> {
     }
 }
 
+/// Like [`serve`], but handle exactly one connection, then return.
+/// Lets embedders (Android foreground service) loop themselves and
+/// react after each completed/interrupted transfer (save-to-SAF, notify).
+pub async fn serve_once(dir: PathBuf, port: u16) -> anyhow::Result<()> {
+    tokio::fs::create_dir_all(&dir).await?;
+    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    eprintln!("[easy-transfer] listening (once) on 0.0.0.0:{port}  save-dir={}", dir.display());
+    let (stream, peer) = listener.accept().await?;
+    eprintln!("[easy-transfer] connection from {peer}");
+    handle_conn(stream, dir).await
+}
+
 // ---------- client ----------
 
 #[derive(Debug, Default)]

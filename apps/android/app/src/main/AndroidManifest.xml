@@ -28,8 +28,12 @@
             </intent-filter>
         </activity>
 
-        <!-- TODO(P1): TransferService (foregroundServiceType="dataSync")
-             hosting transfer-core via UniFFI; MulticastLock held while
-             discovering/receiving. -->
+        <!-- Hosts transfer-core via UniFFI so transfers survive
+             backgrounding/screen-off (wake + Wi-Fi locks inside).
+             TODO(P1): MulticastLock while discovering. -->
+        <service
+            android:name=".TransferService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
     </application>
 </manifest>

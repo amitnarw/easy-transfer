@@ -18,7 +18,27 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
       resume works — 512 MB file killed mid-transfer, resumed with
       25/128 chunks skipped, BLAKE3 hash identical both ends.
 - [ ] **P0 gate (real LAN):** ≥85% of `iperf3`, 20 GB file, two machines
+  - Provisional (2026-12-11, single machine, loopback): 10 GB two-process
+    transfer interrupted mid-flight (~2.4 GB sent, server restart), resume
+    skipped 622/2560 chunks, final BLAKE3 identical both ends. Sender-reported
+    40.2 MB/s including whole-file hash pre-pass — same-disk loopback, **not**
+    an `iperf3` ratio. Real-LAN gate still pending a second device.
 - [ ] P1 — Android + Android TV (Compose + `androidx.tv`)
+  - Started (2026-12-11): UniFFI 0.33 surface in `core/transfer-ffi`
+    (`send_files` / `serve` / `hash_file` / `engine_version`, blocking
+    coarse-grained calls), Kotlin bindings generated into
+    `apps/android/.../dev/easytransfer/ffi/`, and `arm64-v8a`
+    `libuniffi_transfer_ffi.so` builds via `cargo-ndk` (verified ELF64/AArch64,
+    symbols exported). Android Gradle scaffold + minimal UI next.
+  - Minimal phone slice works (2026-12-11): APK installed via wireless ADB,
+    native engine loads on device (`engineVersion=0.1.0`); phone→PC CLI
+    16 MB and PC CLI→phone 3 MB over Wi-Fi, BLAKE3 identical both directions.
+    Receive currently lands in app files dir (SAF save folder, foreground
+    service, discovery, TV layout still to come).
+  - Engine now hosted in `TransferService` (`dataSync` foreground service +
+    wake/Wi-Fi locks; `serve_once` engine API added so the service loops
+    per completed transfer): PC→phone receive verified with screen off /
+    dozing (2026-12-11, hash match). SAF save folder next.
 - [ ] P2 — Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

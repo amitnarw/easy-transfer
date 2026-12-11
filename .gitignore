@@ -9,6 +9,8 @@ node_modules/
 dist/
 .gradle/
 build/
+# Built by cargo-ndk into jniLibs (regenerate, don't commit binaries)
+apps/android/app/src/main/jniLibs/
 *.apk
 *.aab
 local.properties

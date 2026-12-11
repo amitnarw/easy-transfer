@@ -6,10 +6,13 @@ license.workspace = true
 description = "UniFFI surface exposing transfer-core to Kotlin (Android/TV, later iOS)"
 
 [lib]
+# `uniffi_<namespace>` name: the generated Kotlin bindings load
+# libuniffi_transfer_ffi.so, so the cdylib must use this exact name.
+name = "uniffi_transfer_ffi"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-# P1: uniffi = "0.33" — generated Kotlin bindings via cargo-ndk/OxiKT.
-# Kept dependency-free until the Android shell lands so the P0 workspace
-# builds anywhere with just a stock Rust toolchain.
+uniffi = { version = "0.33.0", features = ["cli"] }
+anyhow.workspace = true
+tokio.workspace = true
 transfer-core = { path = "../transfer-core" }
