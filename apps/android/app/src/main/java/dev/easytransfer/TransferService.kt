@@ -148,7 +148,7 @@ class TransferService : Service() {
                         val outcome = pollHandle(handle, "Sending")
                         currentHandle = null
                         runCatching { handle.close() }
-                        status.value = outcome
+                        status.value = outcome.removePrefix("ok: ")
                     } catch (t: Throwable) {
                         status.value = "Send failed: ${t.message}"
                     }

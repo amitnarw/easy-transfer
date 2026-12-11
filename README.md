@@ -60,7 +60,11 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     notification Accept/Reject actions, with persisted trusted-device
     fingerprints for auto-accept. Verified on device: reject (clean error,
     no partial), accept+trust (fingerprint persisted), then auto-accept
-    with no prompt. QR pairing / mDNS / subnet sweep next.
+    with no prompt.
+  - Share-sheet send done (2026-12-11): `ACTION_SEND` target copies the
+    shared file to cache, shows its BLAKE3, and queues a service send
+    (verified end-to-end via ADB intent + FileProvider, hash match).
+    QR pairing / mDNS / subnet sweep next.
 - [ ] P2 — Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

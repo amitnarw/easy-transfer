@@ -175,6 +175,22 @@ private fun EasyTransferScreen() {
         }
     }
 
+    // Share-sheet entry: ACTION_SEND with EXTRA_STREAM (single file).
+    // Standard launch mode -> each share opens a fresh instance whose
+    // LaunchedEffect consumes the intent exactly once.
+    LaunchedEffect(Unit) {
+        val uri = (context as? ComponentActivity)?.intent?.let { sharedStreamUri(it) }
+        if (uri != null) {
+            prepareAndQueueSend(
+                work = {
+                    withContext(Dispatchers.IO) { copyPicked(context, uri) }
+                        .also { log("shared ${it.name} (${it.length()} bytes)") }
+                },
+                label = "shared"
+            )
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             prepareAndQueueSend(
@@ -346,6 +362,16 @@ private fun EasyTransferScreen() {
                 }
             }
         )
+    }
+}
+
+private fun sharedStreamUri(intent: Intent?): Uri? {
+    if (intent?.action != Intent.ACTION_SEND) return null
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
     }
 }
 
