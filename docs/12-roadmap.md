@@ -15,7 +15,7 @@
 |---|---|---|
 | P0 | Spike done; gate **provisional** | Loopback 10 GB kill→resume→hash match (2026-12-11). Real-LAN ≥85% `iperf3` / 20 GB / two machines still open (no second computer available; phone↔PC Wi-Fi verified at ≤1 GB). |
 | P1 | Largely implemented (phone) | UniFFI, Compose UI, SAF, share sheet, FGS, QR, discovery (multicast+mDNS+sweep), confirmation prompt + trust, progress/cancel, TV-landscape activity (phone-as-TV). Remaining gate items: phone→CLI 10 GB run; TV 5 GB on real TV/emulator (needs x86_64 `.so` + TV image for emulator). |
-| P2 | Not started | Scaffold only. Blocker: MSVC Build Tools not installed on dev machine (Tauri requires MSVC; install ~3–4 GB minimal components, then per-dir `stable-x86_64-pc-windows-msvc` override). |
+| P2 | First slice done (2026-12-11) | MSVC Build Tools installed (VS 18 BuildTools; VC x64 + Windows 11 SDK 26100 + UCRT SDK); Tauri 2 app via per-dir `stable-x86_64-pc-windows-msvc` override in `apps/desktop` — manual-peer send, prompted/trusted receive, hash, QR payload; phone↔GUI hash-verified both directions. Remaining: GUI discovery peer picker + mDNS browse, bundled installer, tray. |
 | P3–P5 | Not started | Signaling server is a `/health` placeholder; browser receiver is a static placeholder; iOS untouched. |
 
 Living checklist: root `README.md` Status section (updated per increment).

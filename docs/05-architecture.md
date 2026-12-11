@@ -48,7 +48,8 @@
 | `store` | On-disk bitmap persistence, partial-file management, history DB | 🟡 bitmap sidecar + partials (persist per chunk); ❌ history DB |
 
 Shells: Android (UniFFI + foreground service) ✅ implemented; desktop
-Tauri ⏳ scaffold only (needs MSVC Build Tools on the dev machine);
+Tauri 🟡 first slice implemented 2026-12-11 (send/manual-peer,
+prompted receive+trust, hash; discovery picker + installer remain);
 signaling server is a `/health` placeholder; browser receiver is a
 static placeholder.
 

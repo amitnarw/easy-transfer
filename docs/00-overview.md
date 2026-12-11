@@ -77,6 +77,10 @@ checklist (this file is the stable thesis; README tracks execution).
   send, receive-confirmation prompt with trusted devices, progress +
   cancel, and a TV-landscape activity (phone-as-TV verified; real-TV /
   emulator 5 GB gate pending hardware).
-- **Next:** P2 Windows GUI (Tauri) once MSVC Build Tools are installed on
-  the dev machine; remaining P1 gates are the 10 GB phone→CLI run and
+- **P2 first slice done (2026-12-11):** MSVC Build Tools installed; Tauri
+  desktop GUI (manual-peer send, prompted receive with trust, hash)
+  verified phone↔GUI both directions. Remaining P2: GUI discovery
+  picker, installer bundle.
+- **Next:** finish P2 remainder, then P3 WAN. Open gates unchanged:
+  real-LAN P0 gate (needs a second computer), 10 GB phone→CLI run,
   real-TV validation. See `12-roadmap.md`.

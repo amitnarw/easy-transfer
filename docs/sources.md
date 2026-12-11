@@ -70,7 +70,8 @@ zxing + play-services-code-scanner (Android). Researched, **not used**:
 Gobley/OxiKT, `quinn`, `rustls`.
 
 [^1]: Tauri 2.13 / CMP 1.13 were cited as current at research time.
-Desktop scaffold is unbuilt (MSVC Build Tools blocker on this machine,
-P2); Android uses Compose BOM 2024.10.01, not CMP.
+Desktop was unbuilt at research time (MSVC blocker then; first GUI slice
+built 2026-12-11 after installing MSVC Build Tools); Android uses
+Compose BOM 2024.10.01, not CMP.
 
 *All pricing/limits re-verify at implementation time — free tiers change.*

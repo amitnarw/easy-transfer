@@ -89,7 +89,18 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     LocalSend interop/TLS yet, unauthenticated fingerprints, per-chunk
     bitmap cost, plain-Compose TV, measured ~40 MB/s loopback / ~20 MB/s
     Wi-Fi, real-LAN + real-TV gates still open).
-    Next: P2 Windows GUI (Tauri; needs MSVC Build Tools on this machine).
+  - P2 first slice complete (2026-12-11, parallel agents + MSVC): minimal
+    MSVC Build Tools installed (VS 18 BuildTools, VC x64 tools + Windows
+    11 SDK 26100 + UCRT SDK) and rustup `stable-x86_64-pc-windows-msvc`
+    toolchain dir-override set in `apps/desktop`. Tauri 2 + React GUI:
+    manual-peer send (file picker, progress/cancel), receive with
+    discovery announce + prepare prompt (trust/auto-accept, 120 s
+    timeout), BLAKE3 hash, QR payload display. Verified on device both
+    directions hash-identical, prompt accept/trust/auto-accept/reject
+    exercised — incl. fixing a prepare-bridge deadlock (std mpsc
+    instead of tokio-oneshot forwarder task).
+    Remaining P2: GUI discovery peer picker + mDNS browse, installer.
+    Next: finish P2 remainder, then P3 WAN.
 - [ ] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

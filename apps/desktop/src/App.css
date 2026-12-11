@@ -1,0 +1,279 @@
+:root {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #15181d;
+  color: #e8eaed;
+}
+
+.app {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.subtitle {
+  margin: 6px 0 0;
+  color: #9aa3ad;
+}
+
+.version {
+  margin: 8px 0 0;
+  color: #9aa3ad;
+  white-space: nowrap;
+}
+
+.card {
+  background: #1e232b;
+  border: 1px solid #323a45;
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin-top: 16px;
+}
+
+.card h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.row label {
+  min-width: 92px;
+  color: #9aa3ad;
+  font-size: 14px;
+}
+
+input[type="text"],
+input[type="number"] {
+  flex: 1;
+  min-width: 180px;
+  background: #12151a;
+  color: #e8eaed;
+  border: 1px solid #3a434f;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 14px;
+}
+
+input[type="number"] {
+  flex: 0 0 140px;
+}
+
+button {
+  background: #2b6cb0;
+  color: #fff;
+  border: 1px solid #2b6cb0;
+  border-radius: 6px;
+  padding: 7px 14px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #2c5282;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.danger {
+  background: #742a2a;
+  border-color: #742a2a;
+}
+
+.muted,
+.hint {
+  color: #9aa3ad;
+  font-size: 13px;
+}
+
+.status-line {
+  background: #3d2b12;
+  border: 1px solid #7b5e24;
+  color: #ffd479;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-top: 16px;
+}
+
+.file-list {
+  list-style: none;
+  margin: 8px 0 12px;
+  padding: 0;
+}
+
+.file-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid #2a313b;
+  font-size: 13px;
+}
+
+.file-list li:last-child {
+  border-bottom: none;
+}
+
+.file-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.file-path {
+  flex: 1;
+  color: #9aa3ad;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+
+.file-size {
+  color: #9aa3ad;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.file-list button {
+  background: transparent;
+  border: none;
+  color: #e57373;
+  padding: 2px 8px;
+  font-size: 16px;
+}
+
+.progress-track {
+  height: 12px;
+  background: #12151a;
+  border: 1px solid #3a434f;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.progress-fill {
+  height: 100%;
+  background: #48bb78;
+  transition: width 0.2s ease;
+}
+
+.progress-text {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #c9d1d9;
+}
+
+.qr-pre {
+  background: #12151a;
+  border: 1px solid #3a434f;
+  border-radius: 8px;
+  padding: 12px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.hash-result {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  word-break: break-all;
+  margin: 6px 0 0;
+}
+
+.log-panel {
+  background: #12151a;
+  border: 1px solid #323a45;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+
+.modal-card {
+  background: #1e232b;
+  border: 1px solid #4a5568;
+  border-radius: 12px;
+  padding: 22px 24px;
+  width: min(520px, calc(100vw - 48px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+}
+
+.modal-card h2 {
+  margin-top: 0;
+}
+
+.prepare-meta {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 6px 12px;
+  font-size: 14px;
+  margin: 12px 0;
+}
+
+.prepare-meta dt {
+  color: #9aa3ad;
+}
+
+.prepare-meta dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modal-actions {
+  margin-top: 16px;
+  margin-bottom: 0;
+}

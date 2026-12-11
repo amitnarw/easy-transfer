@@ -1,23 +1,661 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import "./App.css";
 
-// Placeholder shell (P2). The Rust engine (transfer-core) is linked
-// in-process via Tauri commands; this UI only renders snapshots and
-// sends intents — never bytes. See docs/05-architecture.md.
+// EasyTransfer UI. Only paths and intents cross the JS/Rust boundary —
+// bytes are never handled here. Commands/events are the P2 backend
+// contract implemented by the Rust engine (transfer-core).
+
+const ALIAS_KEY = "easy-transfer.alias";
+const FINGERPRINT_KEY = "easy-transfer.fingerprint";
+const LOG_CAP = 200;
+
+interface TransferProgress {
+  id: string;
+  kind: string;
+  phase: string;
+  message: string;
+  files_total: number;
+  files_done: number;
+  chunks_total: number;
+  chunks_done: number;
+  bytes_done: number;
+  bytes_total: number;
+  done: boolean;
+  ok: boolean;
+}
+
+interface PrepareFile {
+  name: string;
+  size: number;
+}
+
+interface PrepareRequest {
+  request_id: string;
+  sender_alias: string;
+  sender_fingerprint: string;
+  peer: string;
+  files: PrepareFile[];
+  total_bytes: number;
+}
+
+interface ServeStarted {
+  id: string;
+  qr: string;
+}
+
+function generateFingerprint(): string {
+  const cryptoObj = globalThis.crypto as Crypto | undefined;
+  if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
+    return cryptoObj.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  cryptoObj?.getRandomValues?.(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function loadInitialAlias(): string {
+  try {
+    return localStorage.getItem(ALIAS_KEY) || "desktop";
+  } catch {
+    return "desktop";
+  }
+}
+
+function loadInitialFingerprint(): string {
+  try {
+    const existing = localStorage.getItem(FINGERPRINT_KEY);
+    if (existing) return existing;
+    const generated = generateFingerprint();
+    localStorage.setItem(FINGERPRINT_KEY, generated);
+    return generated;
+  } catch {
+    return generateFingerprint();
+  }
+}
+
+function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return "0 B";
+  if (n < 1024) return `${n} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+  let value = n / 1024;
+  let unit = units[0];
+  for (let i = 1; i < units.length && value >= 1024; i++) {
+    value /= 1024;
+    unit = units[i];
+  }
+  return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${unit}`;
+}
+
+function baseName(p: string): string {
+  const parts = p.split(/[\\/]/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : p;
+}
+
+function progressPercent(p: TransferProgress | undefined): number {
+  if (!p) return 0;
+  if (p.bytes_total > 0) {
+    return Math.min(100, Math.max(0, (p.bytes_done / p.bytes_total) * 100));
+  }
+  if (p.chunks_total > 0) {
+    return Math.min(100, Math.max(0, (p.chunks_done / p.chunks_total) * 100));
+  }
+  return p.done ? 100 : 0;
+}
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 export default function App() {
   const [version, setVersion] = useState<string>("…");
+  const [alias, setAlias] = useState<string>(loadInitialAlias);
+  const [fingerprint, setFingerprint] = useState<string>(loadInitialFingerprint);
 
+  const [peer, setPeer] = useState<string>("");
+  const [files, setFiles] = useState<string[]>([]);
+  const [sendId, setSendId] = useState<string | null>(null);
+  const [progressById, setProgressById] = useState<Record<string, TransferProgress>>({});
+  const [lastProgress, setLastProgress] = useState<TransferProgress | null>(null);
+
+  const [receiveDir, setReceiveDir] = useState<string>("");
+  const [port, setPort] = useState<number>(53317);
+  const [serveId, setServeId] = useState<string | null>(null);
+  const [qrPayload, setQrPayload] = useState<string>("");
+
+  const [hashPath, setHashPath] = useState<string>("");
+  const [hashResult, setHashResult] = useState<string>("");
+
+  const [prepareQueue, setPrepareQueue] = useState<PrepareRequest[]>([]);
+  const [logs, setLogs] = useState<string[]>([]);
+  const [status, setStatus] = useState<string>("");
+
+  const sendIdRef = useRef<string | null>(null);
   useEffect(() => {
+    sendIdRef.current = sendId;
+  }, [sendId]);
+
+  const appendLog = (message: string) => {
+    const time = new Date().toLocaleTimeString();
+    setLogs((prev) => [...prev.slice(-(LOG_CAP - 1)), `[${time}] ${message}`]);
+  };
+  const appendLogRef = useRef(appendLog);
+  appendLogRef.current = appendLog;
+
+  // Engine version + event listeners (cleaned up on unmount).
+  useEffect(() => {
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+
     invoke<string>("engine_version")
-      .then(setVersion)
-      .catch(() => setVersion("engine not wired yet (P2)"));
+      .then((v) => {
+        if (!disposed) setVersion(v);
+      })
+      .catch((e: unknown) => {
+        if (!disposed) {
+          setVersion("unavailable");
+          appendLogRef.current(`engine_version failed: ${errText(e)}`);
+        }
+      });
+
+    const setup = async () => {
+      try {
+        const un1 = await listen<TransferProgress>("transfer-progress", (event) => {
+          const p = event.payload;
+          if (disposed || !p || typeof p.id !== "string") return;
+          setProgressById((prev) => ({ ...prev, [p.id]: p }));
+          if (p.id !== sendIdRef.current) setLastProgress(p);
+          // Progress messages are shown in the progress line, not the log
+          // (they fire repeatedly and would flood the log panel).
+        });
+        if (disposed) un1();
+        else unlisteners.push(un1);
+      } catch (e) {
+        if (!disposed) appendLogRef.current(`listen transfer-progress failed: ${errText(e)}`);
+      }
+
+      try {
+        const un2 = await listen<PrepareRequest>("prepare-request", (event) => {
+          if (disposed) return;
+          const req = event.payload;
+          if (req && typeof req.request_id === "string") {
+            setPrepareQueue((prev) => [...prev, req]);
+            appendLogRef.current(
+              `Incoming transfer request from ${req.sender_alias} (${req.peer})`,
+            );
+          }
+        });
+        if (disposed) un2();
+        else unlisteners.push(un2);
+      } catch (e) {
+        if (!disposed) appendLogRef.current(`listen prepare-request failed: ${errText(e)}`);
+      }
+
+      try {
+        const un3 = await listen<{ message: string }>("transfer-log", (event) => {
+          if (disposed) return;
+          const msg = event.payload?.message;
+          if (typeof msg === "string" && msg.length > 0) appendLogRef.current(msg);
+        });
+        if (disposed) un3();
+        else unlisteners.push(un3);
+      } catch (e) {
+        if (!disposed) appendLogRef.current(`listen transfer-log failed: ${errText(e)}`);
+      }
+    };
+
+    void setup();
+
+    return () => {
+      disposed = true;
+      for (const un of unlisteners) {
+        try {
+          un();
+        } catch {
+          // listener already gone
+        }
+      }
+    };
   }, []);
 
+  const handleAliasChange = (value: string) => {
+    setAlias(value);
+    try {
+      localStorage.setItem(ALIAS_KEY, value);
+    } catch {
+      // storage unavailable; keep in-memory value
+    }
+  };
+
+  const handleFingerprintChange = (value: string) => {
+    setFingerprint(value);
+    try {
+      localStorage.setItem(FINGERPRINT_KEY, value);
+    } catch {
+      // storage unavailable; keep in-memory value
+    }
+  };
+
+  const regenerateFingerprint = () => {
+    handleFingerprintChange(generateFingerprint());
+  };
+
+  const fail = (what: string, e: unknown) => {
+    const msg = `${what}: ${errText(e)}`;
+    setStatus(msg);
+    appendLog(msg);
+  };
+
+  const clearStatus = () => setStatus("");
+
+  const pickSendFiles = async () => {
+    clearStatus();
+    try {
+      const selected = await open({ multiple: true, directory: false });
+      if (selected === null) return;
+      const paths = Array.isArray(selected) ? selected : [selected];
+      const strings = paths.filter((p): p is string => typeof p === "string");
+      if (strings.length > 0) {
+        setFiles((prev) => [...prev, ...strings]);
+        appendLog(`Selected ${strings.length} file(s) to send`);
+      }
+    } catch (e) {
+      fail("File picker failed", e);
+    }
+  };
+
+  const removeFile = (path: string) => {
+    setFiles((prev) => prev.filter((f) => f !== path));
+  };
+
+  const sendProgress = sendId ? progressById[sendId] : undefined;
+  const sending = sendId !== null && !(sendProgress?.done ?? false);
+  const sendPercent = progressPercent(sendProgress);
+
+  const startSend = async () => {
+    clearStatus();
+    const target = peer.trim();
+    if (!target) {
+      setStatus("Enter a peer address (ip:port) to send to.");
+      return;
+    }
+    if (files.length === 0) {
+      setStatus("Add at least one file to send.");
+      return;
+    }
+    try {
+      const id = await invoke<string>("start_send", {
+        peer: target,
+        files: [...files],
+        alias,
+        fingerprint,
+      });
+      setSendId(id);
+      sendIdRef.current = id;
+      appendLog(`Send started (${id}) to ${target}: ${files.length} file(s)`);
+    } catch (e) {
+      fail("start_send failed", e);
+    }
+  };
+
+  const cancelSend = async () => {
+    if (!sendId) return;
+    clearStatus();
+    try {
+      await invoke<void>("cancel_transfer", { id: sendId });
+      appendLog(`Cancel requested for ${sendId}`);
+    } catch (e) {
+      fail("cancel_transfer failed", e);
+    }
+  };
+
+  const pickReceiveDir = async () => {
+    clearStatus();
+    try {
+      const selected = await open({ directory: true, multiple: false });
+      if (selected === null) return;
+      const dir = Array.isArray(selected) ? selected[0] : selected;
+      if (typeof dir === "string") {
+        setReceiveDir(dir);
+        appendLog(`Receive folder: ${dir}`);
+      }
+    } catch (e) {
+      fail("Folder picker failed", e);
+    }
+  };
+
+  const startServe = async () => {
+    clearStatus();
+    const dir = receiveDir.trim();
+    if (!dir) {
+      setStatus("Choose a folder to receive files into.");
+      return;
+    }
+    if (!Number.isFinite(port) || port <= 0 || port > 65535) {
+      setStatus("Enter a valid port (1–65535).");
+      return;
+    }
+    try {
+      const raw = await invoke<string>("start_serve", {
+        dir,
+        port,
+        alias,
+        fingerprint,
+      });
+      let parsed: Partial<ServeStarted> = {};
+      try {
+        parsed = JSON.parse(raw) as Partial<ServeStarted>;
+      } catch {
+        parsed = {};
+        appendLog("start_serve returned non-JSON payload; showing it raw");
+      }
+      const id = typeof parsed.id === "string" ? parsed.id : null;
+      const qr = typeof parsed.qr === "string" ? parsed.qr : raw;
+      setServeId(id);
+      setQrPayload(qr);
+      appendLog(`Receiving started${id ? ` (${id})` : ""} on port ${port}`);
+    } catch (e) {
+      fail("start_serve failed", e);
+    }
+  };
+
+  const stopServe = async () => {
+    if (!serveId) return;
+    clearStatus();
+    try {
+      await invoke<void>("stop_serve", { id: serveId });
+      appendLog(`Receiving stopped (${serveId})`);
+      setServeId(null);
+      setQrPayload("");
+    } catch (e) {
+      fail("stop_serve failed", e);
+    }
+  };
+
+  const pickHashFile = async () => {
+    clearStatus();
+    setHashResult("");
+    try {
+      const selected = await open({ multiple: false, directory: false });
+      if (selected === null) return;
+      const path = Array.isArray(selected) ? selected[0] : selected;
+      if (typeof path !== "string") return;
+      setHashPath(path);
+      const hex = await invoke<string>("hash_file", { path });
+      setHashResult(hex);
+      appendLog(`Hashed ${path}`);
+    } catch (e) {
+      fail("hash_file failed", e);
+    }
+  };
+
+  const currentPrepare = prepareQueue[0];
+
+  const respondPrepare = async (accept: boolean, trust: boolean) => {
+    if (!currentPrepare) return;
+    clearStatus();
+    const requestId = currentPrepare.request_id;
+    try {
+      // Tauri v2 maps camelCase JS keys to snake_case Rust parameters
+      // (requestId -> request_id).
+      await invoke<void>("respond_prepare", {
+        requestId,
+        accept,
+        trust,
+      });
+      appendLog(
+        `Prepare request ${requestId}: ${accept ? (trust ? "trusted + accepted" : "accepted") : "rejected"}`,
+      );
+      setPrepareQueue((prev) => prev.slice(1));
+    } catch (e) {
+      fail("respond_prepare failed", e);
+    }
+  };
+
+  const receiveProgress =
+    serveId !== null && lastProgress && lastProgress.id !== sendId ? lastProgress : undefined;
+  const receivePercent = progressPercent(receiveProgress);
+
   return (
-    <main style={{ fontFamily: "system-ui", padding: 24 }}>
-      <h1>EasyTransfer</h1>
-      <p>Send any file, any size, to any device. Resumable. TV-friendly.</p>
-      <p>Engine version: {version}</p>
+    <main className="app">
+      <header className="header">
+        <div>
+          <h1>EasyTransfer</h1>
+          <p className="subtitle">Send any file, any size, to any device. Resumable.</p>
+        </div>
+        <p className="version">
+          Engine version: <strong>{version}</strong>
+        </p>
+      </header>
+
+      {status && (
+        <p className="status-line" role="alert">
+          {status}
+        </p>
+      )}
+
+      <section className="identity card">
+        <h2>Identity</h2>
+        <div className="row">
+          <label htmlFor="alias">Alias</label>
+          <input
+            id="alias"
+            type="text"
+            value={alias}
+            placeholder="desktop"
+            onChange={(e) => handleAliasChange(e.target.value)}
+          />
+        </div>
+        <div className="row">
+          <label htmlFor="fingerprint">Fingerprint</label>
+          <input
+            id="fingerprint"
+            type="text"
+            value={fingerprint}
+            onChange={(e) => handleFingerprintChange(e.target.value)}
+          />
+          <button type="button" onClick={regenerateFingerprint}>
+            New
+          </button>
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>Send</h2>
+        <div className="row">
+          <label htmlFor="peer">Peer</label>
+          <input
+            id="peer"
+            type="text"
+            value={peer}
+            placeholder="192.168.1.10:53317"
+            onChange={(e) => setPeer(e.target.value)}
+          />
+        </div>
+
+        <div className="row">
+          <button type="button" onClick={() => void pickSendFiles()}>
+            Add files…
+          </button>
+          {files.length > 0 && (
+            <button type="button" onClick={() => setFiles([])}>
+              Clear
+            </button>
+          )}
+        </div>
+
+        {files.length > 0 ? (
+          <ul className="file-list">
+            {files.map((f) => (
+              <li key={f}>
+                <span className="file-name" title={f}>
+                  {baseName(f)}
+                </span>
+                <span className="file-path">{f}</span>
+                <button type="button" aria-label={`Remove ${f}`} onClick={() => removeFile(f)}>
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="hint">No files selected yet.</p>
+        )}
+
+        <div className="row">
+          <button type="button" onClick={() => void startSend()} disabled={sending}>
+            Send
+          </button>
+          <button type="button" onClick={() => void cancelSend()} disabled={!sending}>
+            Cancel
+          </button>
+          {sendId && <span className="muted">Transfer {sendId}</span>}
+        </div>
+
+        <div className="progress-track" aria-label="Send progress">
+          <div className="progress-fill" style={{ width: `${sendPercent.toFixed(1)}%` }} />
+        </div>
+        <p className="progress-text">
+          {sendProgress
+            ? `${sendPercent.toFixed(1)}% — ${sendProgress.phase} ${sendProgress.message} ` +
+              `(files ${sendProgress.files_done}/${sendProgress.files_total}` +
+              (sendProgress.bytes_total > 0
+                ? `, ${formatBytes(sendProgress.bytes_done)} / ${formatBytes(sendProgress.bytes_total)}`
+                : `, chunks ${sendProgress.chunks_done}/${sendProgress.chunks_total}`) +
+              `)${sendProgress.done ? (sendProgress.ok ? " — done" : " — failed") : ""}`
+            : "No active send."}
+        </p>
+      </section>
+
+      <section className="card">
+        <h2>Receive</h2>
+        <div className="row">
+          <label htmlFor="receive-dir">Folder</label>
+          <input
+            id="receive-dir"
+            type="text"
+            value={receiveDir}
+            placeholder="Choose where received files go"
+            onChange={(e) => setReceiveDir(e.target.value)}
+          />
+          <button type="button" onClick={() => void pickReceiveDir()}>
+            Browse…
+          </button>
+        </div>
+        <div className="row">
+          <label htmlFor="port">Port</label>
+          <input
+            id="port"
+            type="number"
+            min={1}
+            max={65535}
+            value={port}
+            onChange={(e) => setPort(Number(e.target.value))}
+          />
+        </div>
+        <div className="row">
+          <button type="button" onClick={() => void startServe()} disabled={serveId !== null}>
+            Start receiving
+          </button>
+          <button type="button" onClick={() => void stopServe()} disabled={serveId === null}>
+            Stop
+          </button>
+          {serveId && <span className="muted">Listening ({serveId})</span>}
+        </div>
+
+        {qrPayload && (
+          <div className="qr-block">
+            <p className="hint">Share this payload (other device scans / enters it):</p>
+            <pre className="qr-pre">{qrPayload}</pre>
+          </div>
+        )}
+
+        {receiveProgress && (
+          <p className="progress-text">
+            Receiving: {receivePercent.toFixed(1)}% — {receiveProgress.phase}{" "}
+            {receiveProgress.message}
+            {receiveProgress.done ? (receiveProgress.ok ? " — done" : " — failed") : ""}
+          </p>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>Hash</h2>
+        <div className="row">
+          <button type="button" onClick={() => void pickHashFile()}>
+            Hash a file…
+          </button>
+          {hashPath && <span className="file-path">{hashPath}</span>}
+        </div>
+        {hashResult && <p className="hash-result">blake3: {hashResult}</p>}
+      </section>
+
+      <section className="card log-card">
+        <h2>Log</h2>
+        <div className="log-panel">
+          {logs.length === 0 ? (
+            <p className="hint">No log messages yet.</p>
+          ) : (
+            logs.map((line, i) => <div key={`${i}-${line}`}>{line}</div>)
+          )}
+        </div>
+      </section>
+
+      {currentPrepare && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Incoming transfer">
+          <div className="modal-card">
+            <h2>Incoming transfer</h2>
+            <p>
+              <strong>{currentPrepare.sender_alias}</strong> wants to send you files.
+            </p>
+            <dl className="prepare-meta">
+              <dt>Fingerprint</dt>
+              <dd title={currentPrepare.sender_fingerprint}>
+                {currentPrepare.sender_fingerprint.slice(0, 16)}
+                {currentPrepare.sender_fingerprint.length > 16 ? "…" : ""}
+              </dd>
+              <dt>Peer</dt>
+              <dd>{currentPrepare.peer}</dd>
+              <dt>Total</dt>
+              <dd>{formatBytes(currentPrepare.total_bytes)}</dd>
+            </dl>
+
+            <ul className="file-list prepare-files">
+              {(currentPrepare.files ?? []).map((f, i) => (
+                <li key={`${f.name}-${i}`}>
+                  <span className="file-name">{f.name}</span>
+                  <span className="file-size">{formatBytes(f.size)}</span>
+                </li>
+              ))}
+            </ul>
+
+            <p className="hint">
+              This request will time out after 120 seconds if ignored.
+              {prepareQueue.length > 1
+                ? ` ${prepareQueue.length - 1} more request(s) queued.`
+                : ""}
+            </p>
+
+            <div className="row modal-actions">
+              <button type="button" onClick={() => void respondPrepare(true, false)}>
+                Accept
+              </button>
+              <button type="button" onClick={() => void respondPrepare(true, true)}>
+                Trust + accept
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => void respondPrepare(false, false)}
+              >
+                Reject
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

@@ -11,6 +11,8 @@ dist/
 build/
 # Built by cargo-ndk into jniLibs (regenerate, don't commit binaries)
 apps/android/app/src/main/jniLibs/
+# Tauri-generated ACL schemas (regenerate on build)
+apps/desktop/src-tauri/gen/
 *.apk
 *.aab
 local.properties

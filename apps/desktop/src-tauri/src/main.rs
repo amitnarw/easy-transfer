@@ -1,6 +1,421 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use transfer_core::protocol::DEFAULT_PORT;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::{Emitter, Manager, State};
+use transfer_core::discovery::{fingerprint_for, local_ipv4, QrPayload};
+use transfer_core::protocol::{CHUNK_SIZE, DEFAULT_PORT};
+use transfer_core::transfer::{
+    new_cancel_token, CancelToken, PrepareCallback, PrepareRequest as EnginePrepareRequest,
+    ProgressCallback, ProgressPhase, TransferProgress,
+};
+
+const PREPARE_TIMEOUT: Duration = Duration::from_secs(120);
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ---------- event payloads (contract with the frontend) ----------
+
+#[derive(Debug, Clone, Serialize)]
+struct TransferProgressEvent {
+    id: String,
+    kind: String,
+    phase: String,
+    message: String,
+    files_total: u64,
+    files_done: u64,
+    chunks_total: u64,
+    chunks_done: u64,
+    bytes_done: u64,
+    bytes_total: u64,
+    done: bool,
+    ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PrepareFileEvent {
+    name: String,
+    size: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PrepareRequestEvent {
+    request_id: String,
+    sender_alias: String,
+    sender_fingerprint: String,
+    peer: String,
+    files: Vec<PrepareFileEvent>,
+    total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LogEvent {
+    message: String,
+}
+
+fn emit_log(app: &tauri::AppHandle, message: impl Into<String>) {
+    let _ = app.emit("transfer-log", LogEvent { message: message.into() });
+}
+
+// ---------- shared state ----------
+
+#[allow(dead_code)] // `trust` is acted on in `respond_prepare` before sending
+struct PrepareDecision {
+    accept: bool,
+    trust: bool,
+}
+
+struct PendingPrepare {
+    fingerprint: String,
+    sender: std::sync::mpsc::Sender<PrepareDecision>,
+}
+
+#[derive(Default)]
+struct SharedState {
+    transfers: Mutex<HashMap<String, CancelToken>>,
+    pending_prepare: Mutex<HashMap<String, PendingPrepare>>,
+    config_dir: Mutex<Option<PathBuf>>,
+    counter: AtomicU64,
+}
+
+struct AppState(Arc<SharedState>);
+
+impl AppState {
+    fn shared(&self) -> Arc<SharedState> {
+        self.0.clone()
+    }
+}
+
+fn next_id(shared: &SharedState, prefix: &str) -> String {
+    format!("{prefix}-{}", shared.counter.fetch_add(1, Ordering::SeqCst) + 1)
+}
+
+fn cancel_by_id(shared: &SharedState, id: &str) -> Result<(), String> {
+    let token = lock(&shared.transfers)
+        .get(id)
+        .cloned()
+        .ok_or_else(|| format!("unknown transfer id: {id}"))?;
+    token.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+// ---------- trusted senders (trusted.json in the app config dir) ----------
+
+fn load_trusted_file(path: &Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|contents| serde_json::from_str(&contents).ok())
+        .unwrap_or_default()
+}
+
+fn trusted_list(shared: &SharedState) -> Vec<String> {
+    let config_dir = lock(&shared.config_dir).clone();
+    match config_dir {
+        Some(dir) => load_trusted_file(&dir.join("trusted.json")),
+        None => Vec::new(),
+    }
+}
+
+fn is_trusted(shared: &SharedState, fingerprint: &str) -> bool {
+    !fingerprint.is_empty() && trusted_list(shared).iter().any(|f| f == fingerprint)
+}
+
+fn persist_trusted(shared: &SharedState, fingerprint: &str) -> Result<(), String> {
+    let config_dir = lock(&shared.config_dir)
+        .clone()
+        .ok_or_else(|| "app config dir unavailable".to_string())?;
+    std::fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
+    let path = config_dir.join("trusted.json");
+    let mut trusted = load_trusted_file(&path);
+    if !trusted.iter().any(|f| f == fingerprint) {
+        trusted.push(fingerprint.to_string());
+    }
+    let json = serde_json::to_string(&trusted).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| e.to_string())
+}
+
+// ---------- progress reporting ----------
+
+fn phase_str(phase: ProgressPhase) -> &'static str {
+    match phase {
+        ProgressPhase::Sending => "sending",
+        ProgressPhase::Receiving => "receiving",
+    }
+}
+
+/// Turns engine progress callbacks into throttled `transfer-progress`
+/// events. The engine has no per-file counters, so `files_done` tracks
+/// distinct `current_file` transitions and is corrected to the total on
+/// the final event.
+struct Reporter {
+    app: tauri::AppHandle,
+    id: String,
+    kind: String,
+    files_total: Arc<Mutex<u64>>,
+    inner: Mutex<ProgressInner>,
+}
+
+struct ProgressInner {
+    last_emit: Option<Instant>,
+    snapshot: Option<TransferProgress>,
+    current_file: String,
+    completed_files: HashSet<String>,
+}
+
+impl Reporter {
+    fn new(
+        app: tauri::AppHandle,
+        id: String,
+        kind: String,
+        files_total: Arc<Mutex<u64>>,
+    ) -> Self {
+        Reporter {
+            app,
+            id,
+            kind,
+            files_total,
+            inner: Mutex::new(ProgressInner {
+                last_emit: None,
+                snapshot: None,
+                current_file: String::new(),
+                completed_files: HashSet::new(),
+            }),
+        }
+    }
+
+    fn default_phase(&self) -> &'static str {
+        if self.kind == "send" {
+            "sending"
+        } else {
+            "receiving"
+        }
+    }
+
+    fn emit_event(&self, event: TransferProgressEvent) {
+        let _ = self.app.emit("transfer-progress", event);
+    }
+
+    fn files_done(inner: &ProgressInner, files_total: u64) -> u64 {
+        let done = inner.completed_files.len() as u64;
+        if files_total > 0 {
+            done.min(files_total)
+        } else {
+            done
+        }
+    }
+
+    fn on_progress(&self, progress: TransferProgress) {
+        let files_total = *lock(&self.files_total);
+        let event = {
+            let mut inner = lock(&self.inner);
+            let prev_file = inner.current_file.clone();
+            if !prev_file.is_empty() && prev_file != progress.current_file {
+                inner.completed_files.insert(prev_file);
+            }
+            inner.current_file = progress.current_file.clone();
+            inner.snapshot = Some(progress.clone());
+            if let Some(last) = inner.last_emit {
+                if last.elapsed() < PROGRESS_INTERVAL {
+                    return;
+                }
+            }
+            inner.last_emit = Some(Instant::now());
+            TransferProgressEvent {
+                id: self.id.clone(),
+                kind: self.kind.clone(),
+                phase: phase_str(progress.phase).to_string(),
+                message: progress.current_file.clone(),
+                files_total,
+                files_done: Self::files_done(&inner, files_total),
+                chunks_total: progress.chunks_total,
+                chunks_done: progress.chunks_done,
+                bytes_done: progress.bytes_done,
+                bytes_total: progress.bytes_total,
+                done: false,
+                ok: false,
+            }
+        };
+        self.emit_event(event);
+    }
+
+    fn emit_started(&self, message: &str) {
+        self.emit_event(TransferProgressEvent {
+            id: self.id.clone(),
+            kind: self.kind.clone(),
+            phase: self.default_phase().to_string(),
+            message: message.to_string(),
+            files_total: *lock(&self.files_total),
+            files_done: 0,
+            chunks_total: 0,
+            chunks_done: 0,
+            bytes_done: 0,
+            bytes_total: 0,
+            done: false,
+            ok: false,
+        });
+    }
+
+    fn finish(&self, ok: bool, message: String) {
+        let files_total = *lock(&self.files_total);
+        let event = {
+            let inner = lock(&self.inner);
+            let files_done = if ok {
+                files_total
+            } else {
+                Self::files_done(&inner, files_total)
+            };
+            match &inner.snapshot {
+                Some(snapshot) => TransferProgressEvent {
+                    id: self.id.clone(),
+                    kind: self.kind.clone(),
+                    phase: phase_str(snapshot.phase).to_string(),
+                    message,
+                    files_total,
+                    files_done,
+                    chunks_total: snapshot.chunks_total,
+                    chunks_done: if ok {
+                        snapshot.chunks_total
+                    } else {
+                        snapshot.chunks_done
+                    },
+                    bytes_done: if ok {
+                        snapshot.bytes_total
+                    } else {
+                        snapshot.bytes_done
+                    },
+                    bytes_total: snapshot.bytes_total,
+                    done: true,
+                    ok,
+                },
+                None => TransferProgressEvent {
+                    id: self.id.clone(),
+                    kind: self.kind.clone(),
+                    phase: self.default_phase().to_string(),
+                    message,
+                    files_total,
+                    files_done,
+                    chunks_total: 0,
+                    chunks_done: 0,
+                    bytes_done: 0,
+                    bytes_total: 0,
+                    done: true,
+                    ok,
+                },
+            }
+        };
+        self.emit_event(event);
+    }
+
+    fn has_snapshot(&self) -> bool {
+        lock(&self.inner).snapshot.is_some()
+    }
+}
+
+fn make_progress_callback(reporter: Arc<Reporter>) -> Option<ProgressCallback> {
+    Some(Arc::new(move |progress: TransferProgress| {
+        reporter.on_progress(progress);
+    }))
+}
+
+// ---------- receive confirmation bridge ----------
+
+/// Engine prepare callbacks are synchronous, so this bridges to the
+/// frontend: emit `prepare-request`, register a std mpsc sender for
+/// `respond_prepare`, and block the calling thread on the matching
+/// receiver with a 120 s timeout. Timeout or expiry rejects the
+/// transfer. A direct std channel is used (no async forwarder task):
+/// a tokio oneshot + spawned bridge task deadlocked in testing — the
+/// spawned task never ran while the callback thread was blocked, so
+/// decisions only took effect via the timeout fallback.
+fn make_prepare_callback(
+    app: tauri::AppHandle,
+    shared: Arc<SharedState>,
+    files_total: Arc<Mutex<u64>>,
+) -> Option<PrepareCallback> {
+    Some(Arc::new(move |req: EnginePrepareRequest| {
+        *lock(&files_total) = req.files.len() as u64;
+        if is_trusted(&shared, &req.sender_fingerprint) {
+            emit_log(
+                &app,
+                format!(
+                    "[easy-transfer] auto-accepting transfer from trusted {} ({})",
+                    req.sender_alias, req.sender_fingerprint
+                ),
+            );
+            return true;
+        }
+
+        let request_id = next_id(&shared, "prepare");
+        let (sender, receiver) = std::sync::mpsc::channel::<PrepareDecision>();
+        lock(&shared.pending_prepare).insert(
+            request_id.clone(),
+            PendingPrepare {
+                fingerprint: req.sender_fingerprint.clone(),
+                sender,
+            },
+        );
+
+        let total_bytes: u64 = req.files.iter().map(|f| f.size).sum();
+        let event = PrepareRequestEvent {
+            request_id: request_id.clone(),
+            sender_alias: req.sender_alias.clone(),
+            sender_fingerprint: req.sender_fingerprint.clone(),
+            peer: req.peer.clone(),
+            files: req
+                .files
+                .iter()
+                .map(|f| PrepareFileEvent {
+                    name: f.name.clone(),
+                    size: f.size,
+                })
+                .collect(),
+            total_bytes,
+        };
+        let _ = app.emit("prepare-request", event);
+        emit_log(
+            &app,
+            format!(
+                "[easy-transfer] incoming transfer from {} ({}): {} file(s), {total_bytes} bytes — awaiting confirmation",
+                req.sender_alias,
+                req.peer,
+                req.files.len()
+            ),
+        );
+
+        let accepted = match receiver.recv_timeout(PREPARE_TIMEOUT) {
+            Ok(decision) => decision.accept,
+            Err(_) => {
+                lock(&shared.pending_prepare).remove(&request_id);
+                false
+            }
+        };
+        emit_log(
+            &app,
+            if accepted {
+                format!(
+                    "[easy-transfer] accepted transfer from {}",
+                    req.sender_alias
+                )
+            } else {
+                format!(
+                    "[easy-transfer] rejected transfer from {}",
+                    req.sender_alias
+                )
+            },
+        );
+        accepted
+    }))
+}
+
+// ---------- Tauri commands ----------
 
 #[tauri::command]
 fn engine_version() -> String {
@@ -8,17 +423,337 @@ fn engine_version() -> String {
 }
 
 #[tauri::command]
-async fn serve(dir: String) -> Result<String, String> {
-    // P2: spawn receiver loop on a background task; report progress
-    // via Tauri events (`TransferSnapshot`). Placeholder for P0 scaffold.
-    let _ = dir;
-    Ok("serve P2 placeholder".into())
+async fn hash_file(path: String) -> Result<String, String> {
+    if path.trim().is_empty() {
+        return Err("empty path".into());
+    }
+    tokio::task::spawn_blocking(move || transfer_core::hash::hash_file(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+fn validate_peer(peer: &str) -> Result<(), String> {
+    let peer = peer.trim();
+    if peer.is_empty() {
+        return Err("empty peer address (expected ip:port)".into());
+    }
+    let Some((host, port)) = peer.rsplit_once(':') else {
+        return Err(format!("invalid peer {peer:?} (expected ip:port)"));
+    };
+    if host.trim().is_empty() {
+        return Err(format!("invalid peer {peer:?} (expected ip:port)"));
+    }
+    port.parse::<u16>()
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or_else(|| format!("invalid peer port in {peer:?} (expected ip:port)"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn start_send(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    peer: String,
+    files: Vec<String>,
+    alias: String,
+    fingerprint: String,
+) -> Result<String, String> {
+    if files.is_empty() {
+        return Err("no files to send".into());
+    }
+    if files.iter().any(|f| f.trim().is_empty()) {
+        return Err("empty file path in selection".into());
+    }
+    validate_peer(&peer)?;
+    let peer = peer.trim().to_string();
+
+    let shared = state.shared();
+    let id = next_id(&shared, "send");
+    let cancel = new_cancel_token();
+    lock(&shared.transfers).insert(id.clone(), cancel.clone());
+
+    let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    let files_total = Arc::new(Mutex::new(files.len() as u64));
+    let reporter = Arc::new(Reporter::new(
+        app.clone(),
+        id.clone(),
+        "send".to_string(),
+        files_total,
+    ));
+    let progress = make_progress_callback(reporter.clone());
+
+    reporter.emit_started(&format!("sending {} file(s) to {peer}", paths.len()));
+    emit_log(
+        &app,
+        format!("[easy-transfer] sending {} file(s) to {peer}", paths.len()),
+    );
+
+    let task_app = app;
+    let task_shared = shared;
+    let task_id = id.clone();
+    let task_cancel = cancel;
+    let _ = tauri::async_runtime::spawn(async move {
+        let result = transfer_core::transfer::send_files_with(
+            &paths,
+            &peer,
+            CHUNK_SIZE,
+            &task_cancel,
+            &progress,
+            &alias,
+            fingerprint,
+        )
+        .await;
+        match result {
+            Ok(stats) => {
+                let message = format!(
+                    "sent {} bytes in {} chunks ({} skipped via resume)",
+                    stats.bytes_sent, stats.chunks_sent, stats.chunks_skipped_resume
+                );
+                reporter.finish(true, message.clone());
+                emit_log(&task_app, format!("[easy-transfer] {message}"));
+            }
+            Err(e) => {
+                let message = format!("{e:#}");
+                reporter.finish(false, message.clone());
+                emit_log(&task_app, format!("[easy-transfer] send failed: {message}"));
+            }
+        }
+        lock(&task_shared.transfers).remove(&task_id);
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+async fn cancel_transfer(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    cancel_by_id(&state.shared(), &id)
+}
+
+#[tauri::command]
+async fn start_serve(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    dir: String,
+    port: u16,
+    alias: String,
+    fingerprint: String,
+) -> Result<String, String> {
+    if dir.trim().is_empty() {
+        return Err("empty save directory".into());
+    }
+    if port == 0 {
+        return Err("port must be non-zero".into());
+    }
+    // Fail fast if the port is taken; the serve loop rebinds per transfer.
+    {
+        let _listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
+            .await
+            .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
+    }
+
+    let alias = alias.trim().to_string();
+    let fingerprint = if fingerprint.trim().is_empty() {
+        fingerprint_for(&alias, port)
+    } else {
+        fingerprint.trim().to_string()
+    };
+
+    let shared = state.shared();
+    let id = next_id(&shared, "serve");
+    let cancel = new_cancel_token();
+    lock(&shared.transfers).insert(id.clone(), cancel.clone());
+
+    let payload = QrPayload {
+        v: 1,
+        name: alias.clone(),
+        ip: local_ipv4(),
+        port,
+        fp: fingerprint.clone(),
+        did: fingerprint.clone(),
+    };
+    let qr = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+    let response = serde_json::json!({ "id": id.clone(), "qr": qr }).to_string();
+
+    // LAN discovery alongside the receiver (mirrors CLI `serve`).
+    let discovery_cancel = cancel.clone();
+    let discovery_app = app.clone();
+    let discovery_alias = alias.clone();
+    let discovery_fingerprint = fingerprint.clone();
+    let _ = tauri::async_runtime::spawn(async move {
+        let result = transfer_core::discovery::discovery_loop(
+            discovery_alias,
+            discovery_fingerprint,
+            "desktop".to_string(),
+            &discovery_cancel,
+            &None,
+        )
+        .await;
+        if let Err(e) = result {
+            if !discovery_cancel.load(Ordering::SeqCst) {
+                emit_log(
+                    &discovery_app,
+                    format!("[easy-transfer] discovery ended: {e:#}"),
+                );
+            }
+        }
+    });
+
+    // Receive loop: one gated transfer per iteration until cancelled.
+    let dir_path = PathBuf::from(dir.trim());
+    let task_app = app;
+    let task_shared = shared;
+    let task_id = id.clone();
+    let task_cancel = cancel;
+    let _ = tauri::async_runtime::spawn(async move {
+        emit_log(
+            &task_app,
+            format!(
+                "[easy-transfer] listening on 0.0.0.0:{port}  save-dir={}",
+                dir_path.display()
+            ),
+        );
+        let mut consecutive_failures: u32 = 0;
+        while !task_cancel.load(Ordering::SeqCst) {
+            let files_total = Arc::new(Mutex::new(0u64));
+            let reporter = Arc::new(Reporter::new(
+                task_app.clone(),
+                task_id.clone(),
+                "receive".to_string(),
+                files_total.clone(),
+            ));
+            let progress = make_progress_callback(reporter.clone());
+            let prepare = make_prepare_callback(
+                task_app.clone(),
+                task_shared.clone(),
+                files_total.clone(),
+            );
+            let result = transfer_core::transfer::serve_once_with(
+                dir_path.clone(),
+                port,
+                &task_cancel,
+                &progress,
+                &prepare,
+            )
+            .await;
+            let had_activity = *lock(&files_total) > 0 || reporter.has_snapshot();
+            let cancelled = task_cancel.load(Ordering::SeqCst);
+            let mut backoff = false;
+            match result {
+                Ok(()) => {
+                    consecutive_failures = 0;
+                    reporter.finish(true, "transfer complete".to_string());
+                    emit_log(&task_app, "[easy-transfer] transfer complete");
+                }
+                Err(e) => {
+                    let message = format!("{e:#}");
+                    if cancelled {
+                        if had_activity {
+                            reporter.finish(false, message.clone());
+                            emit_log(
+                                &task_app,
+                                format!("[easy-transfer] transfer interrupted: {message}"),
+                            );
+                        }
+                        break;
+                    }
+                    if had_activity {
+                        consecutive_failures = 0;
+                        reporter.finish(false, message.clone());
+                        emit_log(
+                            &task_app,
+                            format!(
+                                "[easy-transfer] transfer interrupted: {message} (resume by re-running send)"
+                            ),
+                        );
+                    } else {
+                        consecutive_failures += 1;
+                        emit_log(
+                            &task_app,
+                            format!("[easy-transfer] serve-once failed: {message}"),
+                        );
+                        if consecutive_failures >= 3 {
+                            emit_log(
+                                &task_app,
+                                "[easy-transfer] serve loop giving up after repeated failures",
+                            );
+                            break;
+                        }
+                        backoff = true;
+                    }
+                }
+            }
+            if !cancelled {
+                tokio::time::sleep(if backoff {
+                    Duration::from_secs(1)
+                } else {
+                    Duration::from_millis(200)
+                })
+                .await;
+            }
+        }
+        lock(&task_shared.transfers).remove(&task_id);
+        emit_log(&task_app, "[easy-transfer] serve stopped");
+    });
+    Ok(response)
+}
+
+#[tauri::command]
+async fn stop_serve(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    cancel_by_id(&state.shared(), &id)
+}
+
+#[tauri::command]
+async fn respond_prepare(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    accept: bool,
+    trust: bool,
+) -> Result<(), String> {
+    let shared = state.shared();
+    let pending = lock(&shared.pending_prepare)
+        .remove(&request_id)
+        .ok_or_else(|| format!("unknown prepare request: {request_id}"))?;
+    // Persist trust before completing the oneshot so the sender is in
+    // trusted.json before the engine proceeds with the transfer.
+    if accept && trust && !pending.fingerprint.is_empty() {
+        if let Err(e) = persist_trusted(&shared, &pending.fingerprint) {
+            emit_log(
+                &app,
+                format!(
+                    "[easy-transfer] could not persist trusted sender {}: {e}",
+                    pending.fingerprint
+                ),
+            );
+        }
+    }
+    pending
+        .sender
+        .send(PrepareDecision { accept, trust })
+        .map_err(|_| "prepare request already expired".to_string())
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![engine_version, serve])
+        .manage(AppState(Arc::new(SharedState::default())))
+        .setup(|app| {
+            if let Ok(config_dir) = app.path().app_config_dir() {
+                let state = app.state::<AppState>();
+                *lock(&state.0.config_dir) = Some(config_dir);
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            engine_version,
+            hash_file,
+            start_send,
+            cancel_transfer,
+            start_serve,
+            stop_serve,
+            respond_prepare
+        ])
         .run(tauri::generate_context!())
         .expect("error while running EasyTransfer");
 }

@@ -56,8 +56,10 @@
 15. **arm64-only native library.** Only `arm64-v8a` `.so` is built →
     blocks emulator and real Android TV testing (no x86_64/emulator
     receive verification yet).
-16. **Tauri/desktop build blocked.** P2 Windows GUI build is blocked on
-    MSVC Build Tools on the dev machine.
+16. **Tauri/desktop build blocked.** ~~P2 Windows GUI build is blocked on
+    MSVC Build Tools on the dev machine.~~ **Retired 2026-12-11:** minimal
+    MSVC Build Tools installed (VS 18 BuildTools); desktop app builds and
+    runs via `tauri build` (installer bundling still pending).
 17. **Per-chunk persist + double-hash costs.** Bitmap save/flush +
     file reopen per 4 MiB chunk, sender whole-file hash pre-pass +
     per-chunk re-read/re-hash, receiver per-chunk alloc/hash/flush +
