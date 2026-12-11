@@ -43,7 +43,12 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     grant; Android 17 requires a subfolder, e.g. `Download/EasyTransfer`),
     the service copies each completed receive there — visible in Files —
     and deletes the internal staging copy (verified end-to-end, hash match).
-    Progress snapshots/cancel next.
+  - Progress snapshots + cooperative cancel done (2026-12-11): engine
+    progress callback + cancel token threaded through send/receive, UniFFI
+    `TransferHandle` polling drives service notification/UI % and the
+    Cancel button. Verified on device: 1 GB PC→phone receive cancelled
+    mid-flight (partial + bitmap kept, no final file), resumed skipping
+    9 chunks, final BLAKE3 identical.
 - [ ] P2 — Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

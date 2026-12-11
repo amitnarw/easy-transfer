@@ -220,6 +220,16 @@ private fun EasyTransferScreen() {
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = {
+                val intent = Intent(context, TransferService::class.java).apply {
+                    action = TransferService.ACTION_CANCEL
+                }
+                ContextCompat.startForegroundService(context, intent)
+                log("cancel requested")
+            }
+        ) { Text("Cancel transfer") }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
                 context.stopService(Intent(context, TransferService::class.java))
                 log("service stop requested (in-flight Rust call may finish first)")
             }

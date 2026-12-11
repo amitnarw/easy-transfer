@@ -12,8 +12,13 @@
 
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use transfer_core::protocol::CHUNK_SIZE;
+use transfer_core::transfer::{
+    new_cancel_token, CancelToken, ProgressCallback, ProgressPhase, TransferProgress,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -111,4 +116,119 @@ pub fn serve(dir: String, port: u16) -> Result<(), FfiError> {
 pub fn serve_once(dir: String, port: u16) -> Result<(), FfiError> {
     runtime()?.block_on(transfer_core::transfer::serve_once(PathBuf::from(dir), port))?;
     Ok(())
+}
+
+// ---------- pollable handles: progress snapshots + cancel ----------
+
+/// Point-in-time transfer state, polled by embedders (~2/sec is plenty).
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct TransferSnapshot {
+    /// "idle" | "sending" | "receiving"
+    pub phase: String,
+    pub current_file: String,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub chunks_done: u64,
+    pub chunks_total: u64,
+    pub finished: bool,
+    /// Empty while running; then "ok: …" or "error: …"
+    pub outcome: String,
+}
+
+/// A running transfer on a background thread. Poll [`TransferHandle::snapshot`]
+/// for progress, call [`TransferHandle::cancel`] to abort cooperatively
+/// (between chunks; partial state is kept for a later resume).
+#[derive(Debug, uniffi::Object)]
+pub struct TransferHandle {
+    state: Arc<Mutex<TransferSnapshot>>,
+    cancel: Arc<AtomicBool>,
+}
+
+#[uniffi::export]
+impl TransferHandle {
+    pub fn snapshot(&self) -> TransferSnapshot {
+        self.state.lock().unwrap().clone()
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.state.lock().unwrap().finished
+    }
+
+    pub fn outcome(&self) -> String {
+        self.state.lock().unwrap().outcome.clone()
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+}
+
+fn spawn_handle<F>(work: F) -> Arc<TransferHandle>
+where
+    F: FnOnce(CancelToken, Option<ProgressCallback>) -> Result<String, FfiError> + Send + 'static,
+{
+    let state = Arc::new(Mutex::new(TransferSnapshot {
+        phase: "idle".to_string(),
+        ..Default::default()
+    }));
+    let cancel = new_cancel_token();
+    let thread_state = state.clone();
+    let thread_cancel = cancel.clone();
+    std::thread::spawn(move || {
+        let cb_state = thread_state.clone();
+        let progress: Option<ProgressCallback> = Some(Arc::new(move |p: TransferProgress| {
+            let mut s = cb_state.lock().unwrap();
+            s.phase = match p.phase {
+                ProgressPhase::Sending => "sending",
+                ProgressPhase::Receiving => "receiving",
+            }
+            .to_string();
+            s.current_file = p.current_file;
+            s.bytes_done = p.bytes_done;
+            s.bytes_total = p.bytes_total;
+            s.chunks_done = p.chunks_done;
+            s.chunks_total = p.chunks_total;
+        }));
+        let outcome = match work(thread_cancel, progress) {
+            Ok(msg) => format!("ok: {msg}"),
+            Err(e) => format!("error: {e}"),
+        };
+        let mut s = thread_state.lock().unwrap();
+        s.finished = true;
+        s.outcome = outcome;
+    });
+    Arc::new(TransferHandle { state, cancel })
+}
+
+/// Start a send on a background thread; poll the returned handle.
+#[uniffi::export]
+pub fn start_send(paths: Vec<String>, peer: String) -> Arc<TransferHandle> {
+    spawn_handle(move |cancel, progress| {
+        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        let stats = runtime()?.block_on(transfer_core::transfer::send_files_with(
+            &paths,
+            &peer,
+            CHUNK_SIZE,
+            &cancel,
+            &progress,
+        ))?;
+        Ok(format!(
+            "sent {} bytes in {} chunks ({} skipped via resume)",
+            stats.bytes_sent, stats.chunks_sent, stats.chunks_skipped_resume
+        ))
+    })
+}
+
+/// Start a one-shot receive on a background thread; poll the returned handle.
+#[uniffi::export]
+pub fn start_serve_once(dir: String, port: u16) -> Arc<TransferHandle> {
+    spawn_handle(move |cancel, progress| {
+        runtime()?.block_on(transfer_core::transfer::serve_once_with(
+            PathBuf::from(dir),
+            port,
+            &cancel,
+            &progress,
+        ))?;
+        Ok("received transfer complete".to_string())
+    })
 }

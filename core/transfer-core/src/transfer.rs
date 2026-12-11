@@ -13,10 +13,58 @@ use crate::store::Bitmap;
 use anyhow::Context;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 const FINISH_ID: &str = "__FINISH__";
+
+// ---------- progress / cancellation (embedder API) ----------
+
+/// Which direction a [`TransferProgress`] describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgressPhase {
+    Sending,
+    Receiving,
+}
+
+/// Point-in-time progress for the current transfer. `bytes_done` counts
+/// payload bytes confirmed present at the receiver: chunks skipped via
+/// resume are included from the start, so a resumed transfer's progress
+/// begins partway. Sender-side `bytes_done` for sends trails by at most
+/// the chunks buffered in the socket (no per-chunk ack in the protocol).
+#[derive(Debug, Clone)]
+pub struct TransferProgress {
+    pub phase: ProgressPhase,
+    pub current_file: String,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub chunks_done: u64,
+    pub chunks_total: u64,
+}
+
+/// Shared flag embedders set to abort a transfer cooperatively. Checked
+/// between chunks; an aborted receive keeps partial + bitmap for resume.
+pub type CancelToken = Arc<AtomicBool>;
+
+pub fn new_cancel_token() -> CancelToken {
+    Arc::new(AtomicBool::new(false))
+}
+
+/// Called (throttled by chunk boundaries, ≤1 per 4 MB chunk) with progress.
+pub type ProgressCallback = Arc<dyn Fn(TransferProgress) + Send + Sync + 'static>;
+
+fn emit_progress(progress: &Option<ProgressCallback>, p: TransferProgress) {
+    if let Some(cb) = progress {
+        cb(p);
+    }
+}
+
+fn check_cancelled(cancel: &CancelToken) -> anyhow::Result<()> {
+    anyhow::ensure!(!cancel.load(Ordering::SeqCst), "transfer cancelled");
+    Ok(())
+}
 
 // ---------- framing helpers ----------
 
@@ -100,10 +148,24 @@ struct Partial {
     bitmap: Bitmap,
 }
 
-async fn handle_conn(mut stream: TcpStream, dir: PathBuf) -> anyhow::Result<()> {
+async fn handle_conn(
+    mut stream: TcpStream,
+    dir: PathBuf,
+    cancel: &CancelToken,
+    progress: &Option<ProgressCallback>,
+) -> anyhow::Result<()> {
     let manifest_bytes = read_msg(&mut stream).await?;
     let manifest: Manifest = serde_json::from_slice(&manifest_bytes)?;
     anyhow::ensure!(manifest.chunk_size > 0, "chunk_size must be > 0");
+
+    let bytes_total: u64 = manifest.files.iter().map(|e| e.size).sum();
+    let chunks_total: u64 = manifest
+        .files
+        .iter()
+        .map(|e| chunk_count(e.size, manifest.chunk_size))
+        .sum();
+    let mut bytes_done: u64 = 0;
+    let mut chunks_done: u64 = 0;
 
     let mut partials: HashMap<String, Partial> = HashMap::new();
     let mut bitmaps: HashMap<String, String> = HashMap::new();
@@ -140,6 +202,14 @@ async fn handle_conn(mut stream: TcpStream, dir: PathBuf) -> anyhow::Result<()> 
             .await?;
         f.set_len(entry.size).await?;
 
+        // Resume accounting: chunks already present count as done.
+        for i in 0..n {
+            if bitmap.get(i) {
+                chunks_done += 1;
+                bytes_done += chunk_len(entry.size, manifest.chunk_size, i);
+            }
+        }
+
         bitmaps.insert(entry.id.clone(), bitmap.to_hex());
         partials.insert(
             entry.id.clone(),
@@ -158,8 +228,25 @@ async fn handle_conn(mut stream: TcpStream, dir: PathBuf) -> anyhow::Result<()> 
     };
     write_msg(&mut stream, &resp).await?;
 
+    emit_progress(
+        progress,
+        TransferProgress {
+            phase: ProgressPhase::Receiving,
+            current_file: manifest
+                .files
+                .first()
+                .map(|e| e.path.clone())
+                .unwrap_or_default(),
+            bytes_done,
+            bytes_total,
+            chunks_done,
+            chunks_total,
+        },
+    );
+
     // Chunk frames until FINISH.
     loop {
+        check_cancelled(cancel)?;
         let hdr_bytes = read_msg(&mut stream).await?;
         let hdr: ChunkHeader = serde_json::from_slice(&hdr_bytes)?;
         if hdr.file_id == FINISH_ID {
@@ -186,6 +273,25 @@ async fn handle_conn(mut stream: TcpStream, dir: PathBuf) -> anyhow::Result<()> 
         // Persist bitmap after every chunk (spike correctness;
         // production batches to ~64 MB checkpoints — docs/06).
         partial.bitmap.save(&partial.bitmap_path)?;
+
+        bytes_done += hdr.len;
+        chunks_done += 1;
+        emit_progress(
+            progress,
+            TransferProgress {
+                phase: ProgressPhase::Receiving,
+                current_file: manifest
+                    .files
+                    .iter()
+                    .find(|e| e.id == hdr.file_id)
+                    .map(|e| e.path.clone())
+                    .unwrap_or_default(),
+                bytes_done,
+                bytes_total,
+                chunks_done,
+                chunks_total,
+            },
+        );
     }
 
     // Verify whole files, then rename partial -> final.
@@ -217,6 +323,16 @@ async fn handle_conn(mut stream: TcpStream, dir: PathBuf) -> anyhow::Result<()> 
 /// Run the receiver loop until killed. Ctrl-C / kill is safe: partials
 /// and bitmaps persist for the next `serve` + `send` resume.
 pub async fn serve(dir: PathBuf, port: u16) -> anyhow::Result<()> {
+    serve_with(dir, port, &new_cancel_token(), &None).await
+}
+
+/// [`serve`] with progress reporting and cooperative cancellation.
+pub async fn serve_with(
+    dir: PathBuf,
+    port: u16,
+    cancel: &CancelToken,
+    progress: &Option<ProgressCallback>,
+) -> anyhow::Result<()> {
     tokio::fs::create_dir_all(&dir).await?;
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     eprintln!("[easy-transfer] listening on 0.0.0.0:{port}  save-dir={}", dir.display());
@@ -224,8 +340,10 @@ pub async fn serve(dir: PathBuf, port: u16) -> anyhow::Result<()> {
         let (stream, peer) = listener.accept().await?;
         eprintln!("[easy-transfer] connection from {peer}");
         let d = dir.clone();
+        let c = cancel.clone();
+        let p = progress.clone();
         tokio::spawn(async move {
-            match handle_conn(stream, d).await {
+            match handle_conn(stream, d, &c, &p).await {
                 Ok(()) => eprintln!("[easy-transfer] transfer complete"),
                 Err(e) => eprintln!("[easy-transfer] transfer interrupted: {e:#} (resume by re-running send)"),
             }
@@ -237,12 +355,31 @@ pub async fn serve(dir: PathBuf, port: u16) -> anyhow::Result<()> {
 /// Lets embedders (Android foreground service) loop themselves and
 /// react after each completed/interrupted transfer (save-to-SAF, notify).
 pub async fn serve_once(dir: PathBuf, port: u16) -> anyhow::Result<()> {
+    serve_once_with(dir, port, &new_cancel_token(), &None).await
+}
+
+/// [`serve_once`] with progress reporting and cooperative cancellation.
+pub async fn serve_once_with(
+    dir: PathBuf,
+    port: u16,
+    cancel: &CancelToken,
+    progress: &Option<ProgressCallback>,
+) -> anyhow::Result<()> {
     tokio::fs::create_dir_all(&dir).await?;
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     eprintln!("[easy-transfer] listening (once) on 0.0.0.0:{port}  save-dir={}", dir.display());
-    let (stream, peer) = listener.accept().await?;
+    // Poll the cancel token while idle-waiting so embedders can stop us
+    // without a connection ever arriving.
+    let (stream, peer) = loop {
+        tokio::select! {
+            res = listener.accept() => break res?,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
+                check_cancelled(cancel)?;
+            }
+        }
+    };
     eprintln!("[easy-transfer] connection from {peer}");
-    handle_conn(stream, dir).await
+    handle_conn(stream, dir, cancel, progress).await
 }
 
 // ---------- client ----------
@@ -260,6 +397,18 @@ pub struct SendStats {
 /// Resume: asks the receiver for its bitmaps and sends only missing
 /// chunks — re-transfer after a 60% kill should be <2 s of data.
 pub async fn send_files(paths: &[PathBuf], peer: &str, chunk_size: u64) -> anyhow::Result<SendStats> {
+    send_files_with(paths, peer, chunk_size, &new_cancel_token(), &None).await
+}
+
+/// [`send_files`] with progress reporting and cooperative cancellation.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_files_with(
+    paths: &[PathBuf],
+    peer: &str,
+    chunk_size: u64,
+    cancel: &CancelToken,
+    progress: &Option<ProgressCallback>,
+) -> anyhow::Result<SendStats> {
     anyhow::ensure!(!paths.is_empty(), "nothing to send");
     let mut entries = Vec::new();
     for p in paths {
@@ -283,6 +432,38 @@ pub async fn send_files(paths: &[PathBuf], peer: &str, chunk_size: u64) -> anyho
     let resp: PrepareResponse = serde_json::from_slice(&resp_bytes)?;
     anyhow::ensure!(resp.accept, "receiver rejected transfer");
 
+    // Progress totals + resume accounting (skipped chunks count as done).
+    let bytes_total: u64 = entries.iter().map(|e| e.size).sum();
+    let chunks_total: u64 = entries
+        .iter()
+        .map(|e| chunk_count(e.size, chunk_size))
+        .sum();
+    let mut bytes_done: u64 = 0;
+    let mut chunks_done: u64 = 0;
+    for entry in &entries {
+        let n = chunk_count(entry.size, chunk_size);
+        if let Some(hex) = resp.bitmaps.get(&entry.id) {
+            let bm = Bitmap::from_hex(hex, n)?;
+            for i in 0..n {
+                if bm.get(i) {
+                    chunks_done += 1;
+                    bytes_done += chunk_len(entry.size, chunk_size, i);
+                }
+            }
+        }
+    }
+    emit_progress(
+        progress,
+        TransferProgress {
+            phase: ProgressPhase::Sending,
+            current_file: entries.first().map(|e| e.path.clone()).unwrap_or_default(),
+            bytes_done,
+            bytes_total,
+            chunks_done,
+            chunks_total,
+        },
+    );
+
     let mut stats = SendStats {
         files: entries.len(),
         ..Default::default()
@@ -296,6 +477,7 @@ pub async fn send_files(paths: &[PathBuf], peer: &str, chunk_size: u64) -> anyho
         };
         let mut file = tokio::fs::File::open(path).await?;
         for i in 0..n {
+            check_cancelled(cancel)?;
             if bitmap.get(i) {
                 stats.chunks_skipped_resume += 1;
                 continue;
@@ -323,6 +505,19 @@ pub async fn send_files(paths: &[PathBuf], peer: &str, chunk_size: u64) -> anyho
                     stats.chunks_sent
                 );
             }
+            bytes_done += len;
+            chunks_done += 1;
+            emit_progress(
+                progress,
+                TransferProgress {
+                    phase: ProgressPhase::Sending,
+                    current_file: entry.path.clone(),
+                    bytes_done,
+                    bytes_total,
+                    chunks_done,
+                    chunks_total,
+                },
+            );
         }
     }
 
@@ -340,4 +535,93 @@ pub async fn send_files(paths: &[PathBuf], peer: &str, chunk_size: u64) -> anyho
     let ack: Ack = serde_json::from_slice(&ack_bytes)?;
     anyhow::ensure!(ack.ok, "receiver reported failure: {}", ack.message);
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    #[tokio::test]
+    async fn cancelled_send_aborts_and_keeps_receiver_partial() {
+        let base = std::env::temp_dir().join(format!("et-cancel-test-{}", std::process::id()));
+        let src_dir = base.join("src");
+        let recv_dir = base.join("recv");
+        tokio::fs::create_dir_all(&src_dir).await.unwrap();
+        tokio::fs::create_dir_all(&recv_dir).await.unwrap();
+        let src_file = src_dir.join("big.bin");
+        tokio::fs::write(&src_file, vec![7u8; 16 * 1024 * 1024])
+            .await
+            .unwrap();
+
+        // Pick a free port, then hand it to serve_once_with.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let recv_token = new_cancel_token();
+        let recv_task = tokio::spawn(async move {
+            serve_once_with(recv_dir, port, &recv_token, &None).await
+        });
+        // Give serve_once_with a moment to bind (loopback bind is fast).
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        let seen: Arc<StdMutex<Vec<TransferProgress>>> = Arc::new(StdMutex::new(Vec::new()));
+        let cancel = new_cancel_token();
+        let seen2 = seen.clone();
+        let cancel2 = cancel.clone();
+        let progress: Option<ProgressCallback> = Some(Arc::new(move |p| {
+            // Cancel mid-transfer: flip the token once 2 chunks are sent.
+            // (A pre-cancelled token would send zero chunks and the
+            // receiver would never persist a bitmap to assert on.)
+            if p.chunks_done >= 2 {
+                cancel2.store(true, Ordering::SeqCst);
+            }
+            seen2.lock().unwrap().push(p);
+        }));
+
+        let err = send_files_with(
+            std::slice::from_ref(&src_file),
+            &format!("127.0.0.1:{port}"),
+            crate::protocol::CHUNK_SIZE,
+            &cancel,
+            &progress,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("cancelled"),
+            "expected cancellation error, got: {err:#}"
+        );
+
+        // Receiver sees the dropped connection and errors out; the
+        // partial + bitmap remain on disk for a later resume, and no
+        // final file is produced.
+        let recv_err = recv_task.await.unwrap().unwrap_err();
+        assert!(
+            format!("{recv_err:#}").contains("unexpected end of file")
+                || format!("{recv_err:#}").contains("early eof")
+                || format!("{recv_err:#}").contains("failed to fill whole buffer"),
+            "expected EOF interruption, got: {recv_err:#}"
+        );
+
+        let snapshots = seen.lock().unwrap();
+        assert!(
+            snapshots
+                .iter()
+                .any(|p| p.phase == ProgressPhase::Sending
+                    && p.bytes_total == 16 * 1024 * 1024),
+            "expected an initial Sending progress snapshot, got: {snapshots:?}"
+        );
+        drop(snapshots);
+
+        let partial = base.join("recv").join("big.et-partial");
+        let bitmap = base.join("recv").join("big.et-bitmap");
+        let final_file = base.join("recv").join("big.bin");
+        assert!(partial.exists(), "partial file should be kept for resume");
+        assert!(bitmap.exists(), "bitmap should be kept for resume");
+        assert!(!final_file.exists(), "no final file may appear on cancel");
+
+        let _ = tokio::fs::remove_dir_all(&base).await;
+    }
 }

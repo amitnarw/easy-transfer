@@ -14,8 +14,10 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.documentfile.provider.DocumentFile
-import dev.easytransfer.ffi.sendFiles
-import dev.easytransfer.ffi.serveOnce
+import dev.easytransfer.ffi.TransferHandle
+import dev.easytransfer.ffi.TransferSnapshot
+import dev.easytransfer.ffi.startSend
+import dev.easytransfer.ffi.startServeOnce
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,15 +40,17 @@ import java.io.File
  *    status reported via [status]; service stops itself afterwards unless serving
  *  - stop via `stopService(...)` from the UI
  *
- * Known slice limits: cancelling the scope cannot interrupt a blocking
- * Rust call already in flight (engine cancel token pending); POST_NOTIFICATIONS
- * is not requested yet, so the FGS notification may be hidden on Android 13+.
+ * Known slice limits: cancel is cooperative, checked between chunks
+ * (and while idle-waiting for a connection) — a chunk already in flight
+ * finishes first; POST_NOTIFICATIONS is not requested yet, so the FGS
+ * notification may be hidden on Android 13+.
  */
 class TransferService : Service() {
 
     companion object {
         const val ACTION_SERVE = "dev.easytransfer.action.SERVE"
         const val ACTION_SEND = "dev.easytransfer.action.SEND"
+        const val ACTION_CANCEL = "dev.easytransfer.action.CANCEL"
         const val EXTRA_DIR = "dir"
         const val EXTRA_PATH = "path"
         const val EXTRA_PEER = "peer"
@@ -66,6 +70,15 @@ class TransferService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+
+    @Volatile
+    private var currentHandle: TransferHandle? = null
+
+    @Volatile
+    private var progressPercent: Int = -1
+
+    @Volatile
+    private var lastShownPercent: Int = -1
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -95,21 +108,58 @@ class TransferService : Service() {
                 val peer = intent.getStringExtra(EXTRA_PEER).orEmpty()
                 scope.launch {
                     status.value = "Sending ${File(path).name} -> $peer"
+                    progressPercent = -1
+                    lastShownPercent = -1
                     notifyStatus()
                     try {
-                        val s = sendFiles(listOf(path), peer)
-                        status.value =
-                            "Sent ${s.bytesSent} bytes (chunks=${s.chunksSent}, " +
-                                "skippedResume=${s.chunksSkippedResume})"
+                        val handle = startSend(listOf(path), peer)
+                        currentHandle = handle
+                        val outcome = pollHandle(handle, "Sending")
+                        currentHandle = null
+                        runCatching { handle.close() }
+                        status.value = outcome
                     } catch (t: Throwable) {
                         status.value = "Send failed: ${t.message}"
                     }
+                    progressPercent = -1
                     notifyStatus()
                     if (!serving) stopSelf()
                 }
             }
+            ACTION_CANCEL -> {
+                val handle = currentHandle
+                if (handle != null) {
+                    handle.cancel()
+                    status.value = "Cancelling…"
+                    notifyStatus()
+                } else if (!serving) {
+                    stopSelf()
+                }
+            }
         }
         return START_STICKY
+    }
+
+    /** Poll a handle every 500 ms, refreshing status/notification on % change. */
+    private suspend fun pollHandle(handle: TransferHandle, verb: String): String {
+        while (!handle.isFinished()) {
+            updateFromSnapshot(handle.snapshot(), verb)
+            delay(500)
+        }
+        progressPercent = -1
+        return handle.outcome()
+    }
+
+    private fun updateFromSnapshot(snap: TransferSnapshot, verb: String) {
+        if (snap.bytesTotal == 0uL) return
+        val percent = (snap.bytesDone * 100uL / snap.bytesTotal).toInt()
+        progressPercent = percent
+        if (percent == lastShownPercent) return
+        lastShownPercent = percent
+        status.value =
+            "$verb ${snap.currentFile} $percent% " +
+                "(${snap.bytesDone / (1024uL * 1024uL)}/${snap.bytesTotal / (1024uL * 1024uL)} MB)"
+        notifyStatus()
     }
 
     private suspend fun serveLoop(dir: String) {
@@ -120,13 +170,24 @@ class TransferService : Service() {
         seedKnown(dirFile, known)
         while (true) {
             status.value = "Receiving on :$PORT -> $dir"
+            progressPercent = -1
+            lastShownPercent = -1
             notifyStatus()
             try {
-                serveOnce(dir, PORT)
-                status.value = "Received transfer into $dir"
+                val handle = startServeOnce(dir, PORT)
+                currentHandle = handle
+                val outcome = pollHandle(handle, "Receiving")
+                currentHandle = null
+                runCatching { handle.close() }
+                status.value = if (outcome.startsWith("ok:")) {
+                    "Received transfer into $dir"
+                } else {
+                    "Receive interrupted: $outcome (waiting for retry)"
+                }
             } catch (t: Throwable) {
                 status.value = "Receive interrupted: ${t.message} (waiting for retry)"
             }
+            progressPercent = -1
             notifyStatus()
             copyNewToSaf(dirFile, known)
             delay(500)
@@ -201,6 +262,7 @@ class TransferService : Service() {
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentIntent(open)
+            .setProgress(100, progressPercent.coerceIn(0, 100), progressPercent < 0)
             .setOngoing(true)
             .build()
     }
@@ -236,6 +298,7 @@ class TransferService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { currentHandle?.cancel() }
         scope.cancel()
         serving = false
         status.value = "idle"
