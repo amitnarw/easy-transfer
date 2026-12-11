@@ -1,0 +1,15 @@
+[package]
+name = "transfer-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "UniFFI surface exposing transfer-core to Kotlin (Android/TV, later iOS)"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+# P1: uniffi = "0.33" — generated Kotlin bindings via cargo-ndk/OxiKT.
+# Kept dependency-free until the Android shell lands so the P0 workspace
+# builds anywhere with just a stock Rust toolchain.
+transfer-core = { path = "../transfer-core" }

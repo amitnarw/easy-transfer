@@ -1,0 +1,100 @@
+//! Headless EasyTransfer CLI — the P0 gate vehicle (docs/12-roadmap.md).
+//!
+//!   easy-transfer serve [--dir DIR] [--port N]
+//!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES]
+//!   easy-transfer hash <FILE>
+
+use std::path::PathBuf;
+use transfer_core::protocol::{CHUNK_SIZE, DEFAULT_PORT};
+
+fn usage() -> ! {
+    eprintln!(
+        "EasyTransfer CLI (P0)\n\n\
+         USAGE:\n  \
+         easy-transfer serve [--dir DIR] [--port N]\n  \
+         easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES]\n  \
+         easy-transfer hash <FILE>\n\n\
+         Resume: kill serve mid-transfer, restart it, re-run send —\n\
+         only missing chunks are re-sent. Verify speed vs `iperf3`."
+    );
+    std::process::exit(2);
+}
+
+fn opt(args: &[String], name: &str) -> Option<String> {
+    args.windows(2)
+        .find(|w| w[0] == name)
+        .map(|w| w[1].clone())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        usage();
+    }
+    match args[0].as_str() {
+        "serve" => {
+            let dir = opt(&args, "--dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let port: u16 = opt(&args, "--port")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(DEFAULT_PORT);
+            transfer_core::transfer::serve(dir, port).await
+        }
+        "send" => {
+            let to = opt(&args, "--to").unwrap_or_else(|| {
+                eprintln!("error: --to IP:PORT is required\n");
+                usage();
+            });
+            let chunk_size: u64 = opt(&args, "--chunk-size")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(CHUNK_SIZE);
+            let mut files: Vec<PathBuf> = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                let a = &args[i];
+                if a == "--to" || a == "--chunk-size" {
+                    i += 2;
+                    continue;
+                }
+                if a.starts_with("--") {
+                    eprintln!("unknown flag {a}");
+                    usage();
+                }
+                files.push(PathBuf::from(a));
+                i += 1;
+            }
+            if files.is_empty() {
+                eprintln!("error: at least one FILE is required\n");
+                usage();
+            }
+            let t0 = std::time::Instant::now();
+            let stats = transfer_core::transfer::send_files(&files, &to, chunk_size).await?;
+            let secs = t0.elapsed().as_secs_f64();
+            let mbps = if secs > 0.0 {
+                stats.bytes_sent as f64 / secs / 1_000_000.0
+            } else {
+                0.0
+            };
+            eprintln!(
+                "[easy-transfer] done: {} file(s), {} bytes sent ({} chunks), \
+                 {} chunks skipped via resume, {:.1} MB/s wire throughput in {:.2}s",
+                stats.files,
+                stats.bytes_sent,
+                stats.chunks_sent,
+                stats.chunks_skipped_resume,
+                mbps,
+                secs
+            );
+            Ok(())
+        }
+        "hash" => {
+            let file = args.get(1).unwrap_or_else(|| usage());
+            let h = transfer_core::hash::hash_file(&PathBuf::from(file))?;
+            println!("{h}  {file}");
+            Ok(())
+        }
+        _ => usage(),
+    }
+}

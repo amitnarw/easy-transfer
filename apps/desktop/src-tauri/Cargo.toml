@@ -1,0 +1,24 @@
+[package]
+name = "easy-transfer-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "EasyTransfer desktop shell (Tauri 2 + React). Engine = transfer-core, in-process."
+
+[lib]
+name = "easy_transfer_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+transfer-core = { path = "../../../core/transfer-core" }
+
+# Standalone crate: keep it out of the root workspace (built with `cargo tauri build`).
+[workspace]

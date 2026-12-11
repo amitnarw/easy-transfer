@@ -1,0 +1,15 @@
+[package]
+name = "transfer-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless EasyTransfer binary: serve / send / hash (P0 gate vehicle)"
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+transfer-core = { path = "../transfer-core" }
+
+[[bin]]
+name = "easy-transfer"
+path = "src/main.rs"

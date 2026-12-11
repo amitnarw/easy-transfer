@@ -1,0 +1,16 @@
+target/
+**/*.rs.bk
+*.et-partial
+*.et-bitmap
+incoming/
+testdata/
+*.log
+node_modules/
+dist/
+.gradle/
+build/
+*.apk
+*.aab
+local.properties
+.env
+.DS_Store

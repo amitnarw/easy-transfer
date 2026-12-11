@@ -1,0 +1,52 @@
+# 08 — Stack decision trail
+
+## Evolution
+
+1. **Initial sketch:** Flutter/Dart (LocalSend-proven) — fast to demo.
+2. **User constraint:** React Native/Expo, free services only,
+   Android + Windows + TV first.
+3. **User constraint:** "super fast" → Kotlin Android? Electron/Tauri?
+   Single codebase possible? Torrent? (answered in `10`, `11`).
+4. **User choices:** Kotlin Multiplatform ✅, Tauri + React for Windows ✅.
+5. **Resolution (this doc):** those two conflict at the engine layer
+   (Tauri is Rust, cannot call Kotlin). Chosen: **Path A — one Rust
+   engine, Kotlin UI (Android/TV/iOS later), React UI (desktop).**
+
+## Options matrix (Dec 2026 state of the art)
+
+| Option | UI | Engine | TV | Windows | Verdict |
+|---|---|---|---|---|---|
+| RN + Expo | RN | JS bridge | tvos fork (lags releases) | Electron only; no RN-Windows WebRTC | ❌ base64 data-path tax |
+| Flutter + Dart | Flutter | Dart | community-grade | Flutter desktop | prototype only |
+| KMP + Compose (Kotlin engine) | Compose | JVM/ART | ✅ `androidx.tv:tv-material` | Compose Desktop ~120 MB | excellent, but user picked Tauri |
+| **Rust engine + Compose UI + Tauri/React UI** | Compose + React | **Rust (once)** | ✅ first-party TV | ✅ ~5–10 MB | ✅ **chosen** |
+| Rust + 3 native UIs | Compose/SwiftUI/React | Rust | ✅ | ✅ | most work, no benefit |
+| Two engines (Kotlin+Rust) | Compose + React | 2× | ✅ | ✅ | +40% work, divergence risk |
+
+## Why Rust engine (speed facts)
+
+At 1 GbE (125 MB/s) Rust/Kotlin/Node all saturate. Rust wins where it
+matters for "super fast": 2.5/10 GbE, many-small-file storms, lossy Wi-Fi
+(QUIC congestion control), zero-copy (`sendfile`/`TransmitFile`/
+`copy_file_range`), BLAKE3 3–7 GB/s, no GC/bridge pauses. And it's
+**already required** by the chosen Tauri shell — one engine, not two.
+
+Versions pinned (verified Dec 2026): Tauri 2.13, UniFFI 0.33
+(JNI backend experimental, JNA fallback), `quinn`, `rustls`, `blake3`,
+`mdns-sd`, `axum`, `cargo-ndk`, Compose Multiplatform 1.13 (Dec 1 2026;
+Android/iOS/Desktop Stable, Web Beta), `react-native-tvos` 0.86-stable
+(only relevant to the rejected RN path).
+
+## Costs accepted
+
+- Three languages (Rust, Kotlin, TS) — buys native TV + tiny Windows app.
+- Two UIs (~8 screens each) — kept dumb: render `TransferSnapshot`,
+  send intents.
+- Rust learning curve — mitigated by P0 CLI-only spike (no UI) first.
+- UniFFI+NDK plumbing (~2–3 days) — `cargo-ndk`; Gobley/OxiKT exist if
+  Gradle integration fights back.
+
+## Free-services constraint honoured
+
+$0/month: Cloudflare TURN (1,000 GB/mo free) + STUN, Worker/DO signaling,
+Pages hosting, local builds, GitHub Releases. See `04-network-paths.md`.
