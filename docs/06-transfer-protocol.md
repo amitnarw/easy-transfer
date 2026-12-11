@@ -6,6 +6,44 @@ Any size (tested to 120 GB class workloads like LocalSend users report),
 resumable after kill/reboot/Wi-Fi drop, folders without zip limits,
 verifiable integrity, streaming (never whole-file in RAM).
 
+## Implementation status (2026-12-11)
+
+Implemented today (own-mode, plain TCP framing): manifest exchange,
+per-file chunk bitmaps over the wire, missing-chunk-only streaming,
+per-chunk + whole-file BLAKE3 verification, partial+bitmap persistence
+surviving kill (verified at 512 MB and 10 GB loopback, and 1 GB over
+Wi-Fi with cancel→resume), cooperative cancel, progress snapshots,
+receiver prepare-confirmation gate (see `protocol.md` §2.2 notes).
+
+Wire reality (2026-12-11): u64 big-endian length-prefixed JSON over
+plain TCP. No HTTP layer, no TLS. Discovery is multicast
+announce/listen + mDNS (`_easytransfer._tcp`) + UDP subnet sweep
+(probe → unicast announce reply). Wire field names are snake_case
+(`transfer_id`, `chunk_hashes`, …); the camelCase manifest below is
+the design example, not the wire format.
+
+Corrections to the design text below: `transferId` is not a stable
+UUID — each send mints a new `pid-seconds` id, and the session id on
+the wire is the hardcoded `"p0-session"`. Resume works via on-disk
+sidecars, and the receiver trusts the bitmap sidecar unbound to
+transferId/size/chunk hashes. Persistence is the opposite of the
+"batched every 64 MB" design: the bitmap is saved after EVERY chunk,
+with the partial file reopened/seeked/flushed per chunk. The sender
+flattens files to `file_name` only (`mtime` sent as `""`, `file_type`
+sent as `application/octet-stream`); there is no folder-tree or mtime
+restore, and same-basename files collide because file `id` = name.
+`set_nodelay` and preallocation via `set_len` ARE done, on a single
+sequential stream. Fingerprints are unauthenticated display/trust
+strings only (CLI: BLAKE3(alias:port); Android: persisted random
+UUID); trusted-device auto-accept trusts that spoofable string.
+
+Not yet implemented (design targets below remain): parallel chunk
+streams (single stream today), `sendfile`/zero-copy, batched bitmap
+checkpoints (persisted per chunk today), binding bitmap validity to
+`transferId`+size+hashes (sidecar trusted today), sender-side folder
+trees (CLI sends flat files; receiver already handles nested relative
+paths safely), mtime restoration, TLS, LocalSend v2 compat, swarm mode.
+
 ## Manifest
 
 ```jsonc
@@ -23,26 +61,52 @@ verifiable integrity, streaming (never whole-file in RAM).
 }
 ```
 
+> **Status (2026-12-11):** this example is illustrative/design only. The
+> wire format is snake_case (`transfer_id`, `chunk_size`, `chunk_hashes`,
+> `file_name`, …) inside u64-BE length-prefixed JSON over plain TCP.
+> `transferId` is NOT a stable-across-resume UUID: each send generates a
+> `pid-seconds` id, and the wire session id is hardcoded `"p0-session"`.
+> Sender reality: files are flattened to `file_name` only, `mtime` is
+> sent as `""`, `file_type` as `application/octet-stream`; file `id` is
+> the file name, so same-basename files collide.
+
 ## Flow
 
 1. **Prepare** — sender posts manifest; receiver replies per-file
    **chunk bitmap** (what it already has) if resuming, else all-missing.
 2. **Stream** — sender uploads only missing chunks. 2–4 parallel streams.
    1–4 MB buffers. Zero-copy `sendfile`/`TransmitFile` where possible.
+   > Status (2026-12-11): single sequential stream only; no parallel
+   > streams, no zero-copy. Sender does a whole-file hash pre-pass, then
+   > re-reads and re-hashes each chunk to send it.
 3. **Verify** — per-chunk hash, then whole-file BLAKE3.
    (LocalSend v2 compat mode uses SHA-256; own mode uses BLAKE3 —
    3–7 GB/s SIMD, parallelises; hardware SHA-256 is the fallback.)
 4. **Persist** — bitmap written to disk after each chunk (batched, e.g.
    every N chunks / 64 MB checkpoint) → survives kill/reboot.
+   > **Corrected (2026-12-11):** implemented behaviour is
+   > the opposite of "batched" — bitmap saved after EVERY chunk, with
+   > file reopen/seek/flush per chunk. Survives kill, at per-chunk cost.
 5. **Resume** — new session, same `transferId`, diff bitmaps, continue.
    **Target: <2 s of re-transfer after kill at 60%.**
+   > **Corrected (2026-12-11):** no stable `transferId` — a new
+   > `pid-seconds` id per send, wire session id hardcoded `"p0-session"`.
+   > Resume works via on-disk sidecars; the receiver trusts the bitmap
+   > sidecar unbound to transferId/size/chunk hashes.
 6. **Finish** — rename partial → final, restore mtimes, report.
+   > Status (2026-12-11): rename + whole-file re-hash done; mtime
+   > restore NOT implemented (sender sends `mtime: ""`).
 
 ## Folders
 
 File tree in manifest. Per-file resume. Correct timestamps. No zip
 (FAT/exFAT zip limits and 4 GB issues avoided). Destination filesystem
 check: warn if target FS can't hold the file (FAT32 = 4 GB/file ceiling).
+
+> Status (2026-12-11): NOT implemented sender-side — sender flattens
+> to `file_name` only (`mtime: ""`, `file_type: application/octet-stream`),
+> no tree/mtime restore, and file `id` = name so same-basename files
+> collide. Receiver already handles nested relative paths safely.
 
 ## LocalSend v2 interop (compat layer)
 
@@ -54,7 +118,23 @@ Fingerprint = SHA-256(cert). Transfers to LocalSend peers are v2
 all-or-nothing (no bitmaps); transfers to EasyTransfer peers use the
 resume extension. Detect peer capability from `register` response.
 
+> **Corrected (2026-12-11): the paragraph above is FALSE as implemented
+> — it is a design target only.** There is no HTTP layer at all (hence
+> no `/register` etc.): the wire is u64-BE length-prefixed JSON over
+> plain TCP. The subnet sweep is a UDP probe → unicast announce reply,
+> not an HTTP `/register` sweep. There is no certificate, so
+> "Fingerprint = SHA-256(cert)" does not hold (see Crypto below).
+> LocalSend v2 interop is not implemented.
+
 ## Crypto
+
+> **Corrected (2026-12-11): NONE of this section is implemented.**
+> Transport is plain TCP — no TLS 1.3, no self-signed cert, no Ed25519
+> device keypair, no SPAKE2. The CLI fingerprint is BLAKE3(alias:port);
+> the Android fingerprint is a persisted random UUID. Both are
+> unauthenticated display/trust strings only, and trusted-device
+> auto-accept trusts that spoofable string. The bullets below remain
+> design targets.
 
 - **LAN:** TLS 1.3, on-the-fly self-signed cert, fingerprint carried in QR
   (pin out-of-band; TOFU with confirm-prompt on first pairing).
@@ -71,6 +151,12 @@ Disable Nagle, 1–4 MB socket buffers, 2–4 parallel chunk streams,
 optional zstd only for compressible payloads, `FLAG_KEEP_SCREEN_ON` /
 wake locks, never hash on UI thread, preallocate destination file,
 no fsync per chunk.
+
+> Status (2026-12-11): `TCP_NODELAY` (`set_nodelay`) done; preallocate
+> via `set_len` done; Android FGS + wake/Wi-Fi locks done/verified.
+> NOT done: 1–4 MB socket buffers, parallel streams, zstd — single
+> sequential 4 MiB-chunk stream today, and the partial file is
+> flushed per chunk (see Persist correction above).
 
 ## Swarm mode (phase 3, optional)
 

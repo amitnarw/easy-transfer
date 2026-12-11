@@ -1,5 +1,12 @@
 # 08 — Stack decision trail
 
+> **Implementation status (2026-12-11):** Decision below stands, but read
+> the matrix/version notes against reality: only the Android-phone +
+> Rust-engine path is proven. TV is plain Compose (no `tv-material`),
+> Windows GUI is an unbuilt placeholder (P2 next, MSVC needed), and
+> several "pinned" versions were researched, not adopted — see corrections
+> inline.
+
 ## Evolution
 
 1. **Initial sketch:** Flutter/Dart (LocalSend-proven) — fast to demo.
@@ -19,7 +26,7 @@
 | RN + Expo | RN | JS bridge | tvos fork (lags releases) | Electron only; no RN-Windows WebRTC | ❌ base64 data-path tax |
 | Flutter + Dart | Flutter | Dart | community-grade | Flutter desktop | prototype only |
 | KMP + Compose (Kotlin engine) | Compose | JVM/ART | ✅ `androidx.tv:tv-material` | Compose Desktop ~120 MB | excellent, but user picked Tauri |
-| **Rust engine + Compose UI + Tauri/React UI** | Compose + React | **Rust (once)** | ✅ first-party TV | ✅ ~5–10 MB | ✅ **chosen** |
+| **Rust engine + Compose UI + Tauri/React UI** | Compose + React | **Rust (once)** | ✅ first-party TV | ✅ ~5–10 MB | ✅ **chosen — but status (2026-12-11): TV is plain Compose/Material3, NO `androidx.tv`; Windows GUI unbuilt placeholder (P2, MSVC Build Tools needed); ~5–10 MB parity claim not yet real. Only Android-phone + Rust engine proven.** |
 | Rust + 3 native UIs | Compose/SwiftUI/React | Rust | ✅ | ✅ | most work, no benefit |
 | Two engines (Kotlin+Rust) | Compose + React | 2× | ✅ | ✅ | +40% work, divergence risk |
 
@@ -37,6 +44,13 @@ Versions pinned (verified Dec 2026): Tauri 2.13, UniFFI 0.33
 Android/iOS/Desktop Stable, Web Beta), `react-native-tvos` 0.86-stable
 (only relevant to the rejected RN path).
 
+> **Correction (2026-12-11) — researched ≠ in use:** Core deps are
+> `anyhow`/`blake3`/`serde`/`tokio` + `mdns-sd` 0.22; UniFFI 0.33.0 via
+> the JNA Android path (not experimental JNI); `qrcode` CLI-only; **no**
+> `quinn`/`rustls` in core; `axum` only in the placeholder signaling
+> crate. Android uses Compose BOM 2024.10.01, not CMP 1.13. Tauri 2.13 /
+> CMP 1.13 above were the Dec-2026 current versions at research time.
+
 ## Costs accepted
 
 - Three languages (Rust, Kotlin, TS) — buys native TV + tiny Windows app.
@@ -44,7 +58,11 @@ Android/iOS/Desktop Stable, Web Beta), `react-native-tvos` 0.86-stable
   send intents.
 - Rust learning curve — mitigated by P0 CLI-only spike (no UI) first.
 - UniFFI+NDK plumbing (~2–3 days) — `cargo-ndk`; Gobley/OxiKT exist if
-  Gradle integration fights back.
+  Gradle integration fights back. **Retired (2026-12-11):** `cargo-ndk`
+  arm64 build verified; Gobley/OxiKT fallback never needed.
+- **Validated where it matters (2026-12-11):** coarse-grained blocking
+  FFI + pollable handles work in-process on Android (send/serve/hash,
+  progress/cancel via `TransferHandle` polling).
 
 ## Free-services constraint honoured
 

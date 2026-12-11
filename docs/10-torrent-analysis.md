@@ -24,8 +24,14 @@ Question: "what if we use something like torrent for transferring files?"
 ## What to borrow
 
 1. **Piece-level hashes** — in design (per-chunk BLAKE3/SHA-256).
+   **Done for 1→1 (2026-12-11):** per-chunk BLAKE3 hashes in manifest,
+   verified pre-write.
 2. **Resume by bitmap** — same idea, simpler.
+   **Done for 1→1 (2026-12-11):** proven on 512 MB and 10 GB loopback
+   transfers (chunks skipped on resume, final BLAKE3 identical).
 3. **Rarest-first fetching** — only for swarm mode.
+   **Still P4 future (2026-12-11):** no rarest-first/peer-exchange code;
+   browser/swarm remain future work. Verdict above intact.
 
 ## The good idea inside the question: Swarm Mode (phase 3)
 

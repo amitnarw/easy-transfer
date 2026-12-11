@@ -1,5 +1,10 @@
 # 09 — "Send Files to TV" (SFTTV) analysis
 
+> **Implementation status (2026-12-11):** SFTTV facts below are a
+> Dec-2026 competitor snapshot — still valid dated research; re-verify
+> ratings/downloads before any external use. Our wedge claims are
+> corrected per-claim at the end: only resume is delivered today.
+
 Incumbent researched at user's request (sendfilestotv.app, Play listing).
 
 ## Facts
@@ -8,6 +13,8 @@ Incumbent researched at user's request (sendfilestotv.app, Play listing).
 - **10M+ downloads, 4.3★, ~97K reviews** on Google Play.
 - Platforms: Android, Android TV, Fire TV, Windows, macOS, Linux.
 - Closed source, ad-supported, paid ad-removal. Own protocol — no interop.
+  **Protocols do not interoperate (2026-12-11):** SFTTV TCP/UDP 45001 vs
+  EasyTransfer 53317 plain-TCP JSON.
 - LAN only (TCP/UDP port 45001), no internet required. Hotspot mode exists.
 - Built-in FTP server is a praised secondary feature.
 - Common use: sideload APKs to TV, movies/photos phone→TV.
@@ -36,3 +43,11 @@ Android TV — the lane is open.
 Open source, no ads, no accounts. Real D-pad UX + QR pairing.
 Resume. Folder transfer. WAN fallback. Windows PC→TV that works.
 LocalSend-v2 interop (SFTTV peers remain siloed — acceptable).
+
+**Per-claim status (2026-12-11):**
+
+- Resume — ✅ delivered (own protocol, Android/CLI; bitmap + BLAKE3).
+- Folder transfer — ❌ flattened/not implemented.
+- WAN fallback — ❌ placeholder (signaling crate only; P3).
+- Windows PC→TV — ❌ no Windows GUI yet (P2 next, MSVC Build Tools needed).
+- LocalSend-v2 interop — ❌ none. (SFTTV interop also none — see port/protocol note above.)

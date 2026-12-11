@@ -9,6 +9,17 @@
 | **P4 — Browser + Swarm** | WebRTC receiver (Pages); 1→N swarm mode | ~3 wks | Zero-install receive on Chromium; one upload seeds 3 TVs |
 | **P5 — iOS** | Compose MP target, share extension, Files save, Local Network flow; macOS/Linux Tauri targets earlier (cheap) | ~4 wks | iPhone↔Android 2 GB (foreground receive) |
 
+## Implementation status (2026-12-11)
+
+| Phase | State | Gate evidence / remaining |
+|---|---|---|
+| P0 | Spike done; gate **provisional** | Loopback 10 GB kill→resume→hash match (2026-12-11). Real-LAN ≥85% `iperf3` / 20 GB / two machines still open (no second computer available; phone↔PC Wi-Fi verified at ≤1 GB). |
+| P1 | Largely implemented (phone) | UniFFI, Compose UI, SAF, share sheet, FGS, QR, discovery (multicast+mDNS+sweep), confirmation prompt + trust, progress/cancel, TV-landscape activity (phone-as-TV). Remaining gate items: phone→CLI 10 GB run; TV 5 GB on real TV/emulator (needs x86_64 `.so` + TV image for emulator). |
+| P2 | Not started | Scaffold only. Blocker: MSVC Build Tools not installed on dev machine (Tauri requires MSVC; install ~3–4 GB minimal components, then per-dir `stable-x86_64-pc-windows-msvc` override). |
+| P3–P5 | Not started | Signaling server is a `/health` placeholder; browser receiver is a static placeholder; iOS untouched. |
+
+Living checklist: root `README.md` Status section (updated per increment).
+
 Total to full Android+TV+Windows product: ~3.5 months focused solo.
 P0–P2 deliver the two things nobody else does (resume + TV).
 

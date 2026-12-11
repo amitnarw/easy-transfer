@@ -1,5 +1,13 @@
 # 02 — User pain points (Reddit + GitHub issues, verbatim themes)
 
+> **Implementation status (2026-12-11):** The design-response table below
+> is the original plan, not a delivery record. Shipped so far: QR/manual
+> entry and UDP subnet sweep for discovery. Not shipped: a diagnostics
+> screen ("why can't I see devices?" — log lines / peer list only),
+> zero-copy or parallel streams (single stream, per-chunk bitmap persist),
+> a Leanback UI (plain Compose — see `07-platform-constraints.md`), and
+> the iOS/browser rows (placeholders only).
+
 ## The complaints, ranked
 
 1. **"Only works on the same network."** The #1 LocalSend complaint in
@@ -44,13 +52,17 @@
 
 | Pain | Our response |
 |---|---|
-| Same-network only | Discovery ladder + WAN ladder (`04-network-paths.md`); P2P + TURN fallback |
-| No resume | Chunk bitmap persisted on disk; resume <2 s re-transfer (`06-transfer-protocol.md`) |
-| Discovery failures | QR/IP entry, subnet sweep, diagnostics screen ("why can't I see devices?") |
-| Slow transfers | Zero-copy, 1–4 MB buffers, parallel streams, wake locks (`11-performance.md`) |
-| TV unusable | Leanback UI, D-pad focus, big QR, trusted-device auto-accept |
-| iOS limits | Honest foreground-receive UI, Files-app save path |
-| Browser limits | Chromium File System Access streaming; explicit ~2 GB cap elsewhere |
+| Same-network only | Discovery ladder + WAN ladder (`04-network-paths.md`); P2P + TURN fallback — *status 2026-12-11: LAN discovery shipped; WAN/P2P/TURN not yet* |
+| No resume | Chunk bitmap persisted on disk; resume <2 s re-transfer (`06-transfer-protocol.md`) — *status: "<2 s" is an unmeasured target; sender re-hashes the whole file before connecting, so resume pays a full hash pre-pass* |
+| Discovery failures | QR/IP entry, subnet sweep, diagnostics screen ("why can't I see devices?") — *status: QR/manual + sweep shipped; diagnostics screen does not exist (log lines / peer list only)* |
+| Slow transfers | Zero-copy, 1–4 MB buffers, parallel streams, wake locks (`11-performance.md`) — *status: zero-copy/parallel streams not implemented; single stream, per-chunk bitmap persist* |
+| TV unusable | Leanback UI, D-pad focus, big QR, trusted-device auto-accept — *status: plain Compose, not Leanback/`androidx.tv` (see 07)* |
+| iOS limits | Honest foreground-receive UI, Files-app save path — *status: placeholder only* |
+| Browser limits | Chromium File System Access streaming; explicit ~2 GB cap elsewhere — *status: placeholder only* |
+
+> **Performance anchor (2026-12-11):** ~40 MB/s same-disk loopback including
+> the hash pre-pass, and ~20 MB/s PC↔phone over Wi-Fi observed — well under
+> the "40–110 MB/s" expectation in `04-network-paths.md` / `11-performance.md`.
 
 ## Sources
 

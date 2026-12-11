@@ -1,5 +1,10 @@
 # Sources (accessed 2026-12-11)
 
+> **Researched vs used (2026-12-11):** Entries below mix research
+> consulted with dependencies actually adopted. See "Implemented deps"
+> addendum at the end for what shipped; Gobley/OxiKT/`quinn`/`rustls`
+> were researched, **not used**.
+
 ## Repos (GitHub API verified)
 
 - localsend/localsend — 103,276★, Apache-2.0, Dart; v1.19.0 2026-11-24.
@@ -14,8 +19,8 @@
 - BIShare-project/bishare-flutter — 14★, Apache-2.0 (Flutter+Rust, links).
 - seemoo-lab/owl — 1,576★ AWDL; seemoo-lab/opendrop — AirDrop compat (research).
 - anacrolix/torrent (6,148★ Go), ikatson/rqbit (2,046★ Rust) — torrent libs.
-- tauri-apps/tauri — 113,621★, v2.13.0 (2026-11-28).
-- JetBrains/compose-multiplatform — 19,527★, v1.13.0 (2026-12-01); iOS stable since 1.8.0 (May 2025).
+- tauri-apps/tauri — 113,621★, v2.13.0 (2026-11-28).[^1]
+- JetBrains/compose-multiplatform — 19,527★, v1.13.0 (2026-12-01); iOS stable since 1.8.0 (May 2025).[^1]
 - JetBrains/kotlin, ktorio/ktor, square/okio, Kotlin/kotlinx-io.
 - mozilla/uniffi-rs — 5,215★, v0.33.0 (2026-11-20, JNI bindgen experimental); UbiqueInnovation/oxikt + gobley/gobley (Rust↔KMP).
 - quinn-rs/quinn (QUIC), rustls/rustls (TLS), BLAKE3-team/BLAKE3, keepsimple1/mdns-sd, tokio-rs/axum, bbqsrc/cargo-ndk.
@@ -56,5 +61,16 @@
 - Apple multicast entitlement doc; Android NSD doc (NsdManager).
 - Kotlin/Compose stability pages (kotlinlang.org): Android/iOS/Desktop Stable; Web Wasm Beta; CMP 1.13 platform minimums (Windows 10 x86-64/arm64).
 - UniFFI changelog v0.33.0; OxiKT/Gobley docs (production Rust↔KMP).
+
+## Implemented deps (addendum, 2026-12-11)
+
+Shipped in the repo today: `mdns-sd` 0.22, `blake3`, `tokio`, `serde`,
+`anyhow`, CLI-only `qrcode` 0.14, UniFFI 0.33.0 + JNA 5.14 (Android),
+zxing + play-services-code-scanner (Android). Researched, **not used**:
+Gobley/OxiKT, `quinn`, `rustls`.
+
+[^1]: Tauri 2.13 / CMP 1.13 were cited as current at research time.
+Desktop scaffold is unbuilt (MSVC Build Tools blocker on this machine,
+P2); Android uses Compose BOM 2024.10.01, not CMP.
 
 *All pricing/limits re-verify at implementation time — free tiers change.*

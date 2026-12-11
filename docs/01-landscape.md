@@ -2,6 +2,13 @@
 
 Stars/licenses/pushed dates verified via GitHub API on 2026-12-11.
 
+> **Implementation status (2026-12-11):** EasyTransfer is own-mode only so
+> far — no LocalSend wire compatibility is shipped (see Interop strategy
+> below). Its own discovery borrows LocalSend's multicast group
+> `224.0.0.167:53317` but uses EasyTransfer's own JSON announce:
+> discovery-shaped, transfer-incompatible. Competitor facts in this file
+> are a 2026-12-11 snapshot — re-verify before citing them as current.
+
 | Project | ★ | Platforms | Transport | WAN? | Resume? | TV? | License | Verdict |
 |---|---:|---|---|---|---|---|---|---|
 | **LocalSend** | 103,276 | Win/Mac/Linux/Android/iOS/FireOS | HTTPS/TCP, UDP multicast discovery | ❌ (WebRTC merged, disabled) | ❌ | ❌ broken | Apache-2.0 | The default. Benchmark + interop target. |
@@ -45,6 +52,11 @@ Stars/licenses/pushed dates verified via GitHub API on 2026-12-11.
 send to / receive from anyone who already has LocalSend on day one. Our
 value-add (resume, TV UX, WAN) layers on top. LocalSend sends are
 all-or-nothing; ours resume. See `protocol.md`.
+
+> **Status (2026-12-11):** Not implemented. No LocalSend wire compat has
+> shipped; EasyTransfer currently talks only to EasyTransfer. Discovery
+> borrows multicast `224.0.0.167:53317` with its own JSON announce, so it
+> is discovery-shaped but transfer-incompatible with LocalSend.
 
 ## PairDrop deep dive
 

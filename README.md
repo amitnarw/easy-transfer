@@ -83,8 +83,14 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     Android discovery merges multicast+mDNS+sweep into one deduped peer
     list (self/IPv6 filtered). Verified: PC logs phone via sweep+mDNS,
     phone lists PC once by name, sweep-only send to phone hash-identical.
+  - Docs sync complete (2026-12-11, audit + parallel agents): all 16
+    `docs/` files now carry dated implementation-status notes reconciling
+    the research/design with shipped P0+P1 reality (own-mode plain TCP, no
+    LocalSend interop/TLS yet, unauthenticated fingerprints, per-chunk
+    bitmap cost, plain-Compose TV, measured ~40 MB/s loopback / ~20 MB/s
+    Wi-Fi, real-LAN + real-TV gates still open).
     Next: P2 Windows GUI (Tauri; needs MSVC Build Tools on this machine).
-- [ ] P2 — Windows GUI (Tauri)
+- [ ] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode
 - [ ] P5 — iOS (Compose Multiplatform)

@@ -3,6 +3,15 @@
 Status: v0 (own protocol) + LocalSend v2.2 compatibility layer.
 Normative text lives here; code: `core/transfer-core`.
 
+**Implementation status (2026-12-11):** own-mode v1 is implemented over
+**plain TCP** (length-prefixed JSON framing, see `transfer.rs`) — the
+TLS 1.3 base URL in §2 is the target design, not yet built. Discovery
+(multicast, mDNS, UDP-probe sweep) and QR pairing are implemented (§1
+notes). LocalSend v2 compat (§3) and WAN (§4) are **not** implemented
+yet; signaling server is a health-check placeholder. Where implemented
+behavior differs from the target text below, dated implementation notes
+call it out.
+
 ## 1. Ports & discovery
 
 - TCP (transfer): `53317` (own mode + LocalSend-compat mode share the port;
@@ -13,6 +22,27 @@ Normative text lives here; code: `core/transfer-core`.
 - Subnet sweep fallback: `POST /register` to each /24 host (200 ms timeout,
   bounded parallelism).
 - QR payload (JSON): `{v:1, name, ip, port, fp: "<sha256-cert-fingerprint>", did: "<device-id>"}`.
+
+Implementation notes (2026-12-11):
+- Multicast announce **and listen** implemented (`discovery::discovery_loop`:
+  announce every 2 s, join group, first-sighting peer callback, self-fingerprint
+  filtered). Android holds a `MulticastLock` while discovering.
+- mDNS implemented via `mdns-sd`: register + browse `_easytransfer._tcp.local.`
+  with TXT `fp`/`alias`/`device_type`. Browse results are IPv4-only
+  (non-loopback preferred); the transport is IPv4 `ip:port` today.
+- Subnet sweep implemented as **UDP probe**, not `POST /register`: a
+  `probe:true` Announce (fingerprint `"sweep"`) is unicast to every `/24`
+  host at UDP 53317; `discovery_loop` peers reply with their announce
+  unicast to the source. There is no HTTP register endpoint yet.
+- QR pairing implemented both display directions: CLI `serve` prints the
+  payload JSON + terminal QR (LAN IP auto-detected, `--ip` override); the
+  Android TV activity renders it as a bitmap; the phone scans via Google
+  Code Scanner (no camera permission) and validates `v`/`ip`/`port` into
+  its peer field. Scanned fingerprints are **not** auto-trusted.
+- `fp` today is **not** a cert fingerprint: CLI uses `BLAKE3(alias:port)`,
+  Android a persisted random device UUID. It becomes a TLS cert
+  fingerprint when §2 transport lands; until then treat it as a
+  self-filter/display identity only, never as authentication.
 
 ## 2. Own protocol v1
 
@@ -30,6 +60,7 @@ Response mirrors sender + `features`. Multicast announce uses same shape.
 `POST /prepare-upload`:
 ```json
 { "info": {…device…}, "transferId": "uuid", "chunkSize": 4194304,
+  "senderAlias": "DESKTOP-XYZ", "senderFingerprint": "…",
   "files": { "<fileId>": { "fileName": "DCIM/VID_001.mp4", "size": 8589934592,
     "fileType": "video/mp4", "blake3": "…", "mtime": "2026-…Z" } } }
 ```
@@ -40,6 +71,21 @@ Response:
 ```
 Errors: 204 nothing needed · 400 bad body · 401 PIN · 403 rejected ·
 409 session busy · 429 rate-limited · 500.
+
+Implementation notes (2026-12-11):
+- `senderAlias`/`senderFingerprint` are implemented as optional manifest
+  fields (`#[serde(default)]`, wire-compatible with older senders).
+- **Receive confirmation gate:** before creating any partial, the receiver
+  presents the manifest to its embedder callback. Android shows a prompt
+  (sender alias/peer, fingerprint prefix, file list/sizes; 120 s timeout →
+  reject; "trust this device" persists the fingerprint for auto-accept).
+  Rejection is answered in-band with `accept:false` (sender sees
+  "receiver rejected transfer") and **no** partial/bitmap is created.
+  The CLI receiver auto-accepts (no callback).
+- Bitmap is persisted after **every** chunk today (correctness first);
+  the ~64 MB batched checkpoint below is the planned production behavior.
+- Bitmap validity is currently trusted from the sidecar file; binding it
+  to `transferId` + size + chunk hashes is planned (see code comments).
 
 ### 2.3 Chunk upload
 

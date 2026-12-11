@@ -63,5 +63,20 @@ See `04-network-paths.md` and root `README.md`.
 
 ## Status
 
-P0 in progress: Rust engine + CLI spike (LAN transfer + resume gate).
-See `12-roadmap.md`.
+Updated 2026-12-11 — see `README.md` Status section for the living
+checklist (this file is the stable thesis; README tracks execution).
+
+- **P0 spike done, gate provisional:** Rust engine + CLI transfer/resume
+  verified on loopback at 10 GB scale (kill → resume → BLAKE3 match).
+  The real-LAN gate (≥85% of `iperf3`, 20 GB, two machines) is still open
+  pending a second computer; phone↔PC transfers over real Wi-Fi have been
+  verified at smaller sizes instead.
+- **P1 largely implemented on a physical Android phone:** UniFFI engine
+  hosting in a foreground service, multicast+mDNS+sweep discovery, QR
+  pairing (CLI/TV display, phone scan), SAF receive folder, share-sheet
+  send, receive-confirmation prompt with trusted devices, progress +
+  cancel, and a TV-landscape activity (phone-as-TV verified; real-TV /
+  emulator 5 GB gate pending hardware).
+- **Next:** P2 Windows GUI (Tauri) once MSVC Build Tools are installed on
+  the dev machine; remaining P1 gates are the 10 GB phone→CLI run and
+  real-TV validation. See `12-roadmap.md`.

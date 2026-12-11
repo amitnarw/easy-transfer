@@ -6,23 +6,45 @@ automatically. Key architectural fact (confirmed in LocalSend Discussion
 transfer is plain HTTP(S)/TCP — it doesn't care whether the peer is
 on-link. Build one transfer engine; swap discovery + transport underneath.
 
+> **Implementation status (2026-12-11):** Implemented today: rung 0 + rung 2
+> only (multicast + mDNS + UDP subnet sweep + QR/manual IP). Rungs 3–8
+> (ICE/STUN/TURN, hotspot automation, Wi-Fi Direct/Aware, Bluetooth, QR Beam,
+> link upload) are **not available**; signaling is a `/health` placeholder
+> only. The ladder below is the design, with a per-rung status column.
+
 ## The ladder
 
-| # | Path | Works when | Speed | Cost | Caveat |
-|---|---|---|---|---|---|
-| 0 | Same LAN (mDNS + UDP multicast) | same router | 40–110 MB/s | free | guest/AP isolation blocks it |
-| 1 | Phone hotspot | no shared network | 20–60 MB/s | free | iOS can't create hotspot programmatically — user taps it |
-| 2 | QR / manual IP | discovery blocked, same subnet | same as LAN | free | IP must be reachable; defeats AP isolation |
-| 3 | P2P over internet (STUN + ICE hole punch) | normal NATs | 5–50 MB/s | free | fails ~15–30% (symmetric NAT/CGNAT) |
-| 4 | Relay / TURN | anything incl. CGNAT | 2–20 MB/s | **egress** | only 100% path; use Cloudflare free tier |
-| 5 | Link upload (encrypted, expiring) | recipient has no app | uplink-limited | storage | not P2P; WeTransfer-with-E2E |
-| 6 | Wi-Fi Aware / Wi-Fi Direct | Android↔Android no router; iOS 26+ Aware | 20–80 MB/s | free | Android↔iOS interop still open upstream |
-| 7 | Bluetooth | absolute last resort | ~0.1 MB/s | free | fine for contacts, useless for video |
-| 8 | QR Beam (animated QR) | airplane mode, tiny files | bytes/s | free | novelty; <1 MB realistically |
+| # | Path | Works when | Speed | Cost | Caveat | Status (2026-12-11) |
+|---|---|---|---|---|---|---|
+| 0 | Same LAN (mDNS + UDP multicast) | same router | 40–110 MB/s † | free | guest/AP isolation blocks it | **Implemented** (multicast + mDNS + UDP subnet sweep) |
+| 1 | Phone hotspot | no shared network | 20–60 MB/s | free | iOS can't create hotspot programmatically — user taps it | Not available (no hotspot automation) |
+| 2 | QR / manual IP | discovery blocked, same subnet | same as LAN | free | IP must be reachable; defeats AP isolation | **Implemented** (QR/manual IP) |
+| 3 | P2P over internet (STUN + ICE hole punch) | normal NATs | 5–50 MB/s | free | fails ~15–30% (symmetric NAT/CGNAT) | Not available |
+| 4 | Relay / TURN | anything incl. CGNAT | 2–20 MB/s | **egress** | only 100% path; use Cloudflare free tier | Not available |
+| 5 | Link upload (encrypted, expiring) | recipient has no app | uplink-limited | storage | not P2P; WeTransfer-with-E2E | Not available |
+| 6 | Wi-Fi Aware / Wi-Fi Direct | Android↔Android no router; iOS 26+ Aware | 20–80 MB/s | free | Android↔iOS interop still open upstream | Not available |
+| 7 | Bluetooth | absolute last resort | ~0.1 MB/s | free | fine for contacts, useless for video | Not available |
+| 8 | QR Beam (animated QR) | airplane mode, tiny files | bytes/s | free | novelty; <1 MB realistically | Not available |
 
 LAN covers ~80% of stated scenarios. #3+#4 cover ~99%.
 
+† **Speed reality (2026-12-11):** measured ~40.2 MB/s same-disk loopback
+including the whole-file hash pre-pass (explicitly **not** an `iperf3`
+ratio) and ~20 MB/s observed PC↔phone over Wi-Fi. The real-LAN gate —
+≥85% of `iperf3`, 20 GB file, two machines — is still **OPEN** (no second
+computer yet), so the 40–110 MB/s rung-0 figure above remains a design
+expectation, not a measurement.
+
+**Discovery specifics (2026-12-11):** the mDNS service type must be
+`_easytransfer._tcp.local.` (`mdns-sd` 0.22 requires the `.local.` suffix);
+browse is IPv4-only with non-loopback preferred; the subnet sweep is a UDP
+probe (→ unicast announce reply), not an HTTP `/register`.
+
 ## Free-services map (verified Dec 2026, $0/month target)
+
+> **Status (2026-12-11):** Unverified design map, not yet integrated (P3).
+> Signaling today is a `/health` placeholder only; no STUN/TURN/Worker
+> integration exists yet.
 
 | Need | Service | Free allowance | Notes |
 |---|---|---|---|
