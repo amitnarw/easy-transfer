@@ -8,7 +8,9 @@ Normative text lives here; code: `core/transfer-core`.
 TLS 1.3 base URL in §2 is the target design, not yet built. Discovery
 (multicast, mDNS, UDP-probe sweep) and QR pairing are implemented (§1
 notes). LocalSend v2 compat (§3) and WAN (§4) are **not** implemented
-yet; signaling server is a health-check placeholder. Where implemented
+yet; signaling server is a health-check placeholder.
+WAN design (spike synthesis, decisions, phased plan):
+`docs/14-p3-wan-design.md` — that doc supersedes §4 as the current plan. Where implemented
 behavior differs from the target text below, dated implementation notes
 call it out.
 

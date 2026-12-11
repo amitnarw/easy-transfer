@@ -16,7 +16,8 @@
 | P0 | Spike done; gate **provisional** | Loopback 10 GB kill→resume→hash match (2026-12-11). Real-LAN ≥85% `iperf3` / 20 GB / two machines still open (no second computer available; phone↔PC Wi-Fi verified at ≤1 GB). |
 | P1 | Largely implemented (phone) | UniFFI, Compose UI, SAF, share sheet, FGS, QR, discovery (multicast+mDNS+sweep), confirmation prompt + trust, progress/cancel, TV-landscape activity (phone-as-TV). Remaining gate items: phone→CLI 10 GB run; TV 5 GB on real TV/emulator (needs x86_64 `.so` + TV image for emulator). |
 | P2 | Done (2026-12-11) | MSVC Build Tools installed (VS 18 BuildTools; VC x64 + Windows 11 SDK 26100 + UCRT SDK); Tauri 2 app via per-dir `stable-x86_64-pc-windows-msvc` override — manual + discovered-peer send (multicast/mDNS/sweep picker), prompted/trusted receive, hash, QR payload, tray with close-to-tray, NSIS (2.6 MB) + MSI (4.0 MB) bundles (silent install/uninstall verified). Remaining polish: code signing, Explorer integration, firewall/UAC guidance. |
-| P3–P5 | Not started | Signaling server is a `/health` placeholder; browser receiver is a static placeholder; iOS untouched. |
+| P3 | Design spike done (2026-12-11) | `docs/14-p3-wan-design.md`: identity + LAN mTLS first, axum WS signaling, SPAKE2-QR + AEAD tunnel v1 (5G gate), direct P2P by spike gate. Implementation not started; signaling still a `/health` placeholder. |
+| P4-P5 | Not started | Browser receiver is a static placeholder; iOS untouched. |
 
 Living checklist: root `README.md` Status section (updated per increment).
 

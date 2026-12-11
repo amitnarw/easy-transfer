@@ -107,7 +107,14 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     Discovery→send to phone hash-identical; tray cycle verified
     (close hides, click restores, Quit exits). P2 phase done except
     polish (code signing, Explorer shell integration).
-    Next: P3 WAN (signaling + TURN + SPAKE2 pairing, per roadmap).
+  - P3 WAN design spike complete (2026-12-11, 3 parallel agents):
+    decisions in `docs/14-p3-wan-design.md` — engine-owned Ed25519
+    identity + cert-pinned mTLS (LAN first, kills spoofable trust),
+    axum WebSocket signaling, SPAKE2 QR pairing + E2E AEAD tunnel
+    relay v1 (passes the 5G gate without ICE heroics), direct P2P
+    (QUIC vs WebRTC) decided by measured spike data, browser WebRTC
+    in P4. Est. 4-6 weeks solo to gate.
+    Next: P3 Phase 0 — transport trait + identity + LAN TLS.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode
