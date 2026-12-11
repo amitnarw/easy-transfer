@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import dev.easytransfer.ffi.engineVersion
 import dev.easytransfer.ffi.hashFile
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +48,11 @@ import java.io.File
 /**
  * P1 slice UI: the engine runs in [TransferService] (foreground, survives
  * backgrounding); this Activity collects picks, copies picked files to
- * cache, shows the BLAKE3 hash, and queues sends to the service. Receive
- * lands in app files/incoming for now (SAF save folder is next). Engine
- * calls are blocking and stay off the UI thread; `sendFiles`/`serveOnce`
+ * cache, shows the BLAKE3 hash, and queues sends to the service. Receives
+ * stage in app files/incoming, then the service copies finished files to
+ * the user-picked SAF receive folder (if any) and deletes the staging
+ * copy. Engine calls are blocking and stay off the UI thread;
+ * `sendFiles`/`serveOnce`
  * are invoked by the service.
  */
 class MainActivity : ComponentActivity() {
@@ -81,6 +84,7 @@ private fun EasyTransferScreen() {
     val scope = rememberCoroutineScope()
     val logLines = remember { mutableStateListOf<String>() }
     var peer by remember { mutableStateOf("192.168.29.103:53317") }
+    var receiveFolder by remember { mutableStateOf(safFolderLabel(context)) }
     var sending by remember { mutableStateOf(false) }
     var lastServiceStatus by remember { mutableStateOf("") }
 
@@ -126,6 +130,27 @@ private fun EasyTransferScreen() {
         }
     }
 
+    val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                    context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(TransferService.KEY_SAF_TREE, uri.toString())
+                        .apply()
+                    receiveFolder = safFolderLabel(context)
+                    log("receive folder: $receiveFolder")
+                } catch (t: Throwable) {
+                    log("receive folder failed: ${t.message}")
+                }
+            }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             prepareAndQueueSend(
@@ -159,6 +184,10 @@ private fun EasyTransferScreen() {
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(12.dp))
+        Text("Receive folder: $receiveFolder", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { treePicker.launch(null) }) { Text("Choose receive folder") }
+        Spacer(Modifier.height(8.dp))
         Button(
             onClick = {
                 val dir = File(context.filesDir, "incoming").apply { mkdirs() }
@@ -209,6 +238,16 @@ private fun EasyTransferScreen() {
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+private fun safFolderLabel(context: Context): String {
+    val uriStr = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
+        .getString(TransferService.KEY_SAF_TREE, null) ?: return "App folder (files/incoming)"
+    return try {
+        DocumentFile.fromTreeUri(context, Uri.parse(uriStr))?.name ?: "custom folder"
+    } catch (t: Throwable) {
+        "custom folder"
     }
 }
 

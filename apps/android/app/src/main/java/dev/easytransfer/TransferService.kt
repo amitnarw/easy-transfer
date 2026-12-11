@@ -8,10 +8,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import androidx.documentfile.provider.DocumentFile
 import dev.easytransfer.ffi.sendFiles
 import dev.easytransfer.ffi.serveOnce
 import kotlinx.coroutines.CoroutineScope
@@ -29,8 +31,9 @@ import java.io.File
  * lock + high-performance Wi-Fi lock, per docs/11-performance playbook.
  *
  * Intents:
- *  - [ACTION_SERVE]: loop `serveOnce` on :53317 into EXTRA_DIR (after each
- *    transfer, loops — completion hook for SAF copy lands with SAF work)
+ *  - [ACTION_SERVE]: loop `serveOnce` on :53317 into EXTRA_DIR staging;
+ *    after each completion, newly finished files are copied to the user's
+ *    SAF receive folder (if picked) and the staging copy is deleted
  *  - [ACTION_SEND]: one blocking `sendFiles(EXTRA_PATH -> EXTRA_PEER)`,
  *    status reported via [status]; service stops itself afterwards unless serving
  *  - stop via `stopService(...)` from the UI
@@ -48,6 +51,10 @@ class TransferService : Service() {
         const val EXTRA_PATH = "path"
         const val EXTRA_PEER = "peer"
         const val PORT: UShort = 53317u
+
+        /** SharedPreferences holding the user-picked SAF receive folder. */
+        const val PREFS = "easytransfer_prefs"
+        const val KEY_SAF_TREE = "saf_tree_uri"
 
         /** Latest engine/service status, collected by the UI log. */
         val status = MutableStateFlow("idle")
@@ -106,7 +113,11 @@ class TransferService : Service() {
     }
 
     private suspend fun serveLoop(dir: String) {
-        File(dir).mkdirs()
+        val dirFile = File(dir).apply { mkdirs() }
+        // name -> (size, lastModified); seeded so pre-existing staging files
+        // are not copied. A changed signature (new/replaced file) triggers a copy.
+        val known = mutableMapOf<String, Pair<Long, Long>>()
+        seedKnown(dirFile, known)
         while (true) {
             status.value = "Receiving on :$PORT -> $dir"
             notifyStatus()
@@ -117,8 +128,61 @@ class TransferService : Service() {
                 status.value = "Receive interrupted: ${t.message} (waiting for retry)"
             }
             notifyStatus()
+            copyNewToSaf(dirFile, known)
             delay(500)
         }
+    }
+
+    private fun seedKnown(dirFile: File, known: MutableMap<String, Pair<Long, Long>>) {
+        dirFile.listFiles()?.filter { it.isFile && isFinalFile(it) }
+            ?.forEach { known[it.name] = it.length() to it.lastModified() }
+    }
+
+    private fun isFinalFile(f: File): Boolean =
+        !f.name.endsWith(".et-partial") && !f.name.endsWith(".et-bitmap")
+
+    /**
+     * If the user picked a SAF receive folder, copy each newly completed
+     * staging file there (visible in Files/Downloads) and delete the
+     * internal copy. On copy failure the staging file is kept and the
+     * error is reported via [status]; the signature is still recorded so
+     * we don't spin retrying — a resend (new signature) retries the copy.
+     */
+    private fun copyNewToSaf(dirFile: File, known: MutableMap<String, Pair<Long, Long>>) {
+        val treeStr = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_SAF_TREE, null)
+            ?: return
+        val treeUri = Uri.parse(treeStr)
+        val files = dirFile.listFiles()?.filter { it.isFile && isFinalFile(it) } ?: return
+        for (file in files) {
+            val sig = file.length() to file.lastModified()
+            if (known[file.name] == sig) continue
+            known[file.name] = sig
+            try {
+                copyToSaf(file, treeUri)
+                known.remove(file.name)
+                status.value = "Received ${file.name} -> saved to receive folder"
+            } catch (t: Throwable) {
+                status.value = "Received ${file.name}; copy to receive folder failed: ${t.message}"
+            }
+            notifyStatus()
+        }
+        val present = files.map { it.name }.toSet()
+        known.keys.retainAll(present)
+    }
+
+    private fun copyToSaf(file: File, treeUri: Uri) {
+        val tree = DocumentFile.fromTreeUri(this, treeUri)
+            ?: throw IllegalStateException("receive folder unavailable")
+        if (!tree.canWrite()) throw IllegalStateException("receive folder not writable")
+        tree.findFile(file.name)?.delete()
+        val dest = tree.createFile("application/octet-stream", file.name)
+            ?: throw IllegalStateException("cannot create ${file.name} in receive folder")
+        val out = contentResolver.openOutputStream(dest.uri, "wt")
+            ?: throw IllegalStateException("cannot open output for ${file.name}")
+        file.inputStream().buffered().use { ins ->
+            out.use { outs -> ins.copyTo(outs, 1024 * 1024) }
+        }
+        file.delete()
     }
 
     private fun notifyStatus() {

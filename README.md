@@ -38,7 +38,12 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
   - Engine now hosted in `TransferService` (`dataSync` foreground service +
     wake/Wi-Fi locks; `serve_once` engine API added so the service loops
     per completed transfer): PC→phone receive verified with screen off /
-    dozing (2026-12-11, hash match). SAF save folder next.
+    dozing (2026-12-11, hash match).
+  - SAF receive folder done (2026-12-11): user picks a folder (persisted
+    grant; Android 17 requires a subfolder, e.g. `Download/EasyTransfer`),
+    the service copies each completed receive there — visible in Files —
+    and deletes the internal staging copy (verified end-to-end, hash match).
+    Progress snapshots/cancel next.
 - [ ] P2 — Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

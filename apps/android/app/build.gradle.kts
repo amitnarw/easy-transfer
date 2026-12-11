@@ -55,4 +55,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Required by the generated UniFFI Kotlin bindings
     implementation("net.java.dev.jna:jna:5.14.0@aar")
+    // SAF tree access for user-chosen receive folder
+    implementation("androidx.documentfile:documentfile:1.0.1")
 }
