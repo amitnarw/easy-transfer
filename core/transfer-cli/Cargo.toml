@@ -7,6 +7,8 @@ description = "Headless EasyTransfer binary: serve / send / hash (P0 gate vehicl
 
 [dependencies]
 anyhow.workspace = true
+qrcode = { version = "0.14", default-features = false }
+serde_json.workspace = true
 tokio.workspace = true
 transfer-core = { path = "../transfer-core" }
 

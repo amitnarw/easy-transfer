@@ -65,6 +65,62 @@ pub fn fingerprint_for(alias: &str, port: u16) -> String {
         .to_string()
 }
 
+/// QR pairing payload rendered by a serving desktop/CLI and scanned by a
+/// phone to connect without LAN discovery. `v` is the payload schema
+/// version (currently 1); `fp`/`did` carry the serving device fingerprint.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QrPayload {
+    pub v: u32,
+    pub name: String,
+    pub ip: String,
+    pub port: u16,
+    pub fp: String,
+    pub did: String,
+}
+
+/// Parse and validate a scanned QR payload. Rejects oversized input,
+/// non-JSON garbage, unsupported versions, non-IPv4 addresses, and port 0.
+pub fn parse_qr_payload(raw: &str) -> anyhow::Result<QrPayload> {
+    let trimmed = raw.trim();
+    if trimmed.len() > 2048 {
+        anyhow::bail!(
+            "qr payload too large: {} bytes (max 2048)",
+            trimmed.len()
+        );
+    }
+    let payload: QrPayload =
+        serde_json::from_str(trimmed).context("parsing qr payload JSON")?;
+    if payload.v != 1 {
+        anyhow::bail!(
+            "unsupported qr payload version {} (expected 1)",
+            payload.v
+        );
+    }
+    payload
+        .ip
+        .parse::<std::net::Ipv4Addr>()
+        .with_context(|| format!("invalid IPv4 address in qr payload: {:?}", payload.ip))?;
+    if payload.port == 0 {
+        anyhow::bail!("qr payload port must be non-zero");
+    }
+    Ok(payload)
+}
+
+/// Best-effort LAN IPv4 of this host: bind a UDP socket and "connect" it
+/// toward the multicast group (no traffic sent) so the OS picks the
+/// outgoing interface address. Falls back to 127.0.0.1 on any error.
+pub fn local_ipv4() -> String {
+    fn probe() -> Option<String> {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect((MULTICAST_ADDR, DEFAULT_PORT)).ok()?;
+        match socket.local_addr().ok()?.ip() {
+            std::net::IpAddr::V4(ip) => Some(ip.to_string()),
+            std::net::IpAddr::V6(_) => None,
+        }
+    }
+    probe().unwrap_or_else(|| "127.0.0.1".to_string())
+}
+
 /// Announce ourselves and listen for peers until `cancel` is set.
 ///
 /// Binds UDP 0.0.0.0:53317 (same number as the TCP listener — different
@@ -132,5 +188,46 @@ pub async fn discovery_loop(
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn golden_valid_payload_parses() {
+        let raw = r#"{"v":1,"name":"DESKTOP-1","ip":"192.168.1.42","port":53317,"fp":"abc123","did":"abc123"}"#;
+        let p = parse_qr_payload(raw).expect("valid payload");
+        assert_eq!(p.v, 1);
+        assert_eq!(p.name, "DESKTOP-1");
+        assert_eq!(p.ip, "192.168.1.42");
+        assert_eq!(p.port, 53317);
+        assert_eq!(p.fp, "abc123");
+        assert_eq!(p.did, "abc123");
+        // Surrounding whitespace (e.g. scanner padding) is tolerated.
+        let padded = format!("  {raw}\n");
+        assert_eq!(parse_qr_payload(&padded).expect("padded").ip, "192.168.1.42");
+    }
+
+    #[test]
+    fn garbage_rejected() {
+        assert!(parse_qr_payload("not json at all").is_err());
+        assert!(parse_qr_payload("").is_err());
+        assert!(parse_qr_payload(r#"{"v":1}"#).is_err());
+    }
+
+    #[test]
+    fn bad_ip_rejected() {
+        let raw = r#"{"v":1,"name":"x","ip":"999.1.2.3","port":53317,"fp":"f","did":"f"}"#;
+        assert!(parse_qr_payload(raw).is_err());
+        let v6 = r#"{"v":1,"name":"x","ip":"::1","port":53317,"fp":"f","did":"f"}"#;
+        assert!(parse_qr_payload(v6).is_err());
+    }
+
+    #[test]
+    fn wrong_version_rejected() {
+        let raw = r#"{"v":2,"name":"x","ip":"192.168.1.42","port":53317,"fp":"f","did":"f"}"#;
+        assert!(parse_qr_payload(raw).is_err());
     }
 }

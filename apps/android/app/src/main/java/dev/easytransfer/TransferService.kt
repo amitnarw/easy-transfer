@@ -83,6 +83,17 @@ class TransferService : Service() {
 
         @Volatile
         var serving: Boolean = false
+
+        /** Persisted random device id (discovery fingerprint + sender identity). */
+        fun deviceFingerprintStatic(context: Context): String {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            var fingerprint = prefs.getString(KEY_DEVICE_ID, null)
+            if (fingerprint == null) {
+                fingerprint = UUID.randomUUID().toString()
+                prefs.edit().putString(KEY_DEVICE_ID, fingerprint).apply()
+            }
+            return fingerprint
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -296,15 +307,7 @@ class TransferService : Service() {
     }
 
     /** Persisted random device id (discovery fingerprint + sender identity). */
-    private fun deviceFingerprint(): String {
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        var fingerprint = prefs.getString(KEY_DEVICE_ID, null)
-        if (fingerprint == null) {
-            fingerprint = UUID.randomUUID().toString()
-            prefs.edit().putString(KEY_DEVICE_ID, fingerprint).apply()
-        }
-        return fingerprint
-    }
+    private fun deviceFingerprint(): String = deviceFingerprintStatic(this)
 
     /** Start announce+listen (idempotent) and hold the MulticastLock. */
     private fun startDiscovery() {

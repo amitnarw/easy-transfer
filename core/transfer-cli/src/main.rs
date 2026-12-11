@@ -1,6 +1,6 @@
 //! Headless EasyTransfer CLI — the P0 gate vehicle (docs/12-roadmap.md).
 //!
-//!   easy-transfer serve [--dir DIR] [--port N]
+//!   easy-transfer serve [--dir DIR] [--port N] [--ip IP]
 //!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES]
 //!   easy-transfer hash <FILE>
 
@@ -11,7 +11,7 @@ fn usage() -> ! {
     eprintln!(
         "EasyTransfer CLI (P0)\n\n\
          USAGE:\n  \
-         easy-transfer serve [--dir DIR] [--port N]\n  \
+         easy-transfer serve [--dir DIR] [--port N] [--ip IP]\n  \
          easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES]\n  \
          easy-transfer hash <FILE>\n\n\
          Resume: kill serve mid-transfer, restart it, re-run send —\n\
@@ -40,6 +40,7 @@ async fn main() -> anyhow::Result<()> {
             let port: u16 = opt(&args, "--port")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(DEFAULT_PORT);
+            let ip_override = opt(&args, "--ip");
             // LAN discovery alongside the receiver: peers (phone app, other
             // CLIs) see us via multicast, and we log peers we see.
             let alias = std::env::var("COMPUTERNAME")
@@ -47,16 +48,51 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| "desktop".to_string());
             let fingerprint = transfer_core::discovery::fingerprint_for(&alias, port);
             let token = transfer_core::transfer::new_cancel_token();
+            let discovery_alias = alias.clone();
+            let discovery_fingerprint = fingerprint.clone();
             tokio::spawn(async move {
                 let _ = transfer_core::discovery::discovery_loop(
-                    alias,
-                    fingerprint,
+                    discovery_alias,
+                    discovery_fingerprint,
                     "desktop".to_string(),
                     &token,
                     &None,
                 )
                 .await;
             });
+            // QR pairing payload on stdout (logs stay on stderr so the QR
+            // stays clean/scannable). Best-effort: never fail serve.
+            let ip = ip_override.unwrap_or_else(transfer_core::discovery::local_ipv4);
+            let payload = transfer_core::discovery::QrPayload {
+                v: 1,
+                name: alias.clone(),
+                ip,
+                port,
+                fp: fingerprint.clone(),
+                did: fingerprint.clone(),
+            };
+            match serde_json::to_string(&payload) {
+                Ok(json) => {
+                    println!("qr-payload: {json}");
+                    match qrcode::QrCode::new(json.as_bytes()) {
+                        Ok(code) => {
+                            let rendered =
+                                code.render::<qrcode::render::unicode::Dense1x2>()
+                                    .dark_color(qrcode::render::unicode::Dense1x2::Dark)
+                                    .light_color(qrcode::render::unicode::Dense1x2::Light)
+                                    .quiet_zone(true)
+                                    .build();
+                            println!("{rendered}");
+                        }
+                        Err(e) => {
+                            eprintln!("[easy-transfer] qr render failed: {e}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("[easy-transfer] qr payload serialize failed: {e}");
+                }
+            }
             transfer_core::transfer::serve(dir, port).await
         }
         "send" => {

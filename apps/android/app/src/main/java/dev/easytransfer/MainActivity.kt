@@ -45,11 +45,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import dev.easytransfer.ffi.engineVersion
 import dev.easytransfer.ffi.hashFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
@@ -175,6 +179,31 @@ private fun EasyTransferScreen() {
         }
     }
 
+    /**
+     * Validate a scanned QR payload (docs/protocol.md §1) and fill the peer
+     * field. The scanned fingerprint is informational only — it is NOT
+     * added to the trust store (that store trusts *senders*, and QR is
+     * unauthenticated on plain-TCP LAN today).
+     */
+    fun applyQrPayload(raw: String): Boolean {
+        return try {
+            if (raw.length > 2048) return false
+            val obj = JSONObject(raw)
+            if (obj.optInt("v", 0) != 1) return false
+            val ip = obj.optString("ip")
+            val port = obj.optInt("port", 0)
+            if (!Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$").matches(ip)) return false
+            if (ip.split('.').any { it.toInt() > 255 }) return false
+            if (port !in 1..65535) return false
+            peer = "$ip:$port"
+            val name = obj.optString("name").ifBlank { "?" }
+            log("QR peer: $name -> $peer fp=${obj.optString("fp").take(8)}")
+            true
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
     // Share-sheet entry: ACTION_SEND with EXTRA_STREAM (single file).
     // Standard launch mode -> each share opens a fresh instance whose
     // LaunchedEffect consumes the intent exactly once.
@@ -246,6 +275,25 @@ private fun EasyTransferScreen() {
                 log("discovery requested (service)")
             }
         ) { Text("Discover peers") }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                val options = GmsBarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                    .build()
+                GmsBarcodeScanning.getClient(context, options).startScan()
+                    .addOnSuccessListener { barcode ->
+                        val raw = barcode.rawValue.orEmpty()
+                        if (applyQrPayload(raw)) {
+                            log("QR peer applied")
+                        } else {
+                            log("QR rejected: not an EasyTransfer payload")
+                        }
+                    }
+                    .addOnFailureListener { e -> log("QR scan failed: ${e.message}") }
+                    .addOnCanceledListener { log("QR scan cancelled") }
+            }
+        ) { Text("Scan QR") }
         if (transferProgress >= 0f) {
             Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(

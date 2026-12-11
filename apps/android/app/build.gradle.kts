@@ -57,4 +57,6 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.14.0@aar")
     // SAF tree access for user-chosen receive folder
     implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }

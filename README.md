@@ -64,7 +64,19 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
   - Share-sheet send done (2026-12-11): `ACTION_SEND` target copies the
     shared file to cache, shows its BLAKE3, and queues a service send
     (verified end-to-end via ADB intent + FileProvider, hash match).
-    QR pairing / mDNS / subnet sweep next.
+  - QR pairing done (2026-12-11, parallel agents): engine
+    `QrPayload`/`parse_qr_payload`/`local_ipv4` (+unit tests), CLI `serve`
+    prints a terminal QR + `qr-payload:` JSON (auto-detected LAN IP,
+    `--ip` override); phone **Scan QR** (Google Code Scanner, no camera
+    permission) validates the payload into the peer field. Scanned
+    fingerprints are not auto-trusted.
+  - Android TV skeleton done (2026-12-11, parallel agent): separate
+    landscape `TvActivity` (plain Compose — no androidx.tv dependency),
+    auto-serve, big QR (zxing) + address caption, D-pad prompt card
+    (Accept pre-focused, Back = reject), progress + Cancel. Verified
+    phone-as-TV: QR screen renders, 256 MB PC→phone receive hash-identical
+    into the SAF folder. Real-TV/emulator 5 GB gate still pending hardware.
+    mDNS / subnet sweep next.
 - [ ] P2 — Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode
