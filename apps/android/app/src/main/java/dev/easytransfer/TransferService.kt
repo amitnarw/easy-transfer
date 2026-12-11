@@ -14,10 +14,13 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.documentfile.provider.DocumentFile
+import dev.easytransfer.ffi.DiscoveryHandle
 import dev.easytransfer.ffi.TransferHandle
 import dev.easytransfer.ffi.TransferSnapshot
+import dev.easytransfer.ffi.startDiscovery
 import dev.easytransfer.ffi.startSend
 import dev.easytransfer.ffi.startServeOnce
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,12 +48,16 @@ import java.io.File
  * finishes first; POST_NOTIFICATIONS is not requested yet, so the FGS
  * notification may be hidden on Android 13+.
  */
+/** One discovered peer as shown in the UI peer-picker. */
+data class PeerUi(val label: String, val address: String)
+
 class TransferService : Service() {
 
     companion object {
         const val ACTION_SERVE = "dev.easytransfer.action.SERVE"
         const val ACTION_SEND = "dev.easytransfer.action.SEND"
         const val ACTION_CANCEL = "dev.easytransfer.action.CANCEL"
+        const val ACTION_DISCOVER = "dev.easytransfer.action.DISCOVER"
         const val EXTRA_DIR = "dir"
         const val EXTRA_PATH = "path"
         const val EXTRA_PEER = "peer"
@@ -60,8 +67,17 @@ class TransferService : Service() {
         const val PREFS = "easytransfer_prefs"
         const val KEY_SAF_TREE = "saf_tree_uri"
 
+        /** Persisted random device id used as discovery fingerprint. */
+        const val KEY_DEVICE_ID = "device_id"
+
         /** Latest engine/service status, collected by the UI log. */
         val status = MutableStateFlow("idle")
+
+        /** Discovered LAN peers (discovery handle polls update this). */
+        val peers = MutableStateFlow<List<PeerUi>>(emptyList())
+
+        /** Transfer progress 0f..1f, or -1f when idle/indeterminate. */
+        val progress = MutableStateFlow(-1f)
 
         @Volatile
         var serving: Boolean = false
@@ -79,6 +95,11 @@ class TransferService : Service() {
 
     @Volatile
     private var lastShownPercent: Int = -1
+
+    @Volatile
+    private var discoveryHandle: DiscoveryHandle? = null
+
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -98,10 +119,14 @@ class TransferService : Service() {
             ACTION_SERVE -> {
                 val dir = intent.getStringExtra(EXTRA_DIR)
                     ?: File(filesDir, "incoming").absolutePath
+                startDiscovery()
                 if (!serving) {
                     serving = true
                     scope.launch { serveLoop(dir) }
                 }
+            }
+            ACTION_DISCOVER -> {
+                startDiscovery()
             }
             ACTION_SEND -> {
                 val path = intent.getStringExtra(EXTRA_PATH).orEmpty()
@@ -247,8 +272,58 @@ class TransferService : Service() {
     }
 
     private fun notifyStatus() {
+        progress.value = if (progressPercent < 0) -1f else progressPercent / 100f
         getSystemService(NotificationManager::class.java)
             .notify(1, buildNotification(status.value))
+    }
+
+    /** Start announce+listen (idempotent) and hold the MulticastLock. */
+    private fun startDiscovery() {
+        if (discoveryHandle?.isRunning() == true) return
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        var fingerprint = prefs.getString(KEY_DEVICE_ID, null)
+        if (fingerprint == null) {
+            fingerprint = UUID.randomUUID().toString()
+            prefs.edit().putString(KEY_DEVICE_ID, fingerprint).apply()
+        }
+        acquireMulticastLock()
+        val handle = startDiscovery(Build.MODEL ?: "Android", fingerprint, "mobile")
+        discoveryHandle = handle
+        status.value = "Discovering peers…"
+        notifyStatus()
+        scope.launch {
+            while (handle.isRunning()) {
+                val list = handle.peers().map {
+                    PeerUi("${it.alias} (${it.deviceType})", "${it.ip}:${it.port}")
+                }
+                if (list != peers.value) peers.value = list
+                delay(1000)
+            }
+        }
+    }
+
+    private fun stopDiscovery() {
+        discoveryHandle?.let {
+            if (it.isRunning()) it.stop()
+            runCatching { it.close() }
+        }
+        discoveryHandle = null
+        releaseMulticastLock()
+        peers.value = emptyList()
+    }
+
+    private fun acquireMulticastLock() {
+        if (multicastLock != null) return
+        @Suppress("DEPRECATION")
+        val wm = getSystemService(WifiManager::class.java)
+        @Suppress("DEPRECATION")
+        multicastLock = wm.createMulticastLock("EasyTransferDiscovery")
+            .apply { setReferenceCounted(false); acquire() }
+    }
+
+    private fun releaseMulticastLock() {
+        multicastLock?.let { if (it.isHeld) it.release() }
+        multicastLock = null
     }
 
     private fun buildNotification(text: String): Notification {
@@ -299,6 +374,7 @@ class TransferService : Service() {
 
     override fun onDestroy() {
         runCatching { currentHandle?.cancel() }
+        stopDiscovery()
         scope.cancel()
         serving = false
         status.value = "idle"

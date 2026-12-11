@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -93,10 +94,14 @@ private fun EasyTransferScreen() {
     }
 
     val serviceStatus by TransferService.status.collectAsState()
+    val discovered by TransferService.peers.collectAsState()
+    val transferProgress by TransferService.progress.collectAsState()
     LaunchedEffect(serviceStatus) {
         if (serviceStatus.isNotEmpty() && serviceStatus != lastServiceStatus) {
             lastServiceStatus = serviceStatus
-            if (serviceStatus != "idle") log("service: $serviceStatus")
+            // %-progress lines are shown on the progress bar, not spammed into the log.
+            val isPercentLine = Regex("\\d+% \\(").containsMatchIn(serviceStatus)
+            if (serviceStatus != "idle" && !isPercentLine) log("service: $serviceStatus")
         }
     }
 
@@ -183,6 +188,38 @@ private fun EasyTransferScreen() {
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        Spacer(Modifier.height(12.dp))
+        if (discovered.isEmpty()) {
+            Text("No peers yet — tap Discover peers", style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Text("Discovered peers:", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            discovered.forEach { p ->
+                Button(onClick = {
+                    peer = p.address
+                    log("peer selected: ${p.label} -> ${p.address}")
+                }) { Text("${p.label} · ${p.address}") }
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+        Button(
+            onClick = {
+                val intent = Intent(context, TransferService::class.java).apply {
+                    action = TransferService.ACTION_DISCOVER
+                }
+                ContextCompat.startForegroundService(context, intent)
+                log("discovery requested (service)")
+            }
+        ) { Text("Discover peers") }
+        if (transferProgress >= 0f) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { transferProgress },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(serviceStatus, style = MaterialTheme.typography.bodyMedium)
+        }
         Spacer(Modifier.height(12.dp))
         Text("Receive folder: $receiveFolder", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(8.dp))

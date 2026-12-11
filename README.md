@@ -49,6 +49,11 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     Cancel button. Verified on device: 1 GB PC→phone receive cancelled
     mid-flight (partial + bitmap kept, no final file), resumed skipping
     9 chunks, final BLAKE3 identical.
+  - Discovery done (2026-12-11): multicast announce+listen loop in the
+    engine (CLI `serve` announces; Android service holds a MulticastLock
+    and polls peers into the UI picker). Phone lists the PC by hostname
+    and the PC logs the discovered phone — no typed IPs needed. Progress
+    bar replaces %-log spam. QR pairing / mDNS / subnet sweep next.
 - [ ] P2 — Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

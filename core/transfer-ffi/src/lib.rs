@@ -232,3 +232,92 @@ pub fn start_serve_once(dir: String, port: u16) -> Arc<TransferHandle> {
         Ok("received transfer complete".to_string())
     })
 }
+
+// ---------- discovery handle: announce/listen, poll peers ----------
+
+/// One LAN peer for the UI peer-picker.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct PeerRecord {
+    pub ip: String,
+    pub alias: String,
+    pub device_type: String,
+    pub port: u16,
+    pub fingerprint: String,
+}
+
+/// Running multicast discovery (announce + listen) on a background thread.
+/// Poll [`DiscoveryHandle::peers`]; [`DiscoveryHandle::stop`] ends it
+/// (within one 500 ms recv tick). Caller must hold an Android
+/// MulticastLock while running, or multicast reception is dropped.
+#[derive(Debug, uniffi::Object)]
+pub struct DiscoveryHandle {
+    peers: Arc<Mutex<Vec<PeerRecord>>>,
+    running: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+}
+
+#[uniffi::export]
+impl DiscoveryHandle {
+    pub fn peers(&self) -> Vec<PeerRecord> {
+        self.peers.lock().unwrap().clone()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Start announcing ourselves as (`alias`, `device_type`) and listening
+/// for peers. `fingerprint` is our stable device id (self-filter key).
+#[uniffi::export]
+pub fn start_discovery(
+    alias: String,
+    fingerprint: String,
+    device_type: String,
+) -> Arc<DiscoveryHandle> {
+    let peers: Arc<Mutex<Vec<PeerRecord>>> = Arc::new(Mutex::new(Vec::new()));
+    let running = Arc::new(AtomicBool::new(true));
+    let cancel = new_cancel_token();
+
+    let thread_peers = peers.clone();
+    let thread_running = running.clone();
+    let thread_cancel = cancel.clone();
+    std::thread::spawn(move || {
+        let cb_peers = thread_peers.clone();
+        let on_peer: Option<transfer_core::discovery::PeerCallback> =
+            Some(Arc::new(move |peer| {
+                let record = PeerRecord {
+                    ip: peer.ip,
+                    alias: peer.announce.alias,
+                    device_type: peer.announce.device_type,
+                    port: peer.announce.port,
+                    fingerprint: peer.announce.fingerprint,
+                };
+                let mut list = cb_peers.lock().unwrap();
+                // Engine reports first sightings only, but belt-and-braces:
+                // replace any stale entry for the same ip+fingerprint.
+                list.retain(|p| !(p.ip == record.ip && p.fingerprint == record.fingerprint));
+                list.push(record);
+            }));
+        if let Ok(rt) = runtime() {
+            let _ = rt.block_on(transfer_core::discovery::discovery_loop(
+                alias,
+                fingerprint,
+                device_type,
+                &thread_cancel,
+                &on_peer,
+            ));
+        }
+        thread_running.store(false, Ordering::SeqCst);
+    });
+
+    Arc::new(DiscoveryHandle {
+        peers,
+        running,
+        cancel,
+    })
+}

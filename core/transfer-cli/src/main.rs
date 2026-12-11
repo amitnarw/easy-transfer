@@ -40,6 +40,23 @@ async fn main() -> anyhow::Result<()> {
             let port: u16 = opt(&args, "--port")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(DEFAULT_PORT);
+            // LAN discovery alongside the receiver: peers (phone app, other
+            // CLIs) see us via multicast, and we log peers we see.
+            let alias = std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "desktop".to_string());
+            let fingerprint = transfer_core::discovery::fingerprint_for(&alias, port);
+            let token = transfer_core::transfer::new_cancel_token();
+            tokio::spawn(async move {
+                let _ = transfer_core::discovery::discovery_loop(
+                    alias,
+                    fingerprint,
+                    "desktop".to_string(),
+                    &token,
+                    &None,
+                )
+                .await;
+            });
             transfer_core::transfer::serve(dir, port).await
         }
         "send" => {

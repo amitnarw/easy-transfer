@@ -61,7 +61,7 @@ fn emit_progress(progress: &Option<ProgressCallback>, p: TransferProgress) {
     }
 }
 
-fn check_cancelled(cancel: &CancelToken) -> anyhow::Result<()> {
+pub(crate) fn check_cancelled(cancel: &CancelToken) -> anyhow::Result<()> {
     anyhow::ensure!(!cancel.load(Ordering::SeqCst), "transfer cancelled");
     Ok(())
 }
