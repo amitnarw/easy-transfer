@@ -36,6 +36,12 @@ pub struct Manifest {
     pub transfer_id: String,
     pub chunk_size: u64,
     pub files: Vec<FileEntry>,
+    /// Sender identity for receive-confirmation / trusted devices.
+    /// Optional for wire compat with older senders.
+    #[serde(default)]
+    pub sender_alias: String,
+    #[serde(default)]
+    pub sender_fingerprint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

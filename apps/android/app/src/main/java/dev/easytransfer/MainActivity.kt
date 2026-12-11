@@ -1,8 +1,11 @@
 package dev.easytransfer
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -19,12 +22,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 /**
  * P1 slice UI: the engine runs in [TransferService] (foreground, survives
@@ -105,6 +112,11 @@ private fun EasyTransferScreen() {
         }
     }
 
+    val notifPermLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            log("notifications permission granted=$granted")
+        }
+
     LaunchedEffect(Unit) {
         val version = withContext(Dispatchers.IO) {
             try {
@@ -115,6 +127,13 @@ private fun EasyTransferScreen() {
         }
         log("engineVersion=$version")
         log("Ready. Same Wi-Fi as PC required.")
+        // Needed so background receive prompts are visible in the shade.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     /** Copy/generate + hash on IO, then hand the actual send to the service. */
@@ -284,6 +303,48 @@ private fun EasyTransferScreen() {
             logLines.joinToString("\n"),
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    // Receive confirmation prompt (engine blocks on the bridge latch).
+    val prompt by PreparePromptBridge.pending.collectAsState()
+    prompt?.let { p ->
+        var remember by remember(p.request.transferId) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { PreparePromptBridge.answer(false, remember = false) },
+            title = { Text("Accept transfer?") },
+            text = {
+                Column {
+                    val who = p.request.senderAlias.ifBlank { "unknown device" }
+                    Text("From $who (${p.request.peer})")
+                    if (p.request.senderFingerprint.isNotBlank()) {
+                        Text("Fingerprint ${p.request.senderFingerprint.take(8)}…")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    p.request.files.forEach { f ->
+                        Text("• ${f.name} — ${String.format(Locale.US, "%.1f", f.size.toDouble() / 1_000_000.0)} MB")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Total ${String.format(Locale.US, "%.1f", p.request.totalBytes.toDouble() / 1_000_000.0)} MB" +
+                            " · Auto-rejects in 2 minutes"
+                    )
+                    Row {
+                        Checkbox(checked = remember, onCheckedChange = { remember = it })
+                        Text("Trust this device")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { PreparePromptBridge.answer(true, remember = remember) }) {
+                    Text("Accept")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { PreparePromptBridge.answer(false, remember = false) }) {
+                    Text("Reject")
+                }
+            }
         )
     }
 }

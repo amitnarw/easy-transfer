@@ -66,6 +66,31 @@ pub(crate) fn check_cancelled(cancel: &CancelToken) -> anyhow::Result<()> {
     Ok(())
 }
 
+// ---------- receive confirmation (embedder API) ----------
+
+/// One file in an incoming transfer, for the accept prompt.
+#[derive(Debug, Clone)]
+pub struct PrepareFileInfo {
+    pub name: String,
+    pub size: u64,
+}
+
+/// Incoming transfer presented to the embedder before any bytes land.
+#[derive(Debug, Clone)]
+pub struct PrepareRequest {
+    /// Sender socket address ("ip:port").
+    pub peer: String,
+    pub sender_alias: String,
+    pub sender_fingerprint: String,
+    pub transfer_id: String,
+    pub files: Vec<PrepareFileInfo>,
+}
+
+/// Blocking decision callback: return true to accept the transfer.
+/// Called on the receiver thread; embedders typically show UI and wait
+/// (with a timeout that defaults to reject). `None` = auto-accept (CLI).
+pub type PrepareCallback = Arc<dyn Fn(PrepareRequest) -> bool + Send + Sync + 'static>;
+
 // ---------- framing helpers ----------
 
 async fn write_msg<S>(stream: &mut S, v: &impl serde::Serialize) -> anyhow::Result<()>
@@ -153,10 +178,45 @@ async fn handle_conn(
     dir: PathBuf,
     cancel: &CancelToken,
     progress: &Option<ProgressCallback>,
+    prepare: &Option<PrepareCallback>,
 ) -> anyhow::Result<()> {
     let manifest_bytes = read_msg(&mut stream).await?;
     let manifest: Manifest = serde_json::from_slice(&manifest_bytes)?;
     anyhow::ensure!(manifest.chunk_size > 0, "chunk_size must be > 0");
+
+    // Receive confirmation gate: before any partials are created, the
+    // embedder decides (UI prompt, trusted-device check, auto-accept).
+    // Rejection is answered in-band so the sender gets a clean error.
+    check_cancelled(cancel)?;
+    let accepted = match prepare {
+        Some(cb) => cb(PrepareRequest {
+            peer: stream
+                .peer_addr()
+                .map(|a| a.to_string())
+                .unwrap_or_default(),
+            sender_alias: manifest.sender_alias.clone(),
+            sender_fingerprint: manifest.sender_fingerprint.clone(),
+            transfer_id: manifest.transfer_id.clone(),
+            files: manifest
+                .files
+                .iter()
+                .map(|f| PrepareFileInfo {
+                    name: f.path.clone(),
+                    size: f.size,
+                })
+                .collect(),
+        }),
+        None => true,
+    };
+    if !accepted {
+        let resp = PrepareResponse {
+            session_id: String::new(),
+            bitmaps: Default::default(),
+            accept: false,
+        };
+        let _ = write_msg(&mut stream, &resp).await;
+        anyhow::bail!("receiver rejected transfer");
+    }
 
     let bytes_total: u64 = manifest.files.iter().map(|e| e.size).sum();
     let chunks_total: u64 = manifest
@@ -323,15 +383,18 @@ async fn handle_conn(
 /// Run the receiver loop until killed. Ctrl-C / kill is safe: partials
 /// and bitmaps persist for the next `serve` + `send` resume.
 pub async fn serve(dir: PathBuf, port: u16) -> anyhow::Result<()> {
-    serve_with(dir, port, &new_cancel_token(), &None).await
+    serve_with(dir, port, &new_cancel_token(), &None, &None).await
 }
 
-/// [`serve`] with progress reporting and cooperative cancellation.
+/// [`serve`] with progress reporting, cooperative cancellation, and an
+/// optional receive-confirmation callback (`None` = auto-accept).
+#[allow(clippy::too_many_arguments)]
 pub async fn serve_with(
     dir: PathBuf,
     port: u16,
     cancel: &CancelToken,
     progress: &Option<ProgressCallback>,
+    prepare: &Option<PrepareCallback>,
 ) -> anyhow::Result<()> {
     tokio::fs::create_dir_all(&dir).await?;
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
@@ -342,8 +405,9 @@ pub async fn serve_with(
         let d = dir.clone();
         let c = cancel.clone();
         let p = progress.clone();
+        let prep = prepare.clone();
         tokio::spawn(async move {
-            match handle_conn(stream, d, &c, &p).await {
+            match handle_conn(stream, d, &c, &p, &prep).await {
                 Ok(()) => eprintln!("[easy-transfer] transfer complete"),
                 Err(e) => eprintln!("[easy-transfer] transfer interrupted: {e:#} (resume by re-running send)"),
             }
@@ -355,15 +419,18 @@ pub async fn serve_with(
 /// Lets embedders (Android foreground service) loop themselves and
 /// react after each completed/interrupted transfer (save-to-SAF, notify).
 pub async fn serve_once(dir: PathBuf, port: u16) -> anyhow::Result<()> {
-    serve_once_with(dir, port, &new_cancel_token(), &None).await
+    serve_once_with(dir, port, &new_cancel_token(), &None, &None).await
 }
 
-/// [`serve_once`] with progress reporting and cooperative cancellation.
+/// [`serve_once`] with progress reporting, cooperative cancellation, and
+/// an optional receive-confirmation callback (`None` = auto-accept).
+#[allow(clippy::too_many_arguments)]
 pub async fn serve_once_with(
     dir: PathBuf,
     port: u16,
     cancel: &CancelToken,
     progress: &Option<ProgressCallback>,
+    prepare: &Option<PrepareCallback>,
 ) -> anyhow::Result<()> {
     tokio::fs::create_dir_all(&dir).await?;
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
@@ -379,7 +446,7 @@ pub async fn serve_once_with(
         }
     };
     eprintln!("[easy-transfer] connection from {peer}");
-    handle_conn(stream, dir, cancel, progress).await
+    handle_conn(stream, dir, cancel, progress, prepare).await
 }
 
 // ---------- client ----------
@@ -397,10 +464,11 @@ pub struct SendStats {
 /// Resume: asks the receiver for its bitmaps and sends only missing
 /// chunks — re-transfer after a 60% kill should be <2 s of data.
 pub async fn send_files(paths: &[PathBuf], peer: &str, chunk_size: u64) -> anyhow::Result<SendStats> {
-    send_files_with(paths, peer, chunk_size, &new_cancel_token(), &None).await
+    send_files_with(paths, peer, chunk_size, &new_cancel_token(), &None, "", String::new()).await
 }
 
-/// [`send_files`] with progress reporting and cooperative cancellation.
+/// [`send_files`] with progress reporting, cooperative cancellation, and
+/// sender identity for the receiver's confirmation prompt / trust store.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_files_with(
     paths: &[PathBuf],
@@ -408,6 +476,8 @@ pub async fn send_files_with(
     chunk_size: u64,
     cancel: &CancelToken,
     progress: &Option<ProgressCallback>,
+    sender_alias: &str,
+    sender_fingerprint: String,
 ) -> anyhow::Result<SendStats> {
     anyhow::ensure!(!paths.is_empty(), "nothing to send");
     let mut entries = Vec::new();
@@ -420,6 +490,8 @@ pub async fn send_files_with(
             .as_secs()),
         chunk_size,
         files: entries.clone(),
+        sender_alias: sender_alias.to_string(),
+        sender_fingerprint,
     };
 
     let mut stream = TcpStream::connect(peer)
@@ -561,7 +633,7 @@ mod tests {
 
         let recv_token = new_cancel_token();
         let recv_task = tokio::spawn(async move {
-            serve_once_with(recv_dir, port, &recv_token, &None).await
+            serve_once_with(recv_dir, port, &recv_token, &None, &None).await
         });
         // Give serve_once_with a moment to bind (loopback bind is fast).
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -586,6 +658,8 @@ mod tests {
             crate::protocol::CHUNK_SIZE,
             &cancel,
             &progress,
+            "",
+            String::new(),
         )
         .await
         .unwrap_err();
@@ -622,6 +696,60 @@ mod tests {
         assert!(bitmap.exists(), "bitmap should be kept for resume");
         assert!(!final_file.exists(), "no final file may appear on cancel");
 
+        let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    #[tokio::test]
+    async fn rejected_prepare_aborts_before_any_partial() {
+        let base = std::env::temp_dir().join(format!("et-reject-test-{}", std::process::id()));
+        let src_dir = base.join("src");
+        let recv_dir = base.join("recv");
+        tokio::fs::create_dir_all(&src_dir).await.unwrap();
+        tokio::fs::create_dir_all(&recv_dir).await.unwrap();
+        let src_file = src_dir.join("small.bin");
+        tokio::fs::write(&src_file, vec![3u8; 1024 * 1024]).await.unwrap();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let prepare: Option<PrepareCallback> = Some(Arc::new(|req| {
+            assert_eq!(req.files.len(), 1);
+            assert_eq!(req.files[0].name, "small.bin");
+            assert_eq!(req.sender_fingerprint, "test-fp");
+            false // reject
+        }));
+        let recv_token = new_cancel_token();
+        let recv_task = tokio::spawn(async move {
+            serve_once_with(recv_dir, port, &recv_token, &None, &prepare).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        let err = send_files_with(
+            std::slice::from_ref(&src_file),
+            &format!("127.0.0.1:{port}"),
+            crate::protocol::CHUNK_SIZE,
+            &new_cancel_token(),
+            &None,
+            "tester",
+            "test-fp".to_string(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("rejected"),
+            "expected rejection error, got: {err:#}"
+        );
+
+        let recv_err = recv_task.await.unwrap().unwrap_err();
+        assert!(
+            format!("{recv_err:#}").contains("rejected"),
+            "expected receiver rejection, got: {recv_err:#}"
+        );
+        assert!(
+            !base.join("recv").join("small.et-partial").exists(),
+            "no partial may be created when rejected at prepare"
+        );
         let _ = tokio::fs::remove_dir_all(&base).await;
     }
 }

@@ -53,7 +53,14 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     engine (CLI `serve` announces; Android service holds a MulticastLock
     and polls peers into the UI picker). Phone lists the PC by hostname
     and the PC logs the discovered phone — no typed IPs needed. Progress
-    bar replaces %-log spam. QR pairing / mDNS / subnet sweep next.
+    bar replaces %-log spam.
+  - Receive confirmation done (2026-12-11): engine prepare-callback gates
+    every incoming transfer before any partial is created (in-band reject,
+    2-minute auto-reject timeout); Android shows an AlertDialog +
+    notification Accept/Reject actions, with persisted trusted-device
+    fingerprints for auto-accept. Verified on device: reject (clean error,
+    no partial), accept+trust (fingerprint persisted), then auto-accept
+    with no prompt. QR pairing / mDNS / subnet sweep next.
 - [ ] P2 — Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

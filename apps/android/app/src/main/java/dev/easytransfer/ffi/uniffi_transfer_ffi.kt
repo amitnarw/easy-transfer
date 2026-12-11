@@ -708,6 +708,28 @@ internal open class UniffiForeignFutureResultVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfacePrepareHandlerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`request`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onPrepare")
+internal open class UniffiVTableCallbackInterfacePrepareHandler(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onPrepare`: UniffiCallbackInterfacePrepareHandlerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onPrepare`: UniffiCallbackInterfacePrepareHandlerMethod0? = null,
+    ): UniffiVTableCallbackInterfacePrepareHandler(`uniffiFree`,`uniffiClone`,`onPrepare`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfacePrepareHandler) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onPrepare` = other.`onPrepare`
+    }
+
+}
 
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
@@ -749,6 +771,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once(
     ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once_gated(
+    ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_method_discoveryhandle_is_running(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_method_discoveryhandle_peers(
@@ -762,6 +786,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_uniffi_transfer_ffi_checksum_method_transferhandle_outcome(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_method_transferhandle_snapshot(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_method_preparehandler_on_prepare(
     ): Int
     external fun ffi_uniffi_transfer_ffi_uniffi_contract_version(
     ): Int
@@ -780,6 +806,7 @@ internal object UniffiLib {
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "uniffi_transfer_ffi"))
         uniffiEnsureInitialized()
+        uniffiCallbackInterfacePrepareHandler.register(this)
         
     }
 
@@ -806,6 +833,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_method_transferhandle_snapshot(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_uniffi_transfer_ffi_fn_init_callback_vtable_preparehandler(`vtable`: UniffiVTableCallbackInterfacePrepareHandler,
+    ): Unit
     external fun uniffi_uniffi_transfer_ffi_fn_func_engine_version(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_hash_file(`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -818,9 +847,11 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_discovery(`alias`: RustBuffer.ByValue,`fingerprint`: RustBuffer.ByValue,`deviceType`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_uniffi_transfer_ffi_fn_func_start_send(`paths`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_uniffi_transfer_ffi_fn_func_start_send(`paths`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,`senderAlias`: RustBuffer.ByValue,`senderFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_once(`dir`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_once_gated(`dir`: RustBuffer.ByValue,`port`: Short,`handler`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun ffi_uniffi_transfer_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -959,10 +990,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_discovery() and 0xFFFF) != 42910) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send() and 0xFFFF) != 56675) {
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send() and 0xFFFF) != 15193) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once() and 0xFFFF) != 46198) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once_gated() and 0xFFFF) != 36381) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_method_discoveryhandle_is_running() and 0xFFFF) != 15037) {
@@ -984,6 +1018,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_method_transferhandle_snapshot() and 0xFFFF) != 56227) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_method_preparehandler_on_prepare() and 0xFFFF) != 6138) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1077,7 +1114,38 @@ object UniffiWithHandle
  *
  * @suppress
  * */
-object NoHandle
+object NoHandle// Magic number for the Rust proxy to call using the same mechanism as every other method,
+// to free the callback once it's dropped by Rust.
+internal const val IDX_CALLBACK_FREE = 0
+// Callback return codes
+internal const val UNIFFI_CALLBACK_SUCCESS = 0
+internal const val UNIFFI_CALLBACK_ERROR = 1
+internal const val UNIFFI_CALLBACK_UNEXPECTED_ERROR = 2
+
+/**
+ * @suppress
+ */
+public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: FfiConverter<CallbackInterface, Long> {
+    internal val handleMap = UniffiHandleMap<CallbackInterface>()
+
+    internal fun drop(handle: Long) {
+        handleMap.remove(handle)
+    }
+
+    override fun lift(value: Long): CallbackInterface {
+        return handleMap.get(value)
+    }
+
+    override fun read(buf: ByteBuffer) = lift(buf.getLong())
+
+    override fun lower(value: CallbackInterface) = handleMap.insert(value)
+
+    override fun allocationSize(value: CallbackInterface) = 8UL
+
+    override fun write(value: CallbackInterface, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
 /**
  * The cleaner interface for Object finalization code to run.
  * This is the entry point to any implementation that we're using.
@@ -1970,6 +2038,108 @@ public object FfiConverterTypePeerRecord: FfiConverterRustBuffer<PeerRecord> {
 
 
 /**
+ * One file in an incoming transfer, for the accept prompt.
+ */
+data class PrepareFile (
+    var `name`: kotlin.String
+    , 
+    var `size`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePrepareFile: FfiConverterRustBuffer<PrepareFile> {
+    override fun read(buf: ByteBuffer): PrepareFile {
+        return PrepareFile(
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PrepareFile) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterULong.allocationSize(value.`size`)
+    )
+
+    override fun write(value: PrepareFile, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterULong.write(value.`size`, buf)
+    }
+}
+
+
+
+/**
+ * Incoming transfer presented to [`PrepareHandler`] before any bytes land.
+ */
+data class PrepareRequest (
+    var `peer`: kotlin.String
+    , 
+    var `senderAlias`: kotlin.String
+    , 
+    var `senderFingerprint`: kotlin.String
+    , 
+    var `transferId`: kotlin.String
+    , 
+    var `files`: List<PrepareFile>
+    , 
+    var `totalBytes`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePrepareRequest: FfiConverterRustBuffer<PrepareRequest> {
+    override fun read(buf: ByteBuffer): PrepareRequest {
+        return PrepareRequest(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypePrepareFile.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PrepareRequest) = (
+            FfiConverterString.allocationSize(value.`peer`) +
+            FfiConverterString.allocationSize(value.`senderAlias`) +
+            FfiConverterString.allocationSize(value.`senderFingerprint`) +
+            FfiConverterString.allocationSize(value.`transferId`) +
+            FfiConverterSequenceTypePrepareFile.allocationSize(value.`files`) +
+            FfiConverterULong.allocationSize(value.`totalBytes`)
+    )
+
+    override fun write(value: PrepareRequest, buf: ByteBuffer) {
+            FfiConverterString.write(value.`peer`, buf)
+            FfiConverterString.write(value.`senderAlias`, buf)
+            FfiConverterString.write(value.`senderFingerprint`, buf)
+            FfiConverterString.write(value.`transferId`, buf)
+            FfiConverterSequenceTypePrepareFile.write(value.`files`, buf)
+            FfiConverterULong.write(value.`totalBytes`, buf)
+    }
+}
+
+
+
+/**
  * Point-in-time transfer state, polled by embedders (~2/sec is plenty).
  */
 data class TransferSnapshot (
@@ -2165,6 +2335,71 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
 
 
 
+
+/**
+ * Foreign-implemented receive-confirmation handler. Called (blocking, on
+ * the receive thread) when a peer connects; return true to accept.
+ * Implementations should time out and return false (reject).
+ */
+public interface PrepareHandler {
+    
+    fun `onPrepare`(`request`: PrepareRequest): kotlin.Boolean
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfacePrepareHandler {
+    internal object `onPrepare`: UniffiCallbackInterfacePrepareHandlerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`request`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePrepareHandler.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onPrepare`(
+                    FfiConverterTypePrepareRequest.lift(`request`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypePrepareHandler.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypePrepareHandler.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfacePrepareHandler.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onPrepare`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_uniffi_transfer_ffi_fn_init_callback_vtable_preparehandler(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypePrepareHandler: FfiConverterCallbackInterface<PrepareHandler>()
+
+
+
+
 /**
  * @suppress
  */
@@ -2214,6 +2449,34 @@ public object FfiConverterSequenceTypePeerRecord: FfiConverterRustBuffer<List<Pe
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePeerRecord.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePrepareFile: FfiConverterRustBuffer<List<PrepareFile>> {
+    override fun read(buf: ByteBuffer): List<PrepareFile> {
+        val len = buf.getInt()
+        return List<PrepareFile>(len) {
+            FfiConverterTypePrepareFile.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PrepareFile>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePrepareFile.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PrepareFile>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePrepareFile.write(it, buf)
         }
     }
 }
@@ -2313,14 +2576,18 @@ public object FfiConverterSequenceTypePeerRecord: FfiConverterRustBuffer<List<Pe
 
         /**
          * Start a send on a background thread; poll the returned handle.
-         */ fun `startSend`(`paths`: List<kotlin.String>, `peer`: kotlin.String): TransferHandle {
+         * `sender_alias`/`sender_fingerprint` identify us to the receiver's
+         * confirmation prompt / trust store.
+         */ fun `startSend`(`paths`: List<kotlin.String>, `peer`: kotlin.String, `senderAlias`: kotlin.String, `senderFingerprint`: kotlin.String): TransferHandle {
             return FfiConverterTypeTransferHandle.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_start_send(
     
         
         FfiConverterSequenceString.lower(`paths`),
-        FfiConverterString.lower(`peer`),_status)
+        FfiConverterString.lower(`peer`),
+        FfiConverterString.lower(`senderAlias`),
+        FfiConverterString.lower(`senderFingerprint`),_status)
 }
     )
     }
@@ -2336,6 +2603,23 @@ public object FfiConverterSequenceTypePeerRecord: FfiConverterRustBuffer<List<Pe
         
         FfiConverterString.lower(`dir`),
         FfiConverterUShort.lower(`port`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Like [`start_serve_once`], but every incoming transfer is first
+         * presented to `handler`; rejection answers the sender in-band.
+         */ fun `startServeOnceGated`(`dir`: kotlin.String, `port`: kotlin.UShort, `handler`: PrepareHandler): TransferHandle {
+            return FfiConverterTypeTransferHandle.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_start_serve_once_gated(
+    
+        
+        FfiConverterString.lower(`dir`),
+        FfiConverterUShort.lower(`port`),
+        FfiConverterTypePrepareHandler.lower(`handler`),_status)
 }
     )
     }

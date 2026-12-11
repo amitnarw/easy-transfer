@@ -87,7 +87,20 @@ async fn main() -> anyhow::Result<()> {
                 usage();
             }
             let t0 = std::time::Instant::now();
-            let stats = transfer_core::transfer::send_files(&files, &to, chunk_size).await?;
+            let alias = std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "desktop".to_string());
+            let fingerprint = transfer_core::discovery::fingerprint_for(&alias, DEFAULT_PORT);
+            let stats = transfer_core::transfer::send_files_with(
+                &files,
+                &to,
+                chunk_size,
+                &transfer_core::transfer::new_cancel_token(),
+                &None,
+                &alias,
+                fingerprint,
+            )
+            .await?;
             let secs = t0.elapsed().as_secs_f64();
             let mbps = if secs > 0.0 {
                 stats.bytes_sent as f64 / secs / 1_000_000.0

@@ -19,7 +19,7 @@ import dev.easytransfer.ffi.TransferHandle
 import dev.easytransfer.ffi.TransferSnapshot
 import dev.easytransfer.ffi.startDiscovery
 import dev.easytransfer.ffi.startSend
-import dev.easytransfer.ffi.startServeOnce
+import dev.easytransfer.ffi.startServeOnceGated
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +58,8 @@ class TransferService : Service() {
         const val ACTION_SEND = "dev.easytransfer.action.SEND"
         const val ACTION_CANCEL = "dev.easytransfer.action.CANCEL"
         const val ACTION_DISCOVER = "dev.easytransfer.action.DISCOVER"
+        const val ACTION_PREPARE_ACCEPT = "dev.easytransfer.action.PREPARE_ACCEPT"
+        const val ACTION_PREPARE_REJECT = "dev.easytransfer.action.PREPARE_REJECT"
         const val EXTRA_DIR = "dir"
         const val EXTRA_PATH = "path"
         const val EXTRA_PEER = "peer"
@@ -105,6 +107,7 @@ class TransferService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        PreparePromptBridge.init(applicationContext)
         val channel = NotificationChannel(
             "transfers", "Transfers", NotificationManager.IMPORTANCE_LOW
         )
@@ -137,7 +140,10 @@ class TransferService : Service() {
                     lastShownPercent = -1
                     notifyStatus()
                     try {
-                        val handle = startSend(listOf(path), peer)
+                        val handle = startSend(
+                            listOf(path), peer,
+                            Build.MODEL ?: "Android", deviceFingerprint()
+                        )
                         currentHandle = handle
                         val outcome = pollHandle(handle, "Sending")
                         currentHandle = null
@@ -150,6 +156,12 @@ class TransferService : Service() {
                     notifyStatus()
                     if (!serving) stopSelf()
                 }
+            }
+            ACTION_PREPARE_ACCEPT -> {
+                PreparePromptBridge.answer(true, remember = false)
+            }
+            ACTION_PREPARE_REJECT -> {
+                PreparePromptBridge.answer(false, remember = false)
             }
             ACTION_CANCEL -> {
                 val handle = currentHandle
@@ -168,7 +180,13 @@ class TransferService : Service() {
     /** Poll a handle every 500 ms, refreshing status/notification on % change. */
     private suspend fun pollHandle(handle: TransferHandle, verb: String): String {
         while (!handle.isFinished()) {
-            updateFromSnapshot(handle.snapshot(), verb)
+            if (PreparePromptBridge.pending.value != null) {
+                // Prompt is waiting on this receive thread: refresh the
+                // notification (with Accept/Reject actions) until answered.
+                notifyStatus()
+            } else {
+                updateFromSnapshot(handle.snapshot(), verb)
+            }
             delay(500)
         }
         progressPercent = -1
@@ -199,7 +217,7 @@ class TransferService : Service() {
             lastShownPercent = -1
             notifyStatus()
             try {
-                val handle = startServeOnce(dir, PORT)
+                val handle = startServeOnceGated(dir, PORT, PreparePromptBridge)
                 currentHandle = handle
                 val outcome = pollHandle(handle, "Receiving")
                 currentHandle = null
@@ -277,17 +295,22 @@ class TransferService : Service() {
             .notify(1, buildNotification(status.value))
     }
 
-    /** Start announce+listen (idempotent) and hold the MulticastLock. */
-    private fun startDiscovery() {
-        if (discoveryHandle?.isRunning() == true) return
+    /** Persisted random device id (discovery fingerprint + sender identity). */
+    private fun deviceFingerprint(): String {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         var fingerprint = prefs.getString(KEY_DEVICE_ID, null)
         if (fingerprint == null) {
             fingerprint = UUID.randomUUID().toString()
             prefs.edit().putString(KEY_DEVICE_ID, fingerprint).apply()
         }
+        return fingerprint
+    }
+
+    /** Start announce+listen (idempotent) and hold the MulticastLock. */
+    private fun startDiscovery() {
+        if (discoveryHandle?.isRunning() == true) return
         acquireMulticastLock()
-        val handle = startDiscovery(Build.MODEL ?: "Android", fingerprint, "mobile")
+        val handle = startDiscovery(Build.MODEL ?: "Android", deviceFingerprint(), "mobile")
         discoveryHandle = handle
         status.value = "Discovering peers…"
         notifyStatus()
@@ -332,14 +355,38 @@ class TransferService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return Notification.Builder(this, "transfers")
-            .setContentTitle("EasyTransfer")
-            .setContentText(text)
+        val prompt = PreparePromptBridge.pending.value
+        val builder = Notification.Builder(this, "transfers")
+            .setContentTitle(if (prompt != null) "EasyTransfer — confirm receive" else "EasyTransfer")
+            .setContentText(
+                prompt?.let {
+                    val from = it.request.senderAlias.ifBlank { it.request.peer }
+                    "Accept ${it.request.files.size} file(s) from $from?"
+                } ?: text
+            )
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentIntent(open)
             .setProgress(100, progressPercent.coerceIn(0, 100), progressPercent < 0)
             .setOngoing(true)
-            .build()
+        if (prompt != null) {
+            val acceptPi = PendingIntent.getService(
+                this, 10,
+                Intent(this, TransferService::class.java).setAction(ACTION_PREPARE_ACCEPT),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val rejectPi = PendingIntent.getService(
+                this, 11,
+                Intent(this, TransferService::class.java).setAction(ACTION_PREPARE_REJECT),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(
+                Notification.Action.Builder(android.R.drawable.stat_sys_download, "Accept", acceptPi).build()
+            )
+            builder.addAction(
+                Notification.Action.Builder(android.R.drawable.stat_sys_upload, "Reject", rejectPi).build()
+            )
+        }
+        return builder.build()
     }
 
     private fun startForegroundCompat(notification: Notification) {

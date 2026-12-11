@@ -17,7 +17,11 @@ use std::sync::{Arc, Mutex};
 
 use transfer_core::protocol::CHUNK_SIZE;
 use transfer_core::transfer::{
-    new_cancel_token, CancelToken, ProgressCallback, ProgressPhase, TransferProgress,
+    new_cancel_token, CancelToken, PrepareCallback, ProgressCallback, ProgressPhase,
+    TransferProgress,
+};
+use transfer_core::transfer::{
+    PrepareFileInfo as EnginePrepareFileInfo, PrepareRequest as EnginePrepareRequest,
 };
 
 uniffi::setup_scaffolding!();
@@ -163,9 +167,11 @@ impl TransferHandle {
     }
 }
 
-fn spawn_handle<F>(work: F) -> Arc<TransferHandle>
+fn spawn_handle<F>(work: F, prepare: Option<PrepareCallback>) -> Arc<TransferHandle>
 where
-    F: FnOnce(CancelToken, Option<ProgressCallback>) -> Result<String, FfiError> + Send + 'static,
+    F: FnOnce(CancelToken, Option<ProgressCallback>, Option<PrepareCallback>) -> Result<String, FfiError>
+        + Send
+        + 'static,
 {
     let state = Arc::new(Mutex::new(TransferSnapshot {
         phase: "idle".to_string(),
@@ -189,7 +195,7 @@ where
             s.chunks_done = p.chunks_done;
             s.chunks_total = p.chunks_total;
         }));
-        let outcome = match work(thread_cancel, progress) {
+        let outcome = match work(thread_cancel, progress, prepare) {
             Ok(msg) => format!("ok: {msg}"),
             Err(e) => format!("error: {e}"),
         };
@@ -201,36 +207,128 @@ where
 }
 
 /// Start a send on a background thread; poll the returned handle.
+/// `sender_alias`/`sender_fingerprint` identify us to the receiver's
+/// confirmation prompt / trust store.
 #[uniffi::export]
-pub fn start_send(paths: Vec<String>, peer: String) -> Arc<TransferHandle> {
-    spawn_handle(move |cancel, progress| {
-        let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        let stats = runtime()?.block_on(transfer_core::transfer::send_files_with(
-            &paths,
-            &peer,
-            CHUNK_SIZE,
-            &cancel,
-            &progress,
-        ))?;
-        Ok(format!(
-            "sent {} bytes in {} chunks ({} skipped via resume)",
-            stats.bytes_sent, stats.chunks_sent, stats.chunks_skipped_resume
-        ))
-    })
+pub fn start_send(
+    paths: Vec<String>,
+    peer: String,
+    sender_alias: String,
+    sender_fingerprint: String,
+) -> Arc<TransferHandle> {
+    spawn_handle(
+        move |cancel, progress, _prepare| {
+            let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+            let stats = runtime()?.block_on(transfer_core::transfer::send_files_with(
+                &paths,
+                &peer,
+                CHUNK_SIZE,
+                &cancel,
+                &progress,
+                &sender_alias,
+                sender_fingerprint,
+            ))?;
+            Ok(format!(
+                "sent {} bytes in {} chunks ({} skipped via resume)",
+                stats.bytes_sent, stats.chunks_sent, stats.chunks_skipped_resume
+            ))
+        },
+        None,
+    )
 }
 
 /// Start a one-shot receive on a background thread; poll the returned handle.
 #[uniffi::export]
 pub fn start_serve_once(dir: String, port: u16) -> Arc<TransferHandle> {
-    spawn_handle(move |cancel, progress| {
-        runtime()?.block_on(transfer_core::transfer::serve_once_with(
-            PathBuf::from(dir),
-            port,
-            &cancel,
-            &progress,
-        ))?;
-        Ok("received transfer complete".to_string())
-    })
+    spawn_handle(
+        move |cancel, progress, prepare| {
+            runtime()?.block_on(transfer_core::transfer::serve_once_with(
+                PathBuf::from(dir),
+                port,
+                &cancel,
+                &progress,
+                &prepare,
+            ))?;
+            Ok("received transfer complete".to_string())
+        },
+        None,
+    )
+}
+
+// ---------- receive confirmation callback ----------
+
+/// One file in an incoming transfer, for the accept prompt.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PrepareFile {
+    pub name: String,
+    pub size: u64,
+}
+
+/// Incoming transfer presented to [`PrepareHandler`] before any bytes land.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PrepareRequest {
+    pub peer: String,
+    pub sender_alias: String,
+    pub sender_fingerprint: String,
+    pub transfer_id: String,
+    pub files: Vec<PrepareFile>,
+    pub total_bytes: u64,
+}
+
+/// Foreign-implemented receive-confirmation handler. Called (blocking, on
+/// the receive thread) when a peer connects; return true to accept.
+/// Implementations should time out and return false (reject).
+#[uniffi::export(callback_interface)]
+pub trait PrepareHandler: Send + Sync {
+    fn on_prepare(&self, request: PrepareRequest) -> bool;
+}
+
+/// Like [`start_serve_once`], but every incoming transfer is first
+/// presented to `handler`; rejection answers the sender in-band.
+#[uniffi::export]
+pub fn start_serve_once_gated(
+    dir: String,
+    port: u16,
+    handler: Box<dyn PrepareHandler>,
+) -> Arc<TransferHandle> {
+    let handler: Arc<dyn PrepareHandler> = Arc::from(handler);
+    let prepare: Option<PrepareCallback> = Some(Arc::new(move |req: EnginePrepareRequest| {
+        let EnginePrepareRequest {
+            peer,
+            sender_alias,
+            sender_fingerprint,
+            transfer_id,
+            files,
+        } = req;
+        let total_bytes: u64 = files.iter().map(|f| f.size).sum();
+        handler.on_prepare(PrepareRequest {
+            peer,
+            sender_alias,
+            sender_fingerprint,
+            transfer_id,
+            files: files
+                .into_iter()
+                .map(|f: EnginePrepareFileInfo| PrepareFile {
+                    name: f.name,
+                    size: f.size,
+                })
+                .collect(),
+            total_bytes,
+        })
+    }));
+    spawn_handle(
+        move |cancel, progress, prepare| {
+            runtime()?.block_on(transfer_core::transfer::serve_once_with(
+                PathBuf::from(dir),
+                port,
+                &cancel,
+                &progress,
+                &prepare,
+            ))?;
+            Ok("received transfer complete".to_string())
+        },
+        prepare,
+    )
 }
 
 // ---------- discovery handle: announce/listen, poll peers ----------
