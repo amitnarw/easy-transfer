@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import QRCode from "qrcode";
 import "./App.css";
 
 // EasyTransfer UI. Only paths and intents cross the JS/Rust boundary —
@@ -9,6 +10,7 @@ import "./App.css";
 // contract implemented by the Rust engine (transfer-core).
 
 const ALIAS_KEY = "easy-transfer.alias";
+const SIGNALING_KEY = "et.signaling_url";
 const LOG_CAP = 200;
 
 interface TransferProgress {
@@ -38,6 +40,19 @@ interface PrepareRequest {
   peer: string;
   files: PrepareFile[];
   total_bytes: number;
+  via?: string;
+}
+
+interface WanRoomSecret {
+  room_hex: string;
+  secret_hex: string;
+}
+
+interface WanTyped {
+  digits: string;
+  phrase: string;
+  room_hex: string;
+  secret_hex: string;
 }
 
 interface ServeStarted {
@@ -59,6 +74,14 @@ function loadInitialAlias(): string {
     return localStorage.getItem(ALIAS_KEY) || "desktop";
   } catch {
     return "desktop";
+  }
+}
+
+function loadInitialSignalingUrl(): string {
+  try {
+    return localStorage.getItem(SIGNALING_KEY) || "";
+  } catch {
+    return "";
   }
 }
 
@@ -124,6 +147,21 @@ export default function App() {
   const [sweeping, setSweeping] = useState<boolean>(false);
   const [peers, setPeers] = useState<PeerFound[]>([]);
 
+  // WAN (internet) state
+  const [signalingUrl, setSignalingUrl] = useState<string>(loadInitialSignalingUrl);
+  const [wanPublicKeyB64, setWanPublicKeyB64] = useState<string>("");
+  const [wanRoomHex, setWanRoomHex] = useState<string>("");
+  const [wanSecretHex, setWanSecretHex] = useState<string>("");
+  const [wanQrDataUrl, setWanQrDataUrl] = useState<string>("");
+  const [wanTyped, setWanTyped] = useState<WanTyped | null>(null);
+  const [wanServeId, setWanServeId] = useState<string | null>(null);
+  const [wanSendRoomHex, setWanSendRoomHex] = useState<string>("");
+  const [wanSendSecretHex, setWanSendSecretHex] = useState<string>("");
+  const [wanSendTypedDigits, setWanSendTypedDigits] = useState<string>("");
+  const [wanSendTypedPhrase, setWanSendTypedPhrase] = useState<string>("");
+  const [wanSendExpectedFp, setWanSendExpectedFp] = useState<string>("");
+  const [wanSendId, setWanSendId] = useState<string | null>(null);
+
   const [prepareQueue, setPrepareQueue] = useState<PrepareRequest[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [status, setStatus] = useState<string>("");
@@ -163,6 +201,16 @@ export default function App() {
       .catch((e: unknown) => {
         if (!disposed) {
           appendLogRef.current(`device_fingerprint failed: ${errText(e)}`);
+        }
+      });
+
+    invoke<string>("wan_device_public_key_b64")
+      .then((pk) => {
+        if (!disposed) setWanPublicKeyB64(pk);
+      })
+      .catch((e: unknown) => {
+        if (!disposed) {
+          appendLogRef.current(`wan_device_public_key_b64 failed: ${errText(e)}`);
         }
       });
 
@@ -262,6 +310,44 @@ export default function App() {
       // storage unavailable; keep in-memory value
     }
   };
+
+  // WAN QR v2: re-render whenever pairing values, identity, alias or
+  // signaling URL change.
+  useEffect(() => {
+    let cancelled = false;
+    const room = wanRoomHex.trim();
+    const secret = wanSecretHex.trim();
+    if (
+      !room ||
+      !secret ||
+      !wanPublicKeyB64 ||
+      !fingerprint ||
+      fingerprint === "…" ||
+      fingerprint === "unavailable"
+    ) {
+      setWanQrDataUrl("");
+      return;
+    }
+    const payload = JSON.stringify({
+      v: 2,
+      name: alias.trim() || "desktop",
+      room,
+      secret,
+      pk: wanPublicKeyB64,
+      fp: fingerprint,
+      sig_url: signalingUrl.trim(),
+    });
+    QRCode.toDataURL(payload, { width: 256, margin: 2 })
+      .then((url) => {
+        if (!cancelled) setWanQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setWanQrDataUrl("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [wanRoomHex, wanSecretHex, wanPublicKeyB64, fingerprint, alias, signalingUrl]);
 
   const fail = (what: string, e: unknown) => {
     const msg = `${what}: ${errText(e)}`;
@@ -394,6 +480,142 @@ export default function App() {
     }
   };
 
+  const handleSignalingUrlChange = (value: string) => {
+    setSignalingUrl(value);
+    try {
+      localStorage.setItem(SIGNALING_KEY, value);
+    } catch {
+      // storage unavailable; keep in-memory value
+    }
+  };
+
+  const generateWanPairing = async () => {
+    clearStatus();
+    try {
+      const pair = await invoke<WanRoomSecret>("wan_new_room_secret");
+      setWanRoomHex(pair.room_hex);
+      setWanSecretHex(pair.secret_hex);
+      appendLog(`WAN pairing generated (room ${pair.room_hex})`);
+    } catch (e) {
+      fail("wan_new_room_secret failed", e);
+    }
+  };
+
+  const generateWanTyped = async () => {
+    clearStatus();
+    try {
+      const typed = await invoke<WanTyped>("wan_generate_typed");
+      setWanTyped(typed);
+      appendLog(`WAN typed code generated (digits ${typed.digits})`);
+    } catch (e) {
+      fail("wan_generate_typed failed", e);
+    }
+  };
+
+  const startWanReceive = async (roomHex: string, secretHex: string) => {
+    if (wanServeId !== null) return;
+    clearStatus();
+    const dir = receiveDir.trim();
+    if (!dir) {
+      setStatus("Choose a folder to receive files into (Receive card above).");
+      return;
+    }
+    const url = signalingUrl.trim();
+    if (!url) {
+      setStatus("Enter a signaling URL to receive over WAN.");
+      return;
+    }
+    if (!roomHex.trim() || !secretHex.trim()) {
+      setStatus("Generate a WAN pairing (room/QR or typed code) first.");
+      return;
+    }
+    try {
+      const id = await invoke<string>("start_wan_receive", {
+        dir,
+        signalingUrl: url,
+        roomIdHex: roomHex.trim(),
+        secretHex: secretHex.trim(),
+        alias,
+      });
+      setWanServeId(id);
+      appendLog(`WAN receiving started (${id})`);
+    } catch (e) {
+      fail("start_wan_receive failed", e);
+    }
+  };
+
+  const stopWanReceive = async () => {
+    if (!wanServeId) return;
+    clearStatus();
+    try {
+      await invoke<void>("cancel_transfer", { id: wanServeId });
+      appendLog(`WAN receiving stopped (${wanServeId})`);
+      setWanServeId(null);
+    } catch (e) {
+      fail("cancel_transfer (WAN receive) failed", e);
+    }
+  };
+
+  const startWanSend = async () => {
+    clearStatus();
+    const url = signalingUrl.trim();
+    if (!url) {
+      setStatus("Enter a signaling URL to send over WAN.");
+      return;
+    }
+    if (files.length === 0) {
+      setStatus("Add at least one file to send (Send card above).");
+      return;
+    }
+    let roomHex = wanSendRoomHex.trim();
+    let secretHex = wanSendSecretHex.trim();
+    const typedDigits = wanSendTypedDigits.trim();
+    const typedPhrase = wanSendTypedPhrase.trim();
+    try {
+      // Typed fields take precedence when both are non-empty; the
+      // backend normalizes them exactly like the engine.
+      if (typedDigits && typedPhrase) {
+        roomHex = await invoke<string>("wan_typed_room_hex", { digits: typedDigits });
+        secretHex = await invoke<string>("wan_typed_secret_hex", { phrase: typedPhrase });
+      }
+    } catch (e) {
+      fail("typed WAN code lookup failed", e);
+      return;
+    }
+    if (!roomHex || !secretHex) {
+      setStatus(
+        "Enter room + secret hex, or both typed digits and phrase, for the WAN send.",
+      );
+      return;
+    }
+    const expected = wanSendExpectedFp.trim();
+    try {
+      const id = await invoke<string>("start_wan_send", {
+        signalingUrl: url,
+        roomIdHex: roomHex,
+        secretHex,
+        files: [...files],
+        alias,
+        expectedFingerprint: expected ? expected : null,
+      });
+      setWanSendId(id);
+      appendLog(`WAN send started (${id}): ${files.length} file(s)`);
+    } catch (e) {
+      fail("start_wan_send failed", e);
+    }
+  };
+
+  const cancelWanSend = async () => {
+    if (!wanSendId) return;
+    clearStatus();
+    try {
+      await invoke<void>("cancel_transfer", { id: wanSendId });
+      appendLog(`Cancel requested for WAN send ${wanSendId}`);
+    } catch (e) {
+      fail("cancel_transfer (WAN send) failed", e);
+    }
+  };
+
   const startDiscovery = async () => {
     if (discoveryId !== null) return;
     clearStatus();
@@ -483,6 +705,12 @@ export default function App() {
   const receiveProgress =
     serveId !== null && lastProgress && lastProgress.id !== sendId ? lastProgress : undefined;
   const receivePercent = progressPercent(receiveProgress);
+
+  const wanReceiveProgress = wanServeId ? progressById[wanServeId] : undefined;
+  const wanReceivePercent = progressPercent(wanReceiveProgress);
+  const wanSendProgress = wanSendId ? progressById[wanSendId] : undefined;
+  const wanSending = wanSendId !== null && !(wanSendProgress?.done ?? false);
+  const wanSendPercent = progressPercent(wanSendProgress);
 
   return (
     <main className="app">
@@ -692,6 +920,212 @@ export default function App() {
       </section>
 
       <section className="card">
+        <h2>WAN (internet)</h2>
+        <div className="row">
+          <label htmlFor="wan-signaling-url">Signaling URL</label>
+          <input
+            id="wan-signaling-url"
+            type="text"
+            value={signalingUrl}
+            placeholder="ws://signaling.example.com:8787/v1/ws"
+            onChange={(e) => handleSignalingUrlChange(e.target.value)}
+          />
+        </div>
+        <p className="discovery-status">
+          {wanServeId
+            ? `WAN receive: listening (${wanServeId})`
+            : "WAN receive: off"}
+        </p>
+        <p className="hint">
+          WAN receive saves into the folder chosen in the Receive card above.
+        </p>
+
+        <div className="wan-subsection">
+          <h3>Room / QR pairing</h3>
+          <div className="row">
+            <button type="button" onClick={() => void generateWanPairing()}>
+              Generate pairing
+            </button>
+            <button
+              type="button"
+              onClick={() => void startWanReceive(wanRoomHex, wanSecretHex)}
+              disabled={wanServeId !== null || !wanRoomHex || !wanSecretHex}
+            >
+              Start WAN receive
+            </button>
+            <button
+              type="button"
+              onClick={() => void stopWanReceive()}
+              disabled={wanServeId === null}
+            >
+              Stop
+            </button>
+          </div>
+          <div className="row">
+            <label htmlFor="wan-room-hex">Room</label>
+            <input
+              id="wan-room-hex"
+              type="text"
+              className="wan-hex-input"
+              value={wanRoomHex}
+              readOnly
+              placeholder="Generate a pairing first"
+            />
+          </div>
+          <div className="row">
+            <label htmlFor="wan-secret-hex">Secret</label>
+            <input
+              id="wan-secret-hex"
+              type="text"
+              className="wan-hex-input"
+              value={wanSecretHex}
+              readOnly
+              placeholder="Generate a pairing first"
+            />
+          </div>
+          {wanQrDataUrl && (
+            <div className="qr-block">
+              <p className="hint">Scan this QR with the other device:</p>
+              <img className="wan-qr-img" src={wanQrDataUrl} alt="WAN pairing QR code" />
+            </div>
+          )}
+        </div>
+
+        <div className="wan-subsection">
+          <h3>Typed pairing</h3>
+          <div className="row">
+            <button type="button" onClick={() => void generateWanTyped()}>
+              Generate typed code
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                wanTyped &&
+                void startWanReceive(wanTyped.room_hex, wanTyped.secret_hex)
+              }
+              disabled={wanServeId !== null || !wanTyped}
+            >
+              Start WAN receive (typed)
+            </button>
+          </div>
+          {wanTyped && (
+            <div className="wan-typed-block">
+              <p className="wan-typed-digits">{wanTyped.digits}</p>
+              <p className="wan-typed-phrase">{wanTyped.phrase}</p>
+              <p className="hint">
+                Enter the digits and phrase on the other device, then start WAN
+                receive (typed) here.
+              </p>
+            </div>
+          )}
+          {wanReceiveProgress && (
+            <p className="progress-text">
+              WAN receiving: {wanReceivePercent.toFixed(1)}% —{" "}
+              {wanReceiveProgress.phase} {wanReceiveProgress.message}
+              {wanReceiveProgress.done
+                ? wanReceiveProgress.ok
+                  ? " — done"
+                  : " — failed"
+                : ""}
+            </p>
+          )}
+        </div>
+
+        <div className="wan-subsection">
+          <h3>Send over WAN</h3>
+          <p className="hint">
+            Uses the files selected in the Send card above ({files.length}{" "}
+            selected). Typed digits + phrase take precedence over the hex fields
+            when both typed fields are filled in.
+          </p>
+          <div className="row">
+            <label htmlFor="wan-send-room">Room hex</label>
+            <input
+              id="wan-send-room"
+              type="text"
+              className="wan-hex-input"
+              value={wanSendRoomHex}
+              placeholder="Room hex from the receiver's QR / typed code"
+              onChange={(e) => setWanSendRoomHex(e.target.value)}
+            />
+          </div>
+          <div className="row">
+            <label htmlFor="wan-send-secret">Secret hex</label>
+            <input
+              id="wan-send-secret"
+              type="text"
+              className="wan-hex-input"
+              value={wanSendSecretHex}
+              placeholder="Secret hex from the receiver's QR / typed code"
+              onChange={(e) => setWanSendSecretHex(e.target.value)}
+            />
+          </div>
+          <div className="row">
+            <label htmlFor="wan-send-digits">Typed digits</label>
+            <input
+              id="wan-send-digits"
+              type="text"
+              value={wanSendTypedDigits}
+              placeholder="6-digit code (optional)"
+              onChange={(e) => setWanSendTypedDigits(e.target.value)}
+            />
+            <label htmlFor="wan-send-phrase">Typed phrase</label>
+            <input
+              id="wan-send-phrase"
+              type="text"
+              value={wanSendTypedPhrase}
+              placeholder="word phrase (optional)"
+              onChange={(e) => setWanSendTypedPhrase(e.target.value)}
+            />
+          </div>
+          <div className="row">
+            <label htmlFor="wan-send-fp">Expected fingerprint</label>
+            <input
+              id="wan-send-fp"
+              type="text"
+              className="wan-hex-input"
+              value={wanSendExpectedFp}
+              placeholder="Optional expected fingerprint hex"
+              onChange={(e) => setWanSendExpectedFp(e.target.value)}
+            />
+          </div>
+          <div className="row">
+            <button
+              type="button"
+              onClick={() => void startWanSend()}
+              disabled={files.length === 0 || !signalingUrl.trim() || wanSending}
+            >
+              Send over WAN
+            </button>
+            <button
+              type="button"
+              onClick={() => void cancelWanSend()}
+              disabled={!wanSending}
+            >
+              Cancel
+            </button>
+            {wanSendId && <span className="muted">Transfer {wanSendId}</span>}
+          </div>
+          <div className="progress-track" aria-label="WAN send progress">
+            <div
+              className="progress-fill"
+              style={{ width: `${wanSendPercent.toFixed(1)}%` }}
+            />
+          </div>
+          <p className="progress-text">
+            {wanSendProgress
+              ? `${wanSendPercent.toFixed(1)}% — ${wanSendProgress.phase} ${wanSendProgress.message} ` +
+                `(files ${wanSendProgress.files_done}/${wanSendProgress.files_total}` +
+                (wanSendProgress.bytes_total > 0
+                  ? `, ${formatBytes(wanSendProgress.bytes_done)} / ${formatBytes(wanSendProgress.bytes_total)}`
+                  : `, chunks ${wanSendProgress.chunks_done}/${wanSendProgress.chunks_total}`) +
+                `)${wanSendProgress.done ? (wanSendProgress.ok ? " — done" : " — failed") : ""}`
+              : "No active WAN send."}
+          </p>
+        </div>
+      </section>
+
+      <section className="card">
         <h2>Hash</h2>
         <div className="row">
           <button type="button" onClick={() => void pickHashFile()}>
@@ -718,7 +1152,10 @@ export default function App() {
           <div className="modal-card">
             <h2>Incoming transfer</h2>
             <p>
-              <strong>{currentPrepare.sender_alias}</strong> wants to send you files.
+              <strong>{currentPrepare.sender_alias}</strong> wants to send you files.{" "}
+              {currentPrepare.via === "wan" && (
+                <span className="via-badge">via: wan</span>
+              )}
             </p>
             <dl className="prepare-meta">
               <dt>Fingerprint</dt>
@@ -728,6 +1165,12 @@ export default function App() {
               </dd>
               <dt>Peer</dt>
               <dd>{currentPrepare.peer}</dd>
+              {currentPrepare.via && (
+                <>
+                  <dt>Via</dt>
+                  <dd>{currentPrepare.via === "wan" ? "via: wan" : currentPrepare.via}</dd>
+                </>
+              )}
               <dt>Total</dt>
               <dd>{formatBytes(currentPrepare.total_bytes)}</dd>
             </dl>

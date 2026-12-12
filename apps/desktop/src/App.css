@@ -322,3 +322,63 @@ button.danger {
   background: #232a35;
   border-color: #2b6cb0;
 }
+
+.wan-subsection {
+  border-top: 1px solid #323a45;
+  margin-top: 14px;
+  padding-top: 14px;
+}
+
+.wan-subsection h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: #c9d1d9;
+}
+
+.wan-hex-input {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+
+.wan-qr-img {
+  width: 220px;
+  height: 220px;
+  background: #ffffff;
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.wan-typed-block {
+  margin: 4px 0 10px;
+}
+
+.wan-typed-digits {
+  margin: 4px 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.35em;
+  color: #e8eaed;
+}
+
+.wan-typed-phrase {
+  margin: 4px 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #e8eaed;
+  word-break: break-word;
+}
+
+.via-badge {
+  display: inline-block;
+  background: #2b6cb0;
+  border: 1px solid #2b6cb0;
+  color: #fff;
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+}

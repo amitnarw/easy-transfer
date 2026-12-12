@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
-const MAX_FRAME_BYTES: usize = 65_536;
+const MAX_FRAME_BYTES: usize = 1_048_576;
 const ROOM_TTL: Duration = Duration::from_secs(600);
 const REGISTER_TS_WINDOW_S: i64 = 300;
 const SERVER_VERSION: &str = "1.0";
@@ -344,7 +344,11 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
         match msg {
             Message::Text(text) => {
                 if text.len() > MAX_FRAME_BYTES {
-                    send_error(&tx, "bad_request", "frame exceeds 65536 bytes");
+                    send_error(
+                        &tx,
+                        "bad_request",
+                        &format!("frame exceeds {MAX_FRAME_BYTES} bytes"),
+                    );
                     continue;
                 }
                 let value: Value = match serde_json::from_str(&text) {

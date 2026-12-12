@@ -20,11 +20,15 @@ import dev.easytransfer.ffi.TransferSnapshot
 import dev.easytransfer.ffi.startDiscovery
 import dev.easytransfer.ffi.sweepPeers
 import dev.easytransfer.ffi.startSend
+import dev.easytransfer.ffi.startSendWan
 import dev.easytransfer.ffi.startServeOnceGated
+import dev.easytransfer.ffi.startServeWanOnceGated
 import dev.easytransfer.ffi.initIdentity
 import dev.easytransfer.ffi.deviceFingerprint as ffiDeviceFingerprint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -43,6 +47,10 @@ import java.io.File
  *    SAF receive folder (if picked) and the staging copy is deleted
  *  - [ACTION_SEND]: one blocking `sendFiles(EXTRA_PATH -> EXTRA_PEER)`,
  *    status reported via [status]; service stops itself afterwards unless serving
+ *  - [ACTION_WAN_SERVE]: loop `startServeWanOnceGated` into the same staging
+ *    dir (same staging -> SAF copy pipeline as LAN); [ACTION_WAN_STOP] cancels
+ *    only this loop
+ *  - [ACTION_WAN_SEND]: one `startSendWan(paths -> room)`, polled like LAN send
  *  - stop via `stopService(...)` from the UI
  *
  * Known slice limits: cancel is cooperative, checked between chunks
@@ -62,9 +70,16 @@ class TransferService : Service() {
         const val ACTION_DISCOVER = "dev.easytransfer.action.DISCOVER"
         const val ACTION_PREPARE_ACCEPT = "dev.easytransfer.action.PREPARE_ACCEPT"
         const val ACTION_PREPARE_REJECT = "dev.easytransfer.action.PREPARE_REJECT"
+        const val ACTION_WAN_SERVE = "dev.easytransfer.action.WAN_SERVE"
+        const val ACTION_WAN_SEND = "dev.easytransfer.action.WAN_SEND"
+        const val ACTION_WAN_STOP = "dev.easytransfer.action.WAN_STOP"
         const val EXTRA_DIR = "dir"
         const val EXTRA_PATH = "path"
         const val EXTRA_PEER = "peer"
+        const val EXTRA_PATHS = "paths"
+        const val EXTRA_SIGNALING_URL = "signaling_url"
+        const val EXTRA_ROOM_HEX = "room_id_hex"
+        const val EXTRA_SECRET_HEX = "secret_hex"
         const val PORT: UShort = 53317u
 
         /** SharedPreferences holding the user-picked SAF receive folder. */
@@ -76,6 +91,16 @@ class TransferService : Service() {
 
         /** Pref: expected TLS cert fingerprint pinned for the current peer. */
         const val KEY_EXPECTED_FP = "expected_fp"
+
+        /** Pref: signaling server URL (wss://…), "" = unset. */
+        const val KEY_SIGNALING_URL = "signaling_url"
+
+        /** Prefs: pending WAN pairing generated/scanned on this device. */
+        const val KEY_WAN_ROOM_HEX = "pending_wan_room_hex"
+        const val KEY_WAN_SECRET_HEX = "pending_wan_secret_hex"
+
+        /** Pref: user-visible device alias (absent = Build.MODEL). */
+        const val KEY_DEVICE_ALIAS = "device_alias"
 
         // Legacy pre-TLS keys, backed up once by migrateLegacyPrefsOnce().
         private const val KEY_DEVICE_ID_LEGACY = "device_id"
@@ -95,6 +120,19 @@ class TransferService : Service() {
 
         @Volatile
         var serving: Boolean = false
+
+        /** WAN receive loop running (collected by the UI for Start/Stop state). */
+        val wanServing = MutableStateFlow(false)
+
+        /** A WAN send is in flight (collected by the UI). */
+        val wanSending = MutableStateFlow(false)
+
+        /** Device alias pref, falling back to the model name (as LAN uses). */
+        fun deviceAlias(context: Context): String =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_DEVICE_ALIAS, null)?.takeIf { it.isNotBlank() }
+                ?: Build.MODEL?.takeIf { it.isNotBlank() }
+                ?: "Android"
 
         @Volatile
         private var cachedFingerprint: String = ""
@@ -123,6 +161,15 @@ class TransferService : Service() {
 
     @Volatile
     private var currentHandle: TransferHandle? = null
+
+    @Volatile
+    private var wanHandle: TransferHandle? = null
+
+    private var serveJob: Job? = null
+    private var wanServeJob: Job? = null
+
+    /** Serializes staging -> SAF copies when LAN and WAN loops share a dir. */
+    private val safCopyLock = Any()
 
     @Volatile
     private var progressPercent: Int = -1
@@ -164,8 +211,71 @@ class TransferService : Service() {
                 startDiscovery()
                 if (!serving) {
                     serving = true
-                    scope.launch { serveLoop(dir) }
+                    serveJob = scope.launch {
+                        serveLoop(
+                            dir = dir,
+                            listeningStatus = "Receiving on :$PORT -> $dir",
+                            receivedStatus = "Received transfer into $dir",
+                            interruptedPrefix = "Receive interrupted",
+                            retryDelayMs = 500,
+                            verb = "Receiving",
+                            createHandle = {
+                                startServeOnceGated(dir, PORT, PreparePromptBridge)
+                            },
+                            onHandle = { currentHandle = it }
+                        )
+                    }
                 }
+            }
+            ACTION_WAN_SERVE -> {
+                val dir = intent.getStringExtra(EXTRA_DIR)
+                    ?: File(filesDir, "incoming").absolutePath
+                val signalingUrl = intent.getStringExtra(EXTRA_SIGNALING_URL).orEmpty()
+                val roomHex = intent.getStringExtra(EXTRA_ROOM_HEX).orEmpty()
+                val secretHex = intent.getStringExtra(EXTRA_SECRET_HEX).orEmpty()
+                if (signalingUrl.isBlank() || roomHex.isBlank() || secretHex.isBlank()) {
+                    status.value =
+                        "WAN receive not configured: missing signaling URL, room or secret"
+                    notifyStatus()
+                } else if (!wanServing.value) {
+                    wanServing.value = true
+                    wanServeJob = scope.launch {
+                        try {
+                            serveLoop(
+                                dir = dir,
+                                listeningStatus =
+                                    "WAN receive listening… pairing room $roomHex",
+                                receivedStatus = "WAN received transfer into $dir",
+                                interruptedPrefix = "WAN receive interrupted",
+                                retryDelayMs = 250,
+                                verb = "WAN receiving",
+                                createHandle = {
+                                    startServeWanOnceGated(
+                                        dir, signalingUrl, roomHex, secretHex,
+                                        "mobile", deviceAlias(this@TransferService),
+                                        PreparePromptBridge
+                                    )
+                                },
+                                onHandle = { h ->
+                                    currentHandle = h
+                                    wanHandle = h
+                                }
+                            )
+                        } finally {
+                            wanServing.value = false
+                            wanHandle = null
+                        }
+                    }
+                }
+            }
+            ACTION_WAN_STOP -> {
+                wanServing.value = false
+                wanServeJob?.cancel()
+                wanServeJob = null
+                wanHandle?.let { runCatching { it.cancel() } }
+                status.value = "WAN receive stopped"
+                notifyStatus()
+                if (!serving) stopSelf()
             }
             ACTION_DISCOVER -> {
                 startDiscovery()
@@ -195,7 +305,54 @@ class TransferService : Service() {
                     }
                     progressPercent = -1
                     notifyStatus()
-                    if (!serving) stopSelf()
+                    if (!serving && !wanServing.value) stopSelf()
+                }
+            }
+            ACTION_WAN_SEND -> {
+                val paths = intent.getStringArrayListExtra(EXTRA_PATHS)
+                    ?: intent.getStringExtra(EXTRA_PATH)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { arrayListOf(it) }
+                    ?: arrayListOf()
+                val signalingUrl = intent.getStringExtra(EXTRA_SIGNALING_URL).orEmpty()
+                val roomHex = intent.getStringExtra(EXTRA_ROOM_HEX).orEmpty()
+                val secretHex = intent.getStringExtra(EXTRA_SECRET_HEX).orEmpty()
+                val expectedFp = intent.getStringExtra(EXTRA_EXPECTED_FP)
+                    ?.takeIf { it.isNotBlank() }
+                if (paths.isEmpty() || signalingUrl.isBlank() ||
+                    roomHex.isBlank() || secretHex.isBlank()
+                ) {
+                    status.value =
+                        "WAN send not configured: missing files, signaling URL, room or secret"
+                    notifyStatus()
+                    if (!serving && !wanServing.value) stopSelf()
+                } else {
+                    scope.launch {
+                        wanSending.value = true
+                        status.value = "WAN sending ${paths.size} file(s) -> room $roomHex"
+                        progressPercent = -1
+                        lastShownPercent = -1
+                        notifyStatus()
+                        try {
+                            val handle = startSendWan(
+                                paths, signalingUrl, roomHex, secretHex,
+                                deviceAlias(this@TransferService), "mobile", expectedFp
+                            )
+                            currentHandle = handle
+                            val outcome = pollHandle(handle, "WAN sending")
+                            if (currentHandle === handle) currentHandle = null
+                            runCatching { handle.close() }
+                            status.value = outcome.removePrefix("ok: ")
+                        } catch (t: Throwable) {
+                            if (t is CancellationException) throw t
+                            status.value = "WAN send failed: ${t.message}"
+                        } finally {
+                            wanSending.value = false
+                        }
+                        progressPercent = -1
+                        notifyStatus()
+                        if (!serving && !wanServing.value) stopSelf()
+                    }
                 }
             }
             ACTION_PREPARE_ACCEPT -> {
@@ -210,7 +367,7 @@ class TransferService : Service() {
                     handle.cancel()
                     status.value = "Cancelling…"
                     notifyStatus()
-                } else if (!serving) {
+                } else if (!serving && !wanServing.value) {
                     stopSelf()
                 }
             }
@@ -246,35 +403,52 @@ class TransferService : Service() {
         notifyStatus()
     }
 
-    private suspend fun serveLoop(dir: String) {
+    /**
+     * Receive loop shared by LAN ([ACTION_SERVE]) and WAN ([ACTION_WAN_SERVE]):
+     * [createHandle] makes one gated one-shot handle into the staging [dir];
+     * on completion the same staging -> SAF copy pipeline runs. Job
+     * cancellation (WAN stop / service destroy) exits via [CancellationException].
+     */
+    private suspend fun serveLoop(
+        dir: String,
+        listeningStatus: String,
+        receivedStatus: String,
+        interruptedPrefix: String,
+        retryDelayMs: Long,
+        verb: String,
+        createHandle: () -> TransferHandle,
+        onHandle: (TransferHandle?) -> Unit
+    ) {
         val dirFile = File(dir).apply { mkdirs() }
         // name -> (size, lastModified); seeded so pre-existing staging files
         // are not copied. A changed signature (new/replaced file) triggers a copy.
         val known = mutableMapOf<String, Pair<Long, Long>>()
         seedKnown(dirFile, known)
         while (true) {
-            status.value = "Receiving on :$PORT -> $dir"
+            status.value = listeningStatus
             progressPercent = -1
             lastShownPercent = -1
             notifyStatus()
             try {
-                val handle = startServeOnceGated(dir, PORT, PreparePromptBridge)
-                currentHandle = handle
-                val outcome = pollHandle(handle, "Receiving")
-                currentHandle = null
+                val handle = createHandle()
+                onHandle(handle)
+                val outcome = pollHandle(handle, verb)
+                onHandle(null)
                 runCatching { handle.close() }
                 status.value = if (outcome.startsWith("ok:")) {
-                    "Received transfer into $dir"
+                    receivedStatus
                 } else {
-                    "Receive interrupted: $outcome (waiting for retry)"
+                    "$interruptedPrefix: $outcome (waiting for retry)"
                 }
             } catch (t: Throwable) {
-                status.value = "Receive interrupted: ${t.message} (waiting for retry)"
+                if (t is CancellationException) throw t
+                onHandle(null)
+                status.value = "$interruptedPrefix: ${t.message} (waiting for retry)"
             }
             progressPercent = -1
             notifyStatus()
-            copyNewToSaf(dirFile, known)
-            delay(500)
+            synchronized(safCopyLock) { copyNewToSaf(dirFile, known) }
+            delay(retryDelayMs)
         }
     }
 
@@ -427,7 +601,8 @@ class TransferService : Service() {
             .setContentText(
                 prompt?.let {
                     val from = it.request.senderAlias.ifBlank { it.request.peer }
-                    "Accept ${it.request.files.size} file(s) from $from?"
+                    val via = if (it.request.via == "wan") " via WAN" else ""
+                    "Accept ${it.request.files.size} file(s) from $from$via?"
                 } ?: text
             )
             .setSmallIcon(android.R.drawable.stat_sys_upload)
@@ -487,9 +662,14 @@ class TransferService : Service() {
 
     override fun onDestroy() {
         runCatching { currentHandle?.cancel() }
+        runCatching { wanHandle?.cancel() }
+        wanServeJob?.cancel()
+        serveJob?.cancel()
         stopDiscovery()
         scope.cancel()
         serving = false
+        wanServing.value = false
+        wanSending.value = false
         status.value = "idle"
         releaseLocks()
         super.onDestroy()

@@ -62,6 +62,60 @@ fn runtime() -> Result<tokio::runtime::Runtime, FfiError> {
         })
 }
 
+/// Lowercase hex encoding (no separators).
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// Hex decoding accepting upper- and lowercase; odd-length input and
+/// non-hex characters are errors (surfaced via the handle outcome for
+/// the `start_*_wan…` entry points).
+fn hex_decode(s: &str, label: &str) -> Result<Vec<u8>, FfiError> {
+    let err = |text: String| FfiError::Message { text };
+    if s.len() % 2 != 0 {
+        return Err(err(format!("{label} must have even-length hex, got {} chars", s.len())));
+    }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(s.len() / 2);
+    for i in (0..bytes.len()).step_by(2) {
+        let hi = (bytes[i] as char)
+            .to_digit(16)
+            .ok_or_else(|| err(format!("{label} is not valid hex: {s:?}")))?;
+        let lo = (bytes[i + 1] as char)
+            .to_digit(16)
+            .ok_or_else(|| err(format!("{label} is not valid hex: {s:?}")))?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Ok(out)
+}
+
+/// Standard base64 (RFC 4648, padded, `+`/`/` alphabet). Hand-rolled:
+/// transfer-ffi has no `base64` dependency and the std library has none.
+fn base64_standard_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        out.push(ALPHABET[(b[0] >> 2) as usize] as char);
+        out.push(ALPHABET[(((b[0] & 0b11) << 4) | (b[1] >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[(((b[1] & 0b1111) << 2) | (b[2] >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[(b[2] & 0b111111) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
 /// Send results, mirrored to Kotlin as a plain record.
 #[derive(Debug, uniffi::Record)]
 pub struct TransferStats {
@@ -169,6 +223,16 @@ pub fn device_id() -> String {
         .unwrap_or_default()
 }
 
+/// Our raw Ed25519 public key as standard base64 (padded), or ""
+/// if uninitialized. Mirrors the signaling `register` pubkey encoding.
+#[uniffi::export]
+pub fn device_public_key_b64() -> String {
+    IDENTITY
+        .get()
+        .map(|i| base64_standard_encode(&i.public_key_bytes()))
+        .unwrap_or_default()
+}
+
 /// Whether `fp` is in the trust store (false if uninitialized).
 #[uniffi::export]
 pub fn trust_is_trusted(fp: String) -> bool {
@@ -216,6 +280,50 @@ pub fn engine_version() -> String {
 #[uniffi::export]
 pub fn hash_file(path: String) -> Result<String, FfiError> {
     transfer_core::hash::hash_file(&PathBuf::from(path)).map_err(FfiError::from)
+}
+
+// ---------- WAN pairing: room / secret generation ----------
+
+/// A fresh WAN room id + pairing secret (16 bytes each, lowercase hex).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RoomSecret {
+    pub room_hex: String,
+    pub secret_hex: String,
+}
+
+/// Typed (human-transcribable) WAN pairing: the digits/phrase the user
+/// sees/reads aloud, plus the hex room/secret bytes they derive.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TypedPairingRecord {
+    pub digits: String,
+    pub phrase: String,
+    pub room_hex: String,
+    pub secret_hex: String,
+}
+
+/// Generate a fresh 128-bit WAN room id and 128-bit pairing secret.
+#[uniffi::export]
+pub fn new_room_secret() -> RoomSecret {
+    let (room, secret) = transfer_core::transfer::new_room_secret();
+    RoomSecret {
+        room_hex: hex_encode(&room),
+        secret_hex: hex_encode(&secret),
+    }
+}
+
+/// Generate a fresh typed WAN pairing (digits + word phrase) and the
+/// hex room/secret bytes they derive, for manual-entry flows.
+#[uniffi::export]
+pub fn generate_typed_pairing() -> TypedPairingRecord {
+    let typed = transfer_core::crypto::wordlist::generate_typed_pairing();
+    let room_hex = transfer_core::crypto::wordlist::typed_room_hex(&typed.digits);
+    let secret_hex = transfer_core::crypto::wordlist::typed_secret_hex(&typed.phrase);
+    TypedPairingRecord {
+        digits: typed.digits,
+        phrase: typed.phrase,
+        room_hex,
+        secret_hex,
+    }
 }
 
 /// Send files to a peer `ip:port`. Blocking — call from a background thread.
@@ -410,6 +518,50 @@ pub fn start_send(
     )
 }
 
+/// Start a WAN send on a background thread; poll the returned handle.
+/// Like [`start_send`], but joins the room on the signaling server at
+/// `signaling_url` using the hex room id / pairing secret (invalid hex
+/// completes the handle immediately with an error outcome).
+/// `sender_alias` identifies us to the receiver's confirmation prompt;
+/// `expected_fingerprint: None` is TOFU, `Some(fp)` pins the peer.
+#[uniffi::export]
+pub fn start_send_wan(
+    paths: Vec<String>,
+    signaling_url: String,
+    room_id_hex: String,
+    secret_hex: String,
+    sender_alias: String,
+    device_type: String,
+    expected_fingerprint: Option<String>,
+) -> Arc<TransferHandle> {
+    spawn_handle(
+        move |cancel, progress, _prepare| {
+            let identity = identity().map_err(|text| FfiError::Message { text })?;
+            let room_id = hex_decode(&room_id_hex, "room_id_hex")?;
+            let secret = hex_decode(&secret_hex, "secret_hex")?;
+            let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+            let stats = runtime()?.block_on(transfer_core::transfer::send_files_wan(
+                &paths,
+                &signaling_url,
+                &room_id,
+                &secret,
+                identity,
+                &device_type,
+                &sender_alias,
+                expected_fingerprint.as_deref(),
+                CHUNK_SIZE,
+                &cancel,
+                &progress,
+            ))?;
+            Ok(format!(
+                "sent {} bytes in {} chunks ({} skipped via resume)",
+                stats.bytes_sent, stats.chunks_sent, stats.chunks_skipped_resume
+            ))
+        },
+        None,
+    )
+}
+
 /// Start a one-shot receive on a background thread; poll the returned handle.
 #[uniffi::export]
 pub fn start_serve_once(dir: String, port: u16) -> Arc<TransferHandle> {
@@ -502,6 +654,71 @@ pub fn start_serve_once_gated(
                 PathBuf::from(dir),
                 port,
                 identity,
+                &cancel,
+                &progress,
+                &prepare,
+            ))?;
+            Ok("received transfer complete".to_string())
+        },
+        prepare,
+    )
+}
+
+/// Like [`start_serve_once_gated`], but receives exactly one transfer
+/// over WAN: register on the signaling server at `signaling_url`,
+/// create the hex room, complete SPAKE2 pairing as host, then serve
+/// via the tunnel (`PrepareRequest.via` is `"wan"`). Invalid hex room /
+/// secret completes the handle immediately with an error outcome.
+#[uniffi::export]
+pub fn start_serve_wan_once_gated(
+    dir: String,
+    signaling_url: String,
+    room_id_hex: String,
+    secret_hex: String,
+    device_type: String,
+    alias: String,
+    handler: Box<dyn PrepareHandler>,
+) -> Arc<TransferHandle> {
+    let handler: Arc<dyn PrepareHandler> = Arc::from(handler);
+    let prepare: Option<PrepareCallback> = Some(Arc::new(move |req: EnginePrepareRequest| {
+        let EnginePrepareRequest {
+            peer,
+            sender_alias,
+            sender_fingerprint,
+            transfer_id,
+            files,
+            via,
+        } = req;
+        let total_bytes: u64 = files.iter().map(|f| f.size).sum();
+        handler.on_prepare(PrepareRequest {
+            peer,
+            sender_alias,
+            sender_fingerprint,
+            transfer_id,
+            files: files
+                .into_iter()
+                .map(|f: EnginePrepareFileInfo| PrepareFile {
+                    name: f.name,
+                    size: f.size,
+                })
+                .collect(),
+            total_bytes,
+            via,
+        })
+    }));
+    spawn_handle(
+        move |cancel, progress, prepare| {
+            let identity = identity().map_err(|text| FfiError::Message { text })?;
+            let room_id = hex_decode(&room_id_hex, "room_id_hex")?;
+            let secret = hex_decode(&secret_hex, "secret_hex")?;
+            runtime()?.block_on(transfer_core::transfer::serve_wan_once(
+                PathBuf::from(dir),
+                &signaling_url,
+                &room_id,
+                &secret,
+                identity,
+                &device_type,
+                &alias,
                 &cancel,
                 &progress,
                 &prepare,
@@ -651,6 +868,37 @@ pub fn start_discovery(alias: String, device_type: String) -> Arc<DiscoveryHandl
         running,
         cancel,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_roundtrip_and_case() {
+        assert_eq!(hex_encode(&[0xab, 0x0c, 0x00, 0xff]), "ab0c00ff");
+        assert_eq!(hex_decode("ab0c00ff", "x").unwrap(), vec![0xab, 0x0c, 0x00, 0xff]);
+        assert_eq!(hex_decode("AB0C00FF", "x").unwrap(), vec![0xab, 0x0c, 0x00, 0xff]);
+        assert!(hex_decode("abc", "x").is_err(), "odd length must err");
+        assert!(hex_decode("zz", "x").is_err(), "non-hex must err");
+        assert!(hex_decode("", "x").unwrap().is_empty());
+    }
+
+    #[test]
+    fn base64_standard_vectors() {
+        // RFC 4648 test vectors.
+        assert_eq!(base64_standard_encode(b""), "");
+        assert_eq!(base64_standard_encode(b"f"), "Zg==");
+        assert_eq!(base64_standard_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_standard_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_standard_encode(b"foob"), "Zm9vYg==");
+        assert_eq!(base64_standard_encode(b"fooba"), "Zm9vYmE=");
+        assert_eq!(base64_standard_encode(b"foobar"), "Zm9vYmFy");
+        // 32-byte key: 44 chars with one pad.
+        let enc = base64_standard_encode(&[0u8; 32]);
+        assert_eq!(enc.len(), 44);
+        assert_eq!(enc, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    }
 }
 
 /// One-shot subnet sweep (~1 s): probe every host on the local /24 and

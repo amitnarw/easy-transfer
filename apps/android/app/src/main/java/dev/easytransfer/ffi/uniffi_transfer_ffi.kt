@@ -759,11 +759,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_device_id(
     ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_device_public_key_b64(
+    ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_engine_version(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_generate_typed_pairing(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_hash_file(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_init_identity(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_new_room_secret(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_send_files(
     ): Int
@@ -775,9 +781,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_start_send(
     ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_start_send_wan(
+    ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once_gated(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_start_serve_wan_once_gated(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_sweep_peers(
     ): Int
@@ -853,12 +863,18 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_device_id(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_uniffi_transfer_ffi_fn_func_device_public_key_b64(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_engine_version(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_uniffi_transfer_ffi_fn_func_generate_typed_pairing(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_hash_file(`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_init_identity(`dataDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_uniffi_transfer_ffi_fn_func_new_room_secret(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_send_files(`paths`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_serve(`dir`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: Pointer, 
@@ -869,9 +885,13 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_send(`paths`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,`senderAlias`: RustBuffer.ByValue,`expectedFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_uniffi_transfer_ffi_fn_func_start_send_wan(`paths`: RustBuffer.ByValue,`signalingUrl`: RustBuffer.ByValue,`roomIdHex`: RustBuffer.ByValue,`secretHex`: RustBuffer.ByValue,`senderAlias`: RustBuffer.ByValue,`deviceType`: RustBuffer.ByValue,`expectedFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_once(`dir`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_once_gated(`dir`: RustBuffer.ByValue,`port`: Short,`handler`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_wan_once_gated(`dir`: RustBuffer.ByValue,`signalingUrl`: RustBuffer.ByValue,`roomIdHex`: RustBuffer.ByValue,`secretHex`: RustBuffer.ByValue,`deviceType`: RustBuffer.ByValue,`alias`: RustBuffer.ByValue,`handler`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_sweep_peers(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1006,13 +1026,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_device_id() and 0xFFFF) != 65340) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_device_public_key_b64() and 0xFFFF) != 47554) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_engine_version() and 0xFFFF) != 39289) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_generate_typed_pairing() and 0xFFFF) != 19562) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_hash_file() and 0xFFFF) != 10929) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_init_identity() and 0xFFFF) != 23860) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_new_room_secret() and 0xFFFF) != 53647) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_send_files() and 0xFFFF) != 57369) {
@@ -1030,10 +1059,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send() and 0xFFFF) != 12764) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send_wan() and 0xFFFF) != 55299) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once() and 0xFFFF) != 46198) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once_gated() and 0xFFFF) != 36381) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_wan_once_gated() and 0xFFFF) != 40523) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_sweep_peers() and 0xFFFF) != 62867) {
@@ -2220,6 +2255,47 @@ public object FfiConverterTypePrepareRequest: FfiConverterRustBuffer<PrepareRequ
 
 
 /**
+ * A fresh WAN room id + pairing secret (16 bytes each, lowercase hex).
+ */
+data class RoomSecret (
+    var `roomHex`: kotlin.String
+    , 
+    var `secretHex`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRoomSecret: FfiConverterRustBuffer<RoomSecret> {
+    override fun read(buf: ByteBuffer): RoomSecret {
+        return RoomSecret(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RoomSecret) = (
+            FfiConverterString.allocationSize(value.`roomHex`) +
+            FfiConverterString.allocationSize(value.`secretHex`)
+    )
+
+    override fun write(value: RoomSecret, buf: ByteBuffer) {
+            FfiConverterString.write(value.`roomHex`, buf)
+            FfiConverterString.write(value.`secretHex`, buf)
+    }
+}
+
+
+
+/**
  * Point-in-time transfer state, polled by embedders (~2/sec is plenty).
  */
 data class TransferSnapshot (
@@ -2398,6 +2474,58 @@ public object FfiConverterTypeTrustedRecord: FfiConverterRustBuffer<TrustedRecor
             FfiConverterString.write(value.`alias`, buf)
             FfiConverterLong.write(value.`firstSeen`, buf)
             FfiConverterString.write(value.`source`, buf)
+    }
+}
+
+
+
+/**
+ * Typed (human-transcribable) WAN pairing: the digits/phrase the user
+ * sees/reads aloud, plus the hex room/secret bytes they derive.
+ */
+data class TypedPairingRecord (
+    var `digits`: kotlin.String
+    , 
+    var `phrase`: kotlin.String
+    , 
+    var `roomHex`: kotlin.String
+    , 
+    var `secretHex`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTypedPairingRecord: FfiConverterRustBuffer<TypedPairingRecord> {
+    override fun read(buf: ByteBuffer): TypedPairingRecord {
+        return TypedPairingRecord(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TypedPairingRecord) = (
+            FfiConverterString.allocationSize(value.`digits`) +
+            FfiConverterString.allocationSize(value.`phrase`) +
+            FfiConverterString.allocationSize(value.`roomHex`) +
+            FfiConverterString.allocationSize(value.`secretHex`)
+    )
+
+    override fun write(value: TypedPairingRecord, buf: ByteBuffer) {
+            FfiConverterString.write(value.`digits`, buf)
+            FfiConverterString.write(value.`phrase`, buf)
+            FfiConverterString.write(value.`roomHex`, buf)
+            FfiConverterString.write(value.`secretHex`, buf)
     }
 }
 
@@ -2703,11 +2831,39 @@ public object FfiConverterSequenceTypeTrustedRecord: FfiConverterRustBuffer<List
     
 
         /**
+         * Our raw Ed25519 public key as standard base64 (padded), or ""
+         * if uninitialized. Mirrors the signaling `register` pubkey encoding.
+         */ fun `devicePublicKeyB64`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_device_public_key_b64(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
          * Engine version string (shown in diagnostics/about).
          */ fun `engineVersion`(): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_engine_version(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Generate a fresh typed WAN pairing (digits + word phrase) and the
+         * hex room/secret bytes they derive, for manual-entry flows.
+         */ fun `generateTypedPairing`(): TypedPairingRecord {
+            return FfiConverterTypeTypedPairingRecord.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_generate_typed_pairing(
     
         _status)
 }
@@ -2746,6 +2902,19 @@ public object FfiConverterSequenceTypeTrustedRecord: FfiConverterRustBuffer<List
         FfiConverterString.lower(`dataDir`),_status)
 }
     
+    
+
+        /**
+         * Generate a fresh 128-bit WAN room id and 128-bit pairing secret.
+         */ fun `newRoomSecret`(): RoomSecret {
+            return FfiConverterTypeRoomSecret.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_new_room_secret(
+    
+        _status)
+}
+    )
+    }
     
 
         /**
@@ -2838,6 +3007,31 @@ public object FfiConverterSequenceTypeTrustedRecord: FfiConverterRustBuffer<List
     
 
         /**
+         * Start a WAN send on a background thread; poll the returned handle.
+         * Like [`start_send`], but joins the room on the signaling server at
+         * `signaling_url` using the hex room id / pairing secret (invalid hex
+         * completes the handle immediately with an error outcome).
+         * `sender_alias` identifies us to the receiver's confirmation prompt;
+         * `expected_fingerprint: None` is TOFU, `Some(fp)` pins the peer.
+         */ fun `startSendWan`(`paths`: List<kotlin.String>, `signalingUrl`: kotlin.String, `roomIdHex`: kotlin.String, `secretHex`: kotlin.String, `senderAlias`: kotlin.String, `deviceType`: kotlin.String, `expectedFingerprint`: kotlin.String?): TransferHandle {
+            return FfiConverterTypeTransferHandle.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_start_send_wan(
+    
+        
+        FfiConverterSequenceString.lower(`paths`),
+        FfiConverterString.lower(`signalingUrl`),
+        FfiConverterString.lower(`roomIdHex`),
+        FfiConverterString.lower(`secretHex`),
+        FfiConverterString.lower(`senderAlias`),
+        FfiConverterString.lower(`deviceType`),
+        FfiConverterOptionalString.lower(`expectedFingerprint`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Start a one-shot receive on a background thread; poll the returned handle.
          */ fun `startServeOnce`(`dir`: kotlin.String, `port`: kotlin.UShort): TransferHandle {
             return FfiConverterTypeTransferHandle.lift(
@@ -2863,6 +3057,30 @@ public object FfiConverterSequenceTypeTrustedRecord: FfiConverterRustBuffer<List
         
         FfiConverterString.lower(`dir`),
         FfiConverterUShort.lower(`port`),
+        FfiConverterTypePrepareHandler.lower(`handler`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Like [`start_serve_once_gated`], but receives exactly one transfer
+         * over WAN: register on the signaling server at `signaling_url`,
+         * create the hex room, complete SPAKE2 pairing as host, then serve
+         * via the tunnel (`PrepareRequest.via` is `"wan"`). Invalid hex room /
+         * secret completes the handle immediately with an error outcome.
+         */ fun `startServeWanOnceGated`(`dir`: kotlin.String, `signalingUrl`: kotlin.String, `roomIdHex`: kotlin.String, `secretHex`: kotlin.String, `deviceType`: kotlin.String, `alias`: kotlin.String, `handler`: PrepareHandler): TransferHandle {
+            return FfiConverterTypeTransferHandle.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_start_serve_wan_once_gated(
+    
+        
+        FfiConverterString.lower(`dir`),
+        FfiConverterString.lower(`signalingUrl`),
+        FfiConverterString.lower(`roomIdHex`),
+        FfiConverterString.lower(`secretHex`),
+        FfiConverterString.lower(`deviceType`),
+        FfiConverterString.lower(`alias`),
         FfiConverterTypePrepareHandler.lower(`handler`),_status)
 }
     )

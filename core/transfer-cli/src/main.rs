@@ -445,7 +445,7 @@ async fn main() -> anyhow::Result<()> {
                     &identity,
                     "desktop",
                     &alias,
-                    &expect_fp,
+                    Some(&expect_fp),
                     chunk_size,
                     &transfer_core::transfer::new_cancel_token(),
                     &None,

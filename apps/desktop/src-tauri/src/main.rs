@@ -11,6 +11,7 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State, WindowEvent};
+use transfer_core::crypto::wordlist;
 use transfer_core::crypto::{Identity, TrustStore};
 use transfer_core::discovery::{local_ipv4, PeerCallback, PeerInfo, QrPayload};
 use transfer_core::protocol::{CHUNK_SIZE, DEFAULT_PORT};
@@ -58,6 +59,7 @@ struct PrepareRequestEvent {
     peer: String,
     files: Vec<PrepareFileEvent>,
     total_bytes: u64,
+    via: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -393,6 +395,7 @@ fn make_prepare_callback(
             sender_alias: req.sender_alias.clone(),
             sender_fingerprint: req.sender_fingerprint.clone(),
             peer: req.peer.clone(),
+            via: req.via.clone(),
             files: req
                 .files
                 .iter()
@@ -478,6 +481,81 @@ fn validate_peer(peer: &str) -> Result<(), String> {
         .filter(|p| *p != 0)
         .ok_or_else(|| format!("invalid peer port in {peer:?} (expected ip:port)"))?;
     Ok(())
+}
+
+// ---------- WAN (internet) pairing helpers ----------
+
+#[derive(Debug, Clone, Serialize)]
+struct WanRoomSecret {
+    room_hex: String,
+    secret_hex: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct WanTyped {
+    digits: String,
+    phrase: String,
+    room_hex: String,
+    secret_hex: String,
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    transfer_core::transfer::room_id_hex(bytes)
+}
+
+/// Decode a user-supplied hex string (whitespace-tolerant, optional
+/// `0x` prefix) to raw bytes. Empty / odd-length / non-hex => Err.
+fn decode_hex(value: &str, label: &str) -> Result<Vec<u8>, String> {
+    let cleaned: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    let cleaned = cleaned
+        .strip_prefix("0x")
+        .or_else(|| cleaned.strip_prefix("0X"))
+        .unwrap_or(&cleaned);
+    if cleaned.is_empty() {
+        return Err(format!("empty {label} hex"));
+    }
+    if cleaned.len() % 2 != 0 {
+        return Err(format!("invalid {label} hex: odd length"));
+    }
+    let mut out = Vec::with_capacity(cleaned.len() / 2);
+    let bytes = cleaned.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let pair = std::str::from_utf8(&bytes[i..i + 2])
+            .map_err(|_| format!("invalid {label} hex"))?;
+        let byte = u8::from_str_radix(pair, 16)
+            .map_err(|_| format!("invalid {label} hex: {pair:?}"))?;
+        out.push(byte);
+        i += 2;
+    }
+    Ok(out)
+}
+
+/// Standard-alphabet base64 (with padding), matching the engine's
+/// `STANDARD.encode(pubkey)` for the QR v2 `pk` field. Implemented
+/// inline because base64 is not a direct dependency of this shell.
+fn b64_encode_std(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(ALPHABET[((n >> 18) & 63) as usize] as char);
+        out.push(ALPHABET[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 #[tauri::command]
@@ -732,6 +810,275 @@ async fn start_serve(
 #[tauri::command]
 async fn stop_serve(state: State<'_, AppState>, id: String) -> Result<(), String> {
     cancel_by_id(&state.shared(), &id)
+}
+
+// ---------- WAN (internet) commands ----------
+
+#[tauri::command]
+fn wan_new_room_secret() -> Result<WanRoomSecret, String> {
+    let (room, secret) = transfer_core::transfer::new_room_secret();
+    Ok(WanRoomSecret {
+        room_hex: transfer_core::transfer::room_id_hex(&room),
+        secret_hex: to_hex(&secret),
+    })
+}
+
+#[tauri::command]
+fn wan_generate_typed() -> Result<WanTyped, String> {
+    let pair = wordlist::generate_typed_pairing();
+    Ok(WanTyped {
+        digits: pair.digits.clone(),
+        phrase: pair.phrase.clone(),
+        room_hex: wordlist::typed_room_hex(&pair.digits),
+        secret_hex: wordlist::typed_secret_hex(&pair.phrase),
+    })
+}
+
+#[tauri::command]
+fn wan_device_public_key_b64(state: State<'_, AppState>) -> Result<String, String> {
+    let identity = identity(&state.shared())?;
+    Ok(b64_encode_std(&identity.public_key_bytes()))
+}
+
+#[tauri::command]
+fn wan_typed_room_hex(digits: String) -> String {
+    wordlist::typed_room_hex(&digits)
+}
+
+#[tauri::command]
+fn wan_typed_secret_hex(phrase: String) -> String {
+    wordlist::typed_secret_hex(&phrase)
+}
+
+#[tauri::command]
+async fn start_wan_receive(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    dir: String,
+    signaling_url: String,
+    room_id_hex: String,
+    secret_hex: String,
+    alias: String,
+) -> Result<String, String> {
+    if dir.trim().is_empty() {
+        return Err("empty save directory".into());
+    }
+    let signaling_url = signaling_url.trim().to_string();
+    if signaling_url.is_empty() {
+        return Err("empty signaling URL".into());
+    }
+    let room = decode_hex(&room_id_hex, "room")?;
+    let secret = decode_hex(&secret_hex, "secret")?;
+    let alias = {
+        let a = alias.trim().to_string();
+        if a.is_empty() {
+            "desktop".to_string()
+        } else {
+            a
+        }
+    };
+    let identity = identity(&state.shared())?;
+
+    let shared = state.shared();
+    let id = next_id(&shared, "wan-serve");
+    let cancel = new_cancel_token();
+    lock(&shared.transfers).insert(id.clone(), cancel.clone());
+
+    let dir_path = PathBuf::from(dir.trim());
+    let task_app = app;
+    let task_shared = shared;
+    let task_id = id.clone();
+    let task_cancel = cancel;
+    // Receive loop: one gated WAN transfer per iteration until
+    // cancelled, retrying 250 ms after any error (mirrors the LAN
+    // serve loop's logging / reporter handling).
+    let _ = tauri::async_runtime::spawn(async move {
+        emit_log(
+            &task_app,
+            format!(
+                "[easy-transfer] WAN listening room {} signaling {} save-dir={}",
+                to_hex(&room),
+                signaling_url,
+                dir_path.display()
+            ),
+        );
+        while !task_cancel.load(Ordering::SeqCst) {
+            let files_total = Arc::new(Mutex::new(0u64));
+            let reporter = Arc::new(Reporter::new(
+                task_app.clone(),
+                task_id.clone(),
+                "receive".to_string(),
+                files_total.clone(),
+            ));
+            let progress = make_progress_callback(reporter.clone());
+            let prepare = make_prepare_callback(
+                task_app.clone(),
+                task_shared.clone(),
+                files_total.clone(),
+            );
+            let result = transfer_core::transfer::serve_wan_once(
+                dir_path.clone(),
+                &signaling_url,
+                &room,
+                &secret,
+                &identity,
+                "desktop",
+                &alias,
+                &task_cancel,
+                &progress,
+                &prepare,
+            )
+            .await;
+            let had_activity = *lock(&files_total) > 0 || reporter.has_snapshot();
+            let cancelled = task_cancel.load(Ordering::SeqCst);
+            match result {
+                Ok(()) => {
+                    reporter.finish(true, "transfer complete".to_string());
+                    emit_log(&task_app, "[easy-transfer] WAN transfer complete");
+                }
+                Err(e) => {
+                    let message = format!("{e:#}");
+                    if cancelled {
+                        if had_activity {
+                            reporter.finish(false, message.clone());
+                            emit_log(
+                                &task_app,
+                                format!("[easy-transfer] WAN transfer interrupted: {message}"),
+                            );
+                        }
+                        break;
+                    }
+                    if had_activity {
+                        reporter.finish(false, message.clone());
+                        emit_log(
+                            &task_app,
+                            format!(
+                                "[easy-transfer] WAN transfer interrupted: {message} (resume by re-running send)"
+                            ),
+                        );
+                    } else {
+                        emit_log(
+                            &task_app,
+                            format!("[easy-transfer] WAN serve-once failed: {message}"),
+                        );
+                    }
+                }
+            }
+            if !cancelled {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        lock(&task_shared.transfers).remove(&task_id);
+        emit_log(&task_app, "[easy-transfer] WAN serve stopped");
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+async fn start_wan_send(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    signaling_url: String,
+    room_id_hex: String,
+    secret_hex: String,
+    files: Vec<String>,
+    alias: String,
+    expected_fingerprint: Option<String>,
+) -> Result<String, String> {
+    if files.is_empty() {
+        return Err("no files to send".into());
+    }
+    if files.iter().any(|f| f.trim().is_empty()) {
+        return Err("empty file path in selection".into());
+    }
+    let signaling_url = signaling_url.trim().to_string();
+    if signaling_url.is_empty() {
+        return Err("empty signaling URL".into());
+    }
+    let room = decode_hex(&room_id_hex, "room")?;
+    let secret = decode_hex(&secret_hex, "secret")?;
+    let alias = {
+        let a = alias.trim().to_string();
+        if a.is_empty() {
+            "desktop".to_string()
+        } else {
+            a
+        }
+    };
+    let expected_fingerprint = expected_fingerprint
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let shared = state.shared();
+    let identity = identity(&shared)?;
+    let id = next_id(&shared, "wan-send");
+    let cancel = new_cancel_token();
+    lock(&shared.transfers).insert(id.clone(), cancel.clone());
+
+    let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    let files_total = Arc::new(Mutex::new(files.len() as u64));
+    let reporter = Arc::new(Reporter::new(
+        app.clone(),
+        id.clone(),
+        "send".to_string(),
+        files_total,
+    ));
+    let progress = make_progress_callback(reporter.clone());
+
+    reporter.emit_started(&format!(
+        "sending {} file(s) over WAN (room {})",
+        paths.len(),
+        to_hex(&room)
+    ));
+    emit_log(
+        &app,
+        format!(
+            "[easy-transfer] sending {} file(s) over WAN (room {})",
+            paths.len(),
+            to_hex(&room)
+        ),
+    );
+
+    let task_app = app;
+    let task_shared = shared;
+    let task_id = id.clone();
+    let task_cancel = cancel;
+    let _ = tauri::async_runtime::spawn(async move {
+        let result = transfer_core::transfer::send_files_wan(
+            &paths,
+            &signaling_url,
+            &room,
+            &secret,
+            &identity,
+            "desktop",
+            &alias,
+            expected_fingerprint.as_deref(),
+            CHUNK_SIZE,
+            &task_cancel,
+            &progress,
+        )
+        .await;
+        match result {
+            Ok(stats) => {
+                let message = format!(
+                    "sent {} bytes in {} chunks ({} skipped via resume)",
+                    stats.bytes_sent, stats.chunks_sent, stats.chunks_skipped_resume
+                );
+                reporter.finish(true, message.clone());
+                emit_log(&task_app, format!("[easy-transfer] {message}"));
+            }
+            Err(e) => {
+                let message = format!("{e:#}");
+                reporter.finish(false, message.clone());
+                emit_log(
+                    &task_app,
+                    format!("[easy-transfer] WAN send failed: {message}"),
+                );
+            }
+        }
+        lock(&task_shared.transfers).remove(&task_id);
+    });
+    Ok(id)
 }
 
 // ---------- discovery (multicast + mDNS browse/register, subnet sweep) ----------
@@ -1035,7 +1382,14 @@ fn main() {
             start_discovery,
             stop_discovery,
             sweep_now,
-            respond_prepare
+            respond_prepare,
+            wan_new_room_secret,
+            wan_generate_typed,
+            wan_device_public_key_b64,
+            wan_typed_room_hex,
+            wan_typed_secret_hex,
+            start_wan_receive,
+            start_wan_send
         ])
         .run(tauri::generate_context!())
         .expect("error while running EasyTransfer");

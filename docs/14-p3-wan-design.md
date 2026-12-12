@@ -1,10 +1,19 @@
 # 14 — P3 WAN design (spike synthesis, 2026-12-11)
 
-Status: **Phases 0-1 implemented 2026-12-12** (Phase 0: transport trait,
-engine identity, LAN mTLS pinning, trust migration; Phase 1: signaling
-server, SPAKE2 pairing, AEAD tunnel, CLI WAN — 2 GB hash-verified +
-kill/resume over tunnel, device-verified). Phases 2-4 not started.
-Synthesized
+Status: **Phases 0-2 code implemented 2026-12-12** (Phase 0: transport
+trait, engine identity, LAN mTLS pinning, trust migration; Phase 1:
+signaling server, SPAKE2 pairing, AEAD tunnel, CLI WAN — 2 GB
+hash-verified + kill/resume over tunnel; Phase 2: Android/GUI WAN
+shells with room+typed pairing). **Official 5G gate attempted, not yet
+passed:** phone on mobile data reached the GUI over the internet
+(register → SPAKE2 → tunnel → mTLS → manifest → trusted auto-accept all
+worked), but bulk throughput through the free Cloudflare quick tunnel
+measured ~0.2-0.4 MB/s (byte-rate bound, confirmed PC-side; plain HTTP
+through same tunnel ~1 MB/s), so the 2 GB transfer was aborted at ~5%
+rather than run ~3 h. Tunnel frames enlarged 32 KiB → 240 KiB (server
+frame cap 1 MiB) and phone `.so` rebuilt; gate completion pending a
+faster relay path (Phase 4 VPS) or a long quick-tunnel run. Phases 3-4
+not started. Synthesized
 from three parallel read-only spike reports (transport/NAT, pairing/crypto,
 signaling/engine) grounded in the current code and `docs/04`, `docs/06`,
 `docs/protocol.md`, `docs/13`. Where the spikes disagreed, the adopted

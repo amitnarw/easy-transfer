@@ -21,6 +21,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 pub mod pake;
+pub mod wordlist;
 
 pub(crate) const ALPN: &[u8] = b"easytransfer/v1";
 const IDENTITY_MAGIC: &[u8; 5] = b"ETID1";

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -41,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -48,8 +53,16 @@ import androidx.documentfile.provider.DocumentFile
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import dev.easytransfer.ffi.deviceFingerprint
+import dev.easytransfer.ffi.devicePublicKeyB64
 import dev.easytransfer.ffi.engineVersion
+import dev.easytransfer.ffi.generateTypedPairing
 import dev.easytransfer.ffi.hashFile
+import dev.easytransfer.ffi.newRoomSecret
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -98,6 +111,43 @@ private fun startSendService(
     ContextCompat.startForegroundService(context, intent)
 }
 
+private fun startWanServeService(
+    context: Context, dir: String, signalingUrl: String, roomHex: String, secretHex: String
+) {
+    val intent = Intent(context, TransferService::class.java).apply {
+        action = TransferService.ACTION_WAN_SERVE
+        putExtra(TransferService.EXTRA_DIR, dir)
+        putExtra(TransferService.EXTRA_SIGNALING_URL, signalingUrl)
+        putExtra(TransferService.EXTRA_ROOM_HEX, roomHex)
+        putExtra(TransferService.EXTRA_SECRET_HEX, secretHex)
+    }
+    ContextCompat.startForegroundService(context, intent)
+}
+
+private fun stopWanServeService(context: Context) {
+    val intent = Intent(context, TransferService::class.java).apply {
+        action = TransferService.ACTION_WAN_STOP
+    }
+    ContextCompat.startForegroundService(context, intent)
+}
+
+private fun startWanSendService(
+    context: Context, paths: List<String>, signalingUrl: String,
+    roomHex: String, secretHex: String, expectedFingerprint: String? = null
+) {
+    val intent = Intent(context, TransferService::class.java).apply {
+        action = TransferService.ACTION_WAN_SEND
+        putStringArrayListExtra(TransferService.EXTRA_PATHS, ArrayList(paths))
+        putExtra(TransferService.EXTRA_SIGNALING_URL, signalingUrl)
+        putExtra(TransferService.EXTRA_ROOM_HEX, roomHex)
+        putExtra(TransferService.EXTRA_SECRET_HEX, secretHex)
+        if (!expectedFingerprint.isNullOrBlank()) {
+            putExtra(TransferService.EXTRA_EXPECTED_FP, expectedFingerprint)
+        }
+    }
+    ContextCompat.startForegroundService(context, intent)
+}
+
 /** Pin (or, with null/blank, clear) the expected cert fingerprint for sends. */
 private fun setExpectedFp(context: Context, fingerprint: String?) {
     val editor = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE).edit()
@@ -124,13 +174,43 @@ private fun EasyTransferScreen() {
     var sending by remember { mutableStateOf(false) }
     var lastServiceStatus by remember { mutableStateOf("") }
 
+    val prefs = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
+    var signalingUrl by remember {
+        mutableStateOf(prefs.getString(TransferService.KEY_SIGNALING_URL, "").orEmpty())
+    }
+    var wanRoomHex by remember {
+        mutableStateOf(prefs.getString(TransferService.KEY_WAN_ROOM_HEX, "").orEmpty())
+    }
+    var wanSecretHex by remember {
+        mutableStateOf(prefs.getString(TransferService.KEY_WAN_SECRET_HEX, "").orEmpty())
+    }
+    var typedDigits by remember { mutableStateOf("") }
+    var typedPhrase by remember { mutableStateOf("") }
+    var typedDigitsDisplay by remember { mutableStateOf("") }
+    var typedPhraseDisplay by remember { mutableStateOf("") }
+    var wanQrPayload by remember { mutableStateOf<String?>(null) }
+    val wanQrBitmap = remember(wanQrPayload) { wanQrPayload?.let { generateQrBitmap(it) } }
+    // Cache-copy local paths queued for a WAN send (populated by pick/share/
+    // generated staging below, plus the WAN-only picker).
+    val queuedFiles = remember { mutableStateListOf<File>() }
+
     fun log(msg: String) {
         logLines.add(msg)
+    }
+
+    fun persistWanPrefs() {
+        prefs.edit()
+            .putString(TransferService.KEY_SIGNALING_URL, signalingUrl)
+            .putString(TransferService.KEY_WAN_ROOM_HEX, wanRoomHex)
+            .putString(TransferService.KEY_WAN_SECRET_HEX, wanSecretHex)
+            .apply()
     }
 
     val serviceStatus by TransferService.status.collectAsState()
     val discovered by TransferService.peers.collectAsState()
     val transferProgress by TransferService.progress.collectAsState()
+    val wanReceiving by TransferService.wanServing.collectAsState()
+    val wanSending by TransferService.wanSending.collectAsState()
     LaunchedEffect(serviceStatus) {
         if (serviceStatus.isNotEmpty() && serviceStatus != lastServiceStatus) {
             lastServiceStatus = serviceStatus
@@ -170,12 +250,35 @@ private fun EasyTransferScreen() {
             sending = true
             try {
                 val file = work()
+                if (queuedFiles.none { it.absolutePath == file.absolutePath }) {
+                    queuedFiles.add(file)
+                }
                 val hash = withContext(Dispatchers.IO) { hashFile(file.absolutePath) }
                 log("$label hash=$hash")
                 startSendService(context, file.absolutePath, peer.trim(), expectedFp(context))
                 log("send queued -> ${peer.trim()} (service)")
             } catch (t: Throwable) {
                 log("send failed: ${t.message}")
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    /** Stage a cache copy for the WAN queue only (no LAN send). */
+    fun prepareAndQueueForWan(work: suspend () -> File, label: String) {
+        scope.launch {
+            sending = true
+            try {
+                val file = work()
+                val hash = withContext(Dispatchers.IO) { hashFile(file.absolutePath) }
+                log("$label hash=$hash")
+                if (queuedFiles.none { it.absolutePath == file.absolutePath }) {
+                    queuedFiles.add(file)
+                }
+                log("queued for WAN: ${file.name} (${queuedFiles.size} file(s))")
+            } catch (t: Throwable) {
+                log("WAN queue failed: ${t.message}")
             } finally {
                 sending = false
             }
@@ -210,23 +313,46 @@ private fun EasyTransferScreen() {
      * payloads' fp is treated the same way — against a new peer the engine
      * pin simply fails loudly). The scanned fp is NOT added to the trust
      * store (that store trusts *senders*, and QR is unauthenticated).
+     *
+     * v2 WAN payloads additionally carry room+secret (+sig_url/fp): fill the
+     * WAN fields/prefs (and expected_fp) and log "WAN pairing loaded from
+     * QR". A v2 payload has no ip/port, so WAN handling alone returns true;
+     * v1 LAN behavior is unchanged when room/secret are absent.
      */
     fun applyQrPayload(raw: String): Boolean {
         return try {
             if (raw.length > 2048) return false
             val obj = JSONObject(raw)
             if (obj.optInt("v", 0) < 1) return false
+            var wanHandled = false
+            val room = obj.optString("room")
+            val secret = obj.optString("secret")
+            if (room.isNotBlank() && secret.isNotBlank()) {
+                wanRoomHex = room
+                wanSecretHex = secret
+                val sigUrl = obj.optString("sig_url")
+                if (sigUrl.isNotBlank()) signalingUrl = sigUrl
+                persistWanPrefs()
+                val wanFp = obj.optString("fp")
+                setExpectedFp(context, wanFp.takeIf { it.isNotBlank() })
+                log("WAN pairing loaded from QR: room $room fp=${wanFp.take(8)}")
+                wanHandled = true
+            }
             val ip = obj.optString("ip")
             val port = obj.optInt("port", 0)
-            if (!Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$").matches(ip)) return false
-            if (ip.split('.').any { it.toInt() > 255 }) return false
-            if (port !in 1..65535) return false
-            peer = "$ip:$port"
-            val fp = obj.optString("fp")
-            setExpectedFp(context, fp.takeIf { it.isNotBlank() })
-            val name = obj.optString("name").ifBlank { "?" }
-            log("QR peer: $name -> $peer fp=${fp.take(8)}")
-            true
+            val lanValid =
+                Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$").matches(ip) &&
+                    ip.split('.').none { it.toInt() > 255 } && port in 1..65535
+            if (lanValid) {
+                peer = "$ip:$port"
+                val fp = obj.optString("fp")
+                setExpectedFp(context, fp.takeIf { it.isNotBlank() })
+                val name = obj.optString("name").ifBlank { "?" }
+                log("QR peer: $name -> $peer fp=${fp.take(8)}")
+                true
+            } else {
+                wanHandled
+            }
         } catch (t: Throwable) {
             false
         }
@@ -256,6 +382,18 @@ private fun EasyTransferScreen() {
                         .also { log("picked ${it.name} (${it.length()} bytes)") }
                 },
                 label = "picked"
+            )
+        }
+    }
+
+    val wanPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            prepareAndQueueForWan(
+                work = {
+                    withContext(Dispatchers.IO) { copyPicked(context, uri) }
+                        .also { log("picked for WAN ${it.name} (${it.length()} bytes)") }
+                },
+                label = "picked-wan"
             )
         }
     }
@@ -339,6 +477,190 @@ private fun EasyTransferScreen() {
             Spacer(Modifier.height(4.dp))
             Text(serviceStatus, style = MaterialTheme.typography.bodyMedium)
         }
+        Spacer(Modifier.height(16.dp))
+        Text("WAN (over the internet)", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = signalingUrl,
+            onValueChange = { signalingUrl = it; persistWanPrefs() },
+            label = { Text("Signaling URL (wss://…)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        Text("Typed pairing (for receiving — show it to the sender):", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(4.dp))
+        Button(
+            onClick = {
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        val rec = generateTypedPairing()
+                        typedDigitsDisplay = rec.digits
+                        typedPhraseDisplay = rec.phrase
+                        wanRoomHex = rec.roomHex
+                        wanSecretHex = rec.secretHex
+                        persistWanPrefs()
+                        log("WAN typed pairing generated: room ${rec.roomHex}")
+                    } catch (t: Throwable) {
+                        log("WAN typed pairing failed: ${t.message}")
+                    }
+                }
+            }
+        ) { Text("Generate typed code") }
+        if (typedDigitsDisplay.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(typedDigitsDisplay, style = MaterialTheme.typography.headlineMedium)
+        }
+        if (typedPhraseDisplay.isNotBlank()) {
+            Text(typedPhraseDisplay, style = MaterialTheme.typography.headlineMedium)
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        val rs = newRoomSecret()
+                        wanRoomHex = rs.roomHex
+                        wanSecretHex = rs.secretHex
+                        persistWanPrefs()
+                        val payload = JSONObject().apply {
+                            put("v", 2)
+                            put("name", TransferService.deviceAlias(context))
+                            put("room", rs.roomHex)
+                            put("secret", rs.secretHex)
+                            put("pk", devicePublicKeyB64())
+                            put("fp", deviceFingerprint())
+                            put("sig_url", signalingUrl)
+                        }.toString()
+                        wanQrPayload = payload
+                        log("WAN QR pairing generated: room ${rs.roomHex}")
+                    } catch (t: Throwable) {
+                        log("WAN QR pairing failed: ${t.message}")
+                    }
+                }
+            }
+        ) { Text("Generate QR pairing") }
+        if (wanQrBitmap != null) {
+            Spacer(Modifier.height(8.dp))
+            Image(
+                bitmap = wanQrBitmap,
+                contentDescription = "WAN pairing QR code",
+                modifier = Modifier.size(220.dp)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = wanRoomHex,
+            onValueChange = { wanRoomHex = it; persistWanPrefs() },
+            label = { Text("WAN room hex") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = wanSecretHex,
+            onValueChange = { wanSecretHex = it; persistWanPrefs() },
+            label = { Text("WAN secret hex") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                val dir = File(context.filesDir, "incoming").apply { mkdirs() }
+                startWanServeService(
+                    context, dir.absolutePath,
+                    signalingUrl.trim(), wanRoomHex.trim(), wanSecretHex.trim()
+                )
+                log("WAN receive requested (room ${wanRoomHex.trim()})")
+            },
+            enabled = signalingUrl.isNotBlank() && wanRoomHex.isNotBlank() &&
+                wanSecretHex.isNotBlank() && !wanReceiving
+        ) { Text("Start WAN receive") }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                stopWanServeService(context)
+                log("WAN receive stop requested")
+            },
+            enabled = wanReceiving
+        ) { Text("Stop WAN receive") }
+        Spacer(Modifier.height(12.dp))
+        Text("Send over WAN", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Typed code shown on the other device (digits + phrase), or use the room/secret hex above:",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = typedDigits,
+            onValueChange = { typedDigits = it },
+            label = { Text("Typed digits") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = typedPhrase,
+            onValueChange = { typedPhrase = it },
+            label = { Text("Typed phrase") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                val (room, secret) = typedPairingHex(typedDigits, typedPhrase)
+                wanRoomHex = room
+                wanSecretHex = secret
+                persistWanPrefs()
+                // Typed/manual pairing: TOFU (no pinned fingerprint).
+                setExpectedFp(context, null)
+                log("WAN typed code applied: room $room")
+            },
+            enabled = typedDigits.isNotBlank() && typedPhrase.isNotBlank()
+        ) { Text("Use typed code") }
+        Spacer(Modifier.height(8.dp))
+        if (queuedFiles.isNotEmpty()) {
+            Text(
+                "WAN queue (${queuedFiles.size}): ${queuedFiles.joinToString(", ") { it.name }}",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        Button(
+            onClick = { wanPicker.launch(arrayOf("*/*")) },
+            enabled = !sending
+        ) { Text("Pick file (queue for WAN)") }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                val typed = typedDigits.isNotBlank() && typedPhrase.isNotBlank()
+                val (room, secret) = if (typed) {
+                    typedPairingHex(typedDigits, typedPhrase)
+                } else {
+                    wanRoomHex.trim() to wanSecretHex.trim()
+                }
+                if (typed) {
+                    wanRoomHex = room
+                    wanSecretHex = secret
+                    persistWanPrefs()
+                    // Typed/manual pairing: TOFU (no pinned fingerprint).
+                    setExpectedFp(context, null)
+                }
+                val paths = queuedFiles.map { it.absolutePath }
+                startWanSendService(
+                    context, paths, signalingUrl.trim(), room, secret,
+                    // QR-scanned pairings pin fp via the expected_fp pref;
+                    // typed/manual pairings are TOFU (null).
+                    if (typed) null else expectedFp(context)
+                )
+                log("WAN send queued: ${paths.size} file(s) -> room $room")
+            },
+            enabled = queuedFiles.isNotEmpty() && signalingUrl.isNotBlank() && !wanSending &&
+                ((typedDigits.isNotBlank() && typedPhrase.isNotBlank()) ||
+                    (wanRoomHex.isNotBlank() && wanSecretHex.isNotBlank()))
+        ) { Text("Send over WAN") }
         Spacer(Modifier.height(12.dp))
         Text("Receive folder: $receiveFolder", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(8.dp))
@@ -416,7 +738,8 @@ private fun EasyTransferScreen() {
             text = {
                 Column {
                     val who = p.request.senderAlias.ifBlank { "unknown device" }
-                    Text("From $who (${p.request.peer})")
+                    val via = if (p.request.via == "wan") " · via WAN" else ""
+                    Text("From $who (${p.request.peer})$via")
                     if (p.request.senderFingerprint.isNotBlank()) {
                         Text("Fingerprint ${p.request.senderFingerprint.take(8)}…")
                     }
@@ -447,6 +770,43 @@ private fun EasyTransferScreen() {
             }
         )
     }
+}
+
+/**
+ * Derive WAN room/secret hex for SENDING with a typed code shown on the
+ * other device. MUST match the engine's typed-pairing derivation and
+ * phrase normalization (FFI `generateTypedPairing`): roomHex is the hex
+ * of the digits' ASCII bytes and secretHex is the hex of the normalized
+ * phrase's ASCII bytes, where normalization lowercases the phrase and
+ * joins words split on whitespace/'-'/'_'/',' with '-'. There is no FFI
+ * export for this derivation, so keep this helper in sync with the engine.
+ */
+private fun typedPairingHex(digits: String, phrase: String): Pair<String, String> {
+    val normalized = phrase.lowercase(Locale.US)
+        .split(Regex("[\\s\\-_,]+")).filter { it.isNotEmpty() }.joinToString("-")
+    fun hex(s: String): String =
+        s.toByteArray(Charsets.US_ASCII).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    return hex(digits.trim()) to hex(normalized)
+}
+
+private fun generateQrBitmap(payload: String): ImageBitmap? = try {
+    val hints = mapOf(
+        EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+        EncodeHintType.CHARACTER_SET to "UTF-8"
+    )
+    val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 512, 512, hints)
+    val bitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+    for (x in 0 until 512) {
+        for (y in 0 until 512) {
+            bitmap.setPixel(
+                x, y,
+                if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+            )
+        }
+    }
+    bitmap.asImageBitmap()
+} catch (t: Throwable) {
+    null
 }
 
 private fun sharedStreamUri(intent: Intent?): Uri? {

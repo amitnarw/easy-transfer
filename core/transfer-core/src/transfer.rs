@@ -949,10 +949,17 @@ pub async fn serve_wan_once(
 
 /// Send files over WAN: register, join the host's room, complete
 /// SPAKE2 pairing as joiner (role B), then the usual mTLS handshake
-/// inside the AEAD tunnel with the host certificate pinned to
-/// `expected_fingerprint`, then [`send_over_stream`]. `signaling_url`
+/// inside the AEAD tunnel, then [`send_over_stream`]. `signaling_url`
 /// is the full WS endpoint; `room_id`/`secret` are the raw values the
-/// host put in its QR payload.
+/// host put in its QR payload (or, for the typed flow,
+/// `digits.as_bytes()` / normalized-phrase bytes).
+///
+/// `expected_fingerprint`: `Some(fp)` pins the host certificate to
+/// `fp` during the inner handshake (as carried in QR v2); `None`
+/// accepts any well-formed host certificate inside the
+/// already-PAKE-authenticated tunnel (TOFU) — the actual
+/// fingerprint is still recorded and reported in
+/// `SendStats::peer_fingerprint` for the caller's trust prompt.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_files_wan(
     paths: &[PathBuf],
@@ -962,7 +969,7 @@ pub async fn send_files_wan(
     identity: &Identity,
     device_type: &str,
     alias: &str,
-    expected_fingerprint: &str,
+    expected_fingerprint: Option<&str>,
     chunk_size: u64,
     cancel: &CancelToken,
     progress: &Option<ProgressCallback>,
@@ -979,7 +986,7 @@ pub async fn send_files_wan(
 
     let result = async {
         let recorder = Arc::new(Mutex::new(None::<String>));
-        let config = client_config(identity, Some(expected_fingerprint), recorder.clone())
+        let config = client_config(identity, expected_fingerprint, recorder.clone())
             .context("building TLS client config")?;
         let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
         // ServerName is only SNI here; the verifier pins by fingerprint.
@@ -1574,7 +1581,7 @@ mod tests {
             &send_identity,
             "desktop",
             "Sender",
-            &recv_fp,
+            Some(&recv_fp),
             crate::protocol::CHUNK_SIZE,
             &new_cancel_token(),
             &None,

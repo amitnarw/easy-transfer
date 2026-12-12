@@ -39,8 +39,13 @@ pub const RELAY_FRAME: u8 = 0x03;
 /// Relay payload first byte: tunnel close.
 pub const RELAY_CLOSE: u8 = 0x04;
 
-/// Maximum plaintext bytes per tunnel frame.
-pub const MAX_FRAME_PLAINTEXT: usize = 32768;
+/// Maximum plaintext bytes per tunnel frame. Large on purpose: relay
+/// transports (Cloudflare quick tunnel, internet RTT) are
+/// per-message-latency bound — measured 0.3 MB/s at 32 KiB frames vs
+/// 39 MB/s loopback. 240 KiB amortizes that latency ~7.5x; the
+/// resulting relay JSON (~330 KB b64) fits the signaling server's
+/// 1 MiB frame cap.
+pub const MAX_FRAME_PLAINTEXT: usize = 245_760;
 
 /// Capacity of the relay mpsc channels feeding a production tunnel.
 pub const RELAY_CHANNEL_CAPACITY: usize = 64;

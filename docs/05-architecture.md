@@ -50,7 +50,7 @@
 Shells: Android (UniFFI + foreground service) ✅ implemented; desktop
 Tauri 🟡 first slice implemented 2026-12-11 (send/manual-peer,
 prompted receive+trust, hash, discovery picker, tray, installers);
-signaling server v1 implemented (WS register/presence/rooms; engine+CLI WAN client, shells in Phase 2); browser receiver is a
+signaling server v1 implemented (WS register/presence/rooms; engine+CLI+Android+GUI WAN clients via room/typed pairing, Phase 2); browser receiver is a
 static placeholder.
 
 ## FFI rule (makes or breaks performance)
