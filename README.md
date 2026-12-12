@@ -154,8 +154,13 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     gathered evidence (internet path proven; bulk 2 GB completion
     already proven locally at 39 MB/s); 2 GB-over-mobile completion
     deferred to Phase 4 VPS relay, non-blocking.
-    Next: P3 Phase 3 direct-transport spike (QUIC vs WebRTC measured
-    on a real path), then ship winner; Phase 4 VPS completes the gate.
+    Next: P3 Phase 3 — spike synthesized 2026-12-12 (`docs/15`, 3
+    agents): spike-first iroh behind the stream trait (inner mTLS for
+    the spike, same Ed25519 seed), gated on Android tls-ring build +
+    PC<->PC prototype + phone-mobile >=10-trial path/CPU logging
+    (PC has global IPv6; phone mobile IPv6 probe first). Raw quinn =
+    ceiling benchmark only; WebRTC+TURN = preserved fallback and
+    P4-forced for browser. Phase 4 VPS completes the 5G gate.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

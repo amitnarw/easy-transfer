@@ -25,8 +25,13 @@ end-to-end, bulk completion already proven over the tunnel locally
 (Phase 1: 2 GB hash-identical + kill/resume at 39 MB/s loopback) — and
 proceed to Phase 3 without completing the 2 GB-over-mobile run; bulk
 completion is deferred to the Phase 4 VPS relay (direct, no
-quick-tunnel throttle) and is non-blocking. Phase 3 direct-transport
-spike starting; Phase 4 not started. Synthesized
+quick-tunnel throttle) and is non-blocking. Phase 3 spike synthesized
+2026-12-12 (`docs/15-p3-phase3-spike.md`): spike-first iroh (`tls-ring`,
+presets::N0 trials) behind the trait, gated on Android build + PC↔PC +
+phone-mobile ≥10-trial path logging (PC already has global IPv6 —
+phone mobile IPv6 probe is decision-critical); raw quinn = benchmark
+only; WebRTC+TURN preserved fallback and forced for P4 browser. Phase 4
+not started. Synthesized
 from three parallel read-only spike reports (transport/NAT, pairing/crypto,
 signaling/engine) grounded in the current code and `docs/04`, `docs/06`,
 `docs/protocol.md`, `docs/13`. Where the spikes disagreed, the adopted
@@ -96,6 +101,8 @@ Wi-Fi, 2 GB, end-to-end, works with UDP blocked.**
   throughput + phone CPU. Browser receiver (P4) forces WebRTC eventually
   regardless; its SDP fingerprint must be covered by the device-key
   signature from pairing (standard WebRTC MITM footgun otherwise).
+2026-12-12 spike outcome: `docs/15-p3-phase3-spike.md` (iroh-first gated
+spike; WebRTC fallback preserved).
 - **D9 — Transport trait refactor first (Phase 0).** Decouple
   `handle_conn(TcpStream)` → `serve_stream(BoxedStream, ConnMeta, …)` and
   generalize send addressing to `PeerTarget::{LanAddr, Wan}`. Manifest /
