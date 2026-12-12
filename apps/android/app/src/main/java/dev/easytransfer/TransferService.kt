@@ -21,8 +21,10 @@ import dev.easytransfer.ffi.startDiscovery
 import dev.easytransfer.ffi.sweepPeers
 import dev.easytransfer.ffi.startSend
 import dev.easytransfer.ffi.startSendWan
+import dev.easytransfer.ffi.startSendDirect
 import dev.easytransfer.ffi.startServeOnceGated
 import dev.easytransfer.ffi.startServeWanOnceGated
+import dev.easytransfer.ffi.startServeDirectOnceGated
 import dev.easytransfer.ffi.initIdentity
 import dev.easytransfer.ffi.deviceFingerprint as ffiDeviceFingerprint
 import kotlinx.coroutines.CancellationException
@@ -51,6 +53,10 @@ import java.io.File
  *    dir (same staging -> SAF copy pipeline as LAN); [ACTION_WAN_STOP] cancels
  *    only this loop
  *  - [ACTION_WAN_SEND]: one `startSendWan(paths -> room)`, polled like LAN send
+ *  - [ACTION_DIRECT_SERVE] / [ACTION_DIRECT_SEND]: like the WAN pair but
+ *    via `startServeDirectOnceGated` / `startSendDirect` (P3 Phase 3:
+ *    direct iroh with tunnel fallthrough inside the engine); shares the
+ *    [wanServing] flag and [ACTION_WAN_STOP] cancels this loop too
  *  - stop via `stopService(...)` from the UI
  *
  * Known slice limits: cancel is cooperative, checked between chunks
@@ -73,6 +79,8 @@ class TransferService : Service() {
         const val ACTION_WAN_SERVE = "dev.easytransfer.action.WAN_SERVE"
         const val ACTION_WAN_SEND = "dev.easytransfer.action.WAN_SEND"
         const val ACTION_WAN_STOP = "dev.easytransfer.action.WAN_STOP"
+        const val ACTION_DIRECT_SERVE = "dev.easytransfer.action.DIRECT_SERVE"
+        const val ACTION_DIRECT_SEND = "dev.easytransfer.action.DIRECT_SEND"
         const val EXTRA_DIR = "dir"
         const val EXTRA_PATH = "path"
         const val EXTRA_PEER = "peer"
@@ -167,6 +175,7 @@ class TransferService : Service() {
 
     private var serveJob: Job? = null
     private var wanServeJob: Job? = null
+    private var directServeJob: Job? = null
 
     /** Serializes staging -> SAF copies when LAN and WAN loops share a dir. */
     private val safCopyLock = Any()
@@ -268,10 +277,54 @@ class TransferService : Service() {
                     }
                 }
             }
+            ACTION_DIRECT_SERVE -> {
+                val dir = intent.getStringExtra(EXTRA_DIR)
+                    ?: File(filesDir, "incoming").absolutePath
+                val signalingUrl = intent.getStringExtra(EXTRA_SIGNALING_URL).orEmpty()
+                val roomHex = intent.getStringExtra(EXTRA_ROOM_HEX).orEmpty()
+                val secretHex = intent.getStringExtra(EXTRA_SECRET_HEX).orEmpty()
+                if (signalingUrl.isBlank() || roomHex.isBlank() || secretHex.isBlank()) {
+                    status.value =
+                        "Direct receive not configured: missing signaling URL, room or secret"
+                    notifyStatus()
+                } else if (!wanServing.value) {
+                    wanServing.value = true
+                    directServeJob = scope.launch {
+                        try {
+                            serveLoop(
+                                dir = dir,
+                                listeningStatus =
+                                    "Direct receive listening… pairing room $roomHex",
+                                receivedStatus = "Direct received transfer into $dir",
+                                interruptedPrefix = "Direct receive interrupted",
+                                retryDelayMs = 250,
+                                verb = "Direct receiving",
+                                createHandle = {
+                                    startServeDirectOnceGated(
+                                        dir, signalingUrl, roomHex, secretHex,
+                                        "mobile", deviceAlias(this@TransferService),
+                                        PreparePromptBridge
+                                    )
+                                },
+                                onHandle = { h ->
+                                    currentHandle = h
+                                    wanHandle = h
+                                }
+                            )
+                        } finally {
+                            wanServing.value = false
+                            wanHandle = null
+                            directServeJob = null
+                        }
+                    }
+                }
+            }
             ACTION_WAN_STOP -> {
                 wanServing.value = false
                 wanServeJob?.cancel()
                 wanServeJob = null
+                directServeJob?.cancel()
+                directServeJob = null
                 wanHandle?.let { runCatching { it.cancel() } }
                 status.value = "WAN receive stopped"
                 notifyStatus()
@@ -346,6 +399,53 @@ class TransferService : Service() {
                         } catch (t: Throwable) {
                             if (t is CancellationException) throw t
                             status.value = "WAN send failed: ${t.message}"
+                        } finally {
+                            wanSending.value = false
+                        }
+                        progressPercent = -1
+                        notifyStatus()
+                        if (!serving && !wanServing.value) stopSelf()
+                    }
+                }
+            }
+            ACTION_DIRECT_SEND -> {
+                val paths = intent.getStringArrayListExtra(EXTRA_PATHS)
+                    ?: intent.getStringExtra(EXTRA_PATH)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { arrayListOf(it) }
+                    ?: arrayListOf()
+                val signalingUrl = intent.getStringExtra(EXTRA_SIGNALING_URL).orEmpty()
+                val roomHex = intent.getStringExtra(EXTRA_ROOM_HEX).orEmpty()
+                val secretHex = intent.getStringExtra(EXTRA_SECRET_HEX).orEmpty()
+                val expectedFp = intent.getStringExtra(EXTRA_EXPECTED_FP)
+                    ?.takeIf { it.isNotBlank() }
+                if (paths.isEmpty() || signalingUrl.isBlank() ||
+                    roomHex.isBlank() || secretHex.isBlank()
+                ) {
+                    status.value =
+                        "Direct send not configured: missing files, signaling URL, room or secret"
+                    notifyStatus()
+                    if (!serving && !wanServing.value) stopSelf()
+                } else {
+                    scope.launch {
+                        wanSending.value = true
+                        status.value = "Direct sending ${paths.size} file(s) -> room $roomHex"
+                        progressPercent = -1
+                        lastShownPercent = -1
+                        notifyStatus()
+                        try {
+                            val handle = startSendDirect(
+                                paths, signalingUrl, roomHex, secretHex,
+                                deviceAlias(this@TransferService), "mobile", expectedFp
+                            )
+                            currentHandle = handle
+                            val outcome = pollHandle(handle, "Direct sending")
+                            if (currentHandle === handle) currentHandle = null
+                            runCatching { handle.close() }
+                            status.value = outcome.removePrefix("ok: ")
+                        } catch (t: Throwable) {
+                            if (t is CancellationException) throw t
+                            status.value = "Direct send failed: ${t.message}"
                         } finally {
                             wanSending.value = false
                         }

@@ -168,8 +168,12 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     `direct-iroh` feature (seed bridge, pubkey-verified signaling
     lookup, inner mTLS overlay, tunnel fallthrough), CLI `--direct`
     verified PC<->PC incl. fallthrough (37 core tests, hash-identical).
-    Next: FFI/Android + phone LAN/mobile trials; Phase 4 (free hosting
-    TBD) completes the gate.
+    FFI/Android done 2026-12-12 (`startSendDirect`/
+    `startServeDirectOnceGated`; JNI fallback resolver verified on
+    device): LAN gate-3 trials PASS both directions hash-identical
+    (2 GiB phone->PC + kill/resume, 512 MiB PC->phone; receiver-close
+    race found and fixed). Next: mobile-data trials (gates 4-5);
+    Phase 4 (free hosting TBD) completes the gate.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

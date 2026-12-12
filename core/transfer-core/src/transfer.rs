@@ -1143,6 +1143,11 @@ pub async fn serve_direct_once(
             };
             let r =
                 serve_stream(Box::pin(tls_stream), meta, dir, cancel, progress, prepare).await;
+            // Graceful completion: the sender closes after reading our
+            // final response; closing first can discard that response
+            // in flight (observed in phone trials, docs/15). Wait for
+            // the peer to close (bounded), then close our side.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(10), conn.closed()).await;
             conn.close(0u32.into(), b"done");
             r
         }
@@ -1175,11 +1180,21 @@ pub async fn serve_direct_once(
     result
 }
 
+/// Outcome of one direct-send attempt, split by stage: failures
+/// *before* the stream is established may fall through to the tunnel
+/// (the receiver is still in its accept window and will fall back
+/// independently); failures after `open_bi` (TLS handshake, pin
+/// mismatch, mid-transfer errors) must propagate — retrying over the
+/// tunnel would race a receiver that already accepted direct.
+#[cfg(feature = "direct-iroh")]
+enum DirectOutcome {
+    Done(SendStats),
+    PreConnect(anyhow::Error),
+    PostConnect(anyhow::Error),
+}
+
 /// One direct-send attempt: connect iroh to `peer_id`, run mTLS
-/// inside the stream, then [`send_over_stream`]. Any failure before
-/// the stream is established returns `Err` for tunnel fallthrough;
-/// failures after `open_bi` also return `Err` (the receiver, still in
-/// its accept window, will fall back independently).
+/// inside the stream, then [`send_over_stream`].
 #[cfg(feature = "direct-iroh")]
 #[allow(clippy::too_many_arguments)]
 async fn send_over_direct(
@@ -1192,34 +1207,55 @@ async fn send_over_direct(
     chunk_size: u64,
     cancel: &CancelToken,
     progress: &Option<ProgressCallback>,
-) -> anyhow::Result<SendStats> {
+) -> DirectOutcome {
     use crate::direct::{spawn_path_log, DirectStream, DIRECT_ALPN};
 
-    let conn = tokio::time::timeout(
+    let conn = match tokio::time::timeout(
         std::time::Duration::from_secs(DIRECT_CONNECT_TIMEOUT_SECS),
         endpoint.connect(peer_id, DIRECT_ALPN),
     )
     .await
-    .map_err(|_| anyhow::anyhow!("direct connect timed out"))?
-    .context("direct connect failed")?;
-    anyhow::ensure!(
-        conn.remote_id() == peer_id,
-        "direct peer pubkey mismatch (remote {})",
-        conn.remote_id()
-    );
+    {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(e)) => return DirectOutcome::PreConnect(e.into()),
+        Err(_) => {
+            return DirectOutcome::PreConnect(anyhow::anyhow!(
+                "direct connect timed out"
+            ))
+        }
+    };
+    if conn.remote_id() != peer_id {
+        let e = anyhow::anyhow!(
+            "direct peer pubkey mismatch (remote {})",
+            conn.remote_id()
+        );
+        conn.close(0u32.into(), b"peer mismatch");
+        return DirectOutcome::PostConnect(e);
+    }
     spawn_path_log(conn.clone());
-    let (send_half, recv_half) = conn.open_bi().await.context("open_bi over direct")?;
+    let (send_half, recv_half) = match conn.open_bi().await {
+        Ok(pair) => pair,
+        Err(e) => return DirectOutcome::PostConnect(e.into()),
+    };
     let stream = DirectStream::new(send_half, recv_half);
     let recorder = Arc::new(Mutex::new(None::<String>));
-    let config = client_config(identity, expected_fingerprint, recorder.clone())
-        .context("building TLS client config")?;
+    let config = match client_config(identity, expected_fingerprint, recorder.clone()) {
+        Ok(c) => c,
+        Err(e) => return DirectOutcome::PostConnect(e),
+    };
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
-    let server_name = rustls::pki_types::ServerName::try_from("localhost".to_string())
-        .context("invalid direct server name")?;
-    let tls_stream = connector
-        .connect(server_name, stream)
-        .await
-        .context("TLS handshake over direct transport")?;
+    let server_name = match rustls::pki_types::ServerName::try_from("localhost".to_string()) {
+        Ok(s) => s,
+        Err(e) => return DirectOutcome::PostConnect(e.into()),
+    };
+    let tls_stream = match connector.connect(server_name, stream).await {
+        Ok(s) => s,
+        Err(e) => {
+            return DirectOutcome::PostConnect(
+                anyhow::Error::new(e).context("TLS handshake over direct transport"),
+            )
+        }
+    };
     let r = send_over_stream(
         Box::pin(tls_stream),
         identity,
@@ -1232,7 +1268,10 @@ async fn send_over_direct(
     )
     .await;
     conn.close(0u32.into(), b"done");
-    r
+    match r {
+        Ok(stats) => DirectOutcome::Done(stats),
+        Err(e) => DirectOutcome::PostConnect(e),
+    }
 }
 
 /// Send files over the direct transport: register, join the room,
@@ -1296,10 +1335,11 @@ pub async fn send_files_direct(
                     .await;
                     endpoint.close().await;
                     match attempt {
-                        Ok(stats) => return Ok(stats),
-                        Err(e) => {
+                        DirectOutcome::Done(stats) => return Ok(stats),
+                        DirectOutcome::PreConnect(e) => {
                             eprintln!("[direct] failed ({e:#}); falling back to WAN tunnel")
                         }
+                        DirectOutcome::PostConnect(e) => return Err(e),
                     }
                 }
                 Err(e) => eprintln!("[direct] endpoint bind failed ({e:#}); tunnel fallback"),

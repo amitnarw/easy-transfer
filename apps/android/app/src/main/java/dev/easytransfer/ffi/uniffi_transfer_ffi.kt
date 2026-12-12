@@ -781,7 +781,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_start_send(
     ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_start_send_direct(
+    ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_start_send_wan(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_start_serve_direct_once_gated(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once(
     ): Int
@@ -885,7 +889,11 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_send(`paths`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,`senderAlias`: RustBuffer.ByValue,`expectedFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_uniffi_transfer_ffi_fn_func_start_send_direct(`paths`: RustBuffer.ByValue,`signalingUrl`: RustBuffer.ByValue,`roomIdHex`: RustBuffer.ByValue,`secretHex`: RustBuffer.ByValue,`senderAlias`: RustBuffer.ByValue,`deviceType`: RustBuffer.ByValue,`expectedFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_send_wan(`paths`: RustBuffer.ByValue,`signalingUrl`: RustBuffer.ByValue,`roomIdHex`: RustBuffer.ByValue,`secretHex`: RustBuffer.ByValue,`senderAlias`: RustBuffer.ByValue,`deviceType`: RustBuffer.ByValue,`expectedFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_direct_once_gated(`dir`: RustBuffer.ByValue,`signalingUrl`: RustBuffer.ByValue,`roomIdHex`: RustBuffer.ByValue,`secretHex`: RustBuffer.ByValue,`deviceType`: RustBuffer.ByValue,`alias`: RustBuffer.ByValue,`handler`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_once(`dir`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: Pointer, 
     ): Long
@@ -1059,7 +1067,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send() and 0xFFFF) != 12764) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send_direct() and 0xFFFF) != 29474) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send_wan() and 0xFFFF) != 55299) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_direct_once_gated() and 0xFFFF) != 42086) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once() and 0xFFFF) != 46198) {
@@ -2202,7 +2216,7 @@ data class PrepareRequest (
     var `totalBytes`: kotlin.ULong
     , 
     /**
-     * "lan" or "wan" (P3 Phase 1+).
+     * "lan", "wan" (P3 Phase 1+) or "wan-p2p" (Phase 3 direct).
      */
     var `via`: kotlin.String
     
@@ -3007,6 +3021,29 @@ public object FfiConverterSequenceTypeTrustedRecord: FfiConverterRustBuffer<List
     
 
         /**
+         * Like [`start_send_wan`], but after PAKE pairing tries a direct
+         * (iroh) connection between the devices first, falling back to the
+         * signaling tunnel when direct cannot be established (P3 Phase 3,
+         * docs/15). Same arguments and outcome format as `start_send_wan`.
+         */ fun `startSendDirect`(`paths`: List<kotlin.String>, `signalingUrl`: kotlin.String, `roomIdHex`: kotlin.String, `secretHex`: kotlin.String, `senderAlias`: kotlin.String, `deviceType`: kotlin.String, `expectedFingerprint`: kotlin.String?): TransferHandle {
+            return FfiConverterTypeTransferHandle.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_start_send_direct(
+    
+        
+        FfiConverterSequenceString.lower(`paths`),
+        FfiConverterString.lower(`signalingUrl`),
+        FfiConverterString.lower(`roomIdHex`),
+        FfiConverterString.lower(`secretHex`),
+        FfiConverterString.lower(`senderAlias`),
+        FfiConverterString.lower(`deviceType`),
+        FfiConverterOptionalString.lower(`expectedFingerprint`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Start a WAN send on a background thread; poll the returned handle.
          * Like [`start_send`], but joins the room on the signaling server at
          * `signaling_url` using the hex room id / pairing secret (invalid hex
@@ -3026,6 +3063,30 @@ public object FfiConverterSequenceTypeTrustedRecord: FfiConverterRustBuffer<List
         FfiConverterString.lower(`senderAlias`),
         FfiConverterString.lower(`deviceType`),
         FfiConverterOptionalString.lower(`expectedFingerprint`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Like [`start_serve_wan_once_gated`], but after PAKE pairing tries
+         * to receive over a direct (iroh) connection first (`PrepareRequest.via`
+         * is `"wan-p2p"` on that path), falling back to accepting over the
+         * signaling tunnel when no direct connection arrives in time
+         * (P3 Phase 3, docs/15).
+         */ fun `startServeDirectOnceGated`(`dir`: kotlin.String, `signalingUrl`: kotlin.String, `roomIdHex`: kotlin.String, `secretHex`: kotlin.String, `deviceType`: kotlin.String, `alias`: kotlin.String, `handler`: PrepareHandler): TransferHandle {
+            return FfiConverterTypeTransferHandle.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_start_serve_direct_once_gated(
+    
+        
+        FfiConverterString.lower(`dir`),
+        FfiConverterString.lower(`signalingUrl`),
+        FfiConverterString.lower(`roomIdHex`),
+        FfiConverterString.lower(`secretHex`),
+        FfiConverterString.lower(`deviceType`),
+        FfiConverterString.lower(`alias`),
+        FfiConverterTypePrepareHandler.lower(`handler`),_status)
 }
     )
     }

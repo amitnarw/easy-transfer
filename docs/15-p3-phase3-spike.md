@@ -227,5 +227,40 @@ identities, 64 MiB file):
   58.2 MB/s, hash-identical, no direct lines.
 CLI exe with iroh: 14.95 MB. FFI/Android/GUI untouched (feature off there).
 
-Next: FFI surface + Android JNI-context install + endpoint lifecycle,
-phone LAN trials (gate 3), then mobile trials (gates 4-5).
+FFI/Android increment (2026-12-12): transfer-ffi enables `direct-iroh`;
+new `startSendDirect` / `startServeDirectOnceGated` (Kotlin bindings
+regenerated); Android `TransferService` gains `ACTION_DIRECT_SERVE` /
+`ACTION_DIRECT_SEND` mirroring the WAN pair into the same staging→SAF
+pipeline (shared `wanServing` state; `ACTION_WAN_STOP` cancels both
+loops); UI gains "Start direct receive" / "Send direct" buttons reusing
+typed/hex pairing. `.so` 17,580,264 bytes unstripped (was 5,485,176;
+first-build stripped copy 12,143,256); cargo-ndk also copies stray
+`libiroh*.so` cdylibs that are not in DT_NEEDED — removed from
+jniLibs/APK. APK SHA-256 `69712006…`; `aws-lc-sys` absent for the FFI
+Android target. JNI context NOT installed: iroh's DnsResolver
+panic-unwind fallback nameservers worked on-device (endpoint online +
+discovery succeeded both directions on LAN); installing
+`install_android_jni_context` remains hardening TODO.
+
+Gate 3 LAN trials (phone Wi-Fi on, signaling `ws://192.168.29.103:18787`):
+- Phone → PC (`share-in.bin`, 2 GiB): direct paths selected (LAN IPv4
+  `192.168.29.60` + IPv6 candidates; multipath switching observed);
+  harness-killed at 440/512 chunks, resumed after receiver restart to
+  512/512, SHA-256 `85c6cac9…` identical. Initial bulk ≈21 MB/s
+  post-hash; phone CPU ~40–58% of one core during bulk. Sender re-hash
+  pre-pass precedes resume skipping (protocol behavior).
+- PC → phone (`big512.bin`, 512 MiB, pinned phone fp, prompt accepted):
+  first attempt exposed a completion race — the receiver closed the
+  iroh connection right after `serve_stream` returned, discarding the
+  final ack; the sender then errored post-transfer and fell back
+  pointlessly. Fixed: receiver waits up to 10 s for peer close
+  (`conn.closed()`) before closing, and post-connect failures no longer
+  fall through to the tunnel (`DirectOutcome::{PreConnect,PostConnect}`).
+  Re-run: sender clean `done` — 3.9 MB/s CLI wire average over 137.27 s
+  including phone-side hash verify (bulk phase faster); SAF file
+  SHA-256 `5cbd067c…` identical; phone CPU samples 18–74% across
+  receive/verify/copy phases.
+
+Gate 3 PASS both directions. Next: mobile-data trials (gates 4-5,
+scripted Wi-Fi-off; phone signaling via the existing Cloudflare tunnel
+URL to the same server; small staged payload to cap carrier data).

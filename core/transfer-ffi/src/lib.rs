@@ -562,6 +562,48 @@ pub fn start_send_wan(
     )
 }
 
+/// Like [`start_send_wan`], but after PAKE pairing tries a direct
+/// (iroh) connection between the devices first, falling back to the
+/// signaling tunnel when direct cannot be established (P3 Phase 3,
+/// docs/15). Same arguments and outcome format as `start_send_wan`.
+#[uniffi::export]
+pub fn start_send_direct(
+    paths: Vec<String>,
+    signaling_url: String,
+    room_id_hex: String,
+    secret_hex: String,
+    sender_alias: String,
+    device_type: String,
+    expected_fingerprint: Option<String>,
+) -> Arc<TransferHandle> {
+    spawn_handle(
+        move |cancel, progress, _prepare| {
+            let identity = identity().map_err(|text| FfiError::Message { text })?;
+            let room_id = hex_decode(&room_id_hex, "room_id_hex")?;
+            let secret = hex_decode(&secret_hex, "secret_hex")?;
+            let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+            let stats = runtime()?.block_on(transfer_core::transfer::send_files_direct(
+                &paths,
+                &signaling_url,
+                &room_id,
+                &secret,
+                identity,
+                &device_type,
+                &sender_alias,
+                expected_fingerprint.as_deref(),
+                CHUNK_SIZE,
+                &cancel,
+                &progress,
+            ))?;
+            Ok(format!(
+                "sent {} bytes in {} chunks ({} skipped via resume)",
+                stats.bytes_sent, stats.chunks_sent, stats.chunks_skipped_resume
+            ))
+        },
+        None,
+    )
+}
+
 /// Start a one-shot receive on a background thread; poll the returned handle.
 #[uniffi::export]
 pub fn start_serve_once(dir: String, port: u16) -> Arc<TransferHandle> {
@@ -600,7 +642,7 @@ pub struct PrepareRequest {
     pub transfer_id: String,
     pub files: Vec<PrepareFile>,
     pub total_bytes: u64,
-    /// "lan" or "wan" (P3 Phase 1+).
+    /// "lan", "wan" (P3 Phase 1+) or "wan-p2p" (Phase 3 direct).
     pub via: String,
 }
 
@@ -712,6 +754,71 @@ pub fn start_serve_wan_once_gated(
             let room_id = hex_decode(&room_id_hex, "room_id_hex")?;
             let secret = hex_decode(&secret_hex, "secret_hex")?;
             runtime()?.block_on(transfer_core::transfer::serve_wan_once(
+                PathBuf::from(dir),
+                &signaling_url,
+                &room_id,
+                &secret,
+                identity,
+                &device_type,
+                &alias,
+                &cancel,
+                &progress,
+                &prepare,
+            ))?;
+            Ok("received transfer complete".to_string())
+        },
+        prepare,
+    )
+}
+
+/// Like [`start_serve_wan_once_gated`], but after PAKE pairing tries
+/// to receive over a direct (iroh) connection first (`PrepareRequest.via`
+/// is `"wan-p2p"` on that path), falling back to accepting over the
+/// signaling tunnel when no direct connection arrives in time
+/// (P3 Phase 3, docs/15).
+#[uniffi::export]
+pub fn start_serve_direct_once_gated(
+    dir: String,
+    signaling_url: String,
+    room_id_hex: String,
+    secret_hex: String,
+    device_type: String,
+    alias: String,
+    handler: Box<dyn PrepareHandler>,
+) -> Arc<TransferHandle> {
+    let handler: Arc<dyn PrepareHandler> = Arc::from(handler);
+    let prepare: Option<PrepareCallback> = Some(Arc::new(move |req: EnginePrepareRequest| {
+        let EnginePrepareRequest {
+            peer,
+            sender_alias,
+            sender_fingerprint,
+            transfer_id,
+            files,
+            via,
+        } = req;
+        let total_bytes: u64 = files.iter().map(|f| f.size).sum();
+        handler.on_prepare(PrepareRequest {
+            peer,
+            sender_alias,
+            sender_fingerprint,
+            transfer_id,
+            files: files
+                .into_iter()
+                .map(|f: EnginePrepareFileInfo| PrepareFile {
+                    name: f.name,
+                    size: f.size,
+                })
+                .collect(),
+            total_bytes,
+            via,
+        })
+    }));
+    spawn_handle(
+        move |cancel, progress, prepare| {
+            let identity = identity().map_err(|text| FfiError::Message { text })?;
+            let room_id = hex_decode(&room_id_hex, "room_id_hex")?;
+            let secret = hex_decode(&secret_hex, "secret_hex")?;
+            runtime()?.block_on(transfer_core::transfer::serve_direct_once(
                 PathBuf::from(dir),
                 &signaling_url,
                 &room_id,

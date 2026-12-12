@@ -148,6 +148,36 @@ private fun startWanSendService(
     ContextCompat.startForegroundService(context, intent)
 }
 
+private fun startDirectServeService(
+    context: Context, dir: String, signalingUrl: String, roomHex: String, secretHex: String
+) {
+    val intent = Intent(context, TransferService::class.java).apply {
+        action = TransferService.ACTION_DIRECT_SERVE
+        putExtra(TransferService.EXTRA_DIR, dir)
+        putExtra(TransferService.EXTRA_SIGNALING_URL, signalingUrl)
+        putExtra(TransferService.EXTRA_ROOM_HEX, roomHex)
+        putExtra(TransferService.EXTRA_SECRET_HEX, secretHex)
+    }
+    ContextCompat.startForegroundService(context, intent)
+}
+
+private fun startDirectSendService(
+    context: Context, paths: List<String>, signalingUrl: String,
+    roomHex: String, secretHex: String, expectedFingerprint: String? = null
+) {
+    val intent = Intent(context, TransferService::class.java).apply {
+        action = TransferService.ACTION_DIRECT_SEND
+        putStringArrayListExtra(TransferService.EXTRA_PATHS, ArrayList(paths))
+        putExtra(TransferService.EXTRA_SIGNALING_URL, signalingUrl)
+        putExtra(TransferService.EXTRA_ROOM_HEX, roomHex)
+        putExtra(TransferService.EXTRA_SECRET_HEX, secretHex)
+        if (!expectedFingerprint.isNullOrBlank()) {
+            putExtra(TransferService.EXTRA_EXPECTED_FP, expectedFingerprint)
+        }
+    }
+    ContextCompat.startForegroundService(context, intent)
+}
+
 /** Pin (or, with null/blank, clear) the expected cert fingerprint for sends. */
 private fun setExpectedFp(context: Context, fingerprint: String?) {
     val editor = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE).edit()
@@ -580,6 +610,19 @@ private fun EasyTransferScreen() {
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = {
+                val dir = File(context.filesDir, "incoming").apply { mkdirs() }
+                startDirectServeService(
+                    context, dir.absolutePath,
+                    signalingUrl.trim(), wanRoomHex.trim(), wanSecretHex.trim()
+                )
+                log("Direct receive requested (room ${wanRoomHex.trim()})")
+            },
+            enabled = signalingUrl.isNotBlank() && wanRoomHex.isNotBlank() &&
+                wanSecretHex.isNotBlank() && !wanReceiving
+        ) { Text("Start direct receive") }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
                 stopWanServeService(context)
                 log("WAN receive stop requested")
             },
@@ -661,6 +704,33 @@ private fun EasyTransferScreen() {
                 ((typedDigits.isNotBlank() && typedPhrase.isNotBlank()) ||
                     (wanRoomHex.isNotBlank() && wanSecretHex.isNotBlank()))
         ) { Text("Send over WAN") }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = {
+                val typed = typedDigits.isNotBlank() && typedPhrase.isNotBlank()
+                val (room, secret) = if (typed) {
+                    typedPairingHex(typedDigits, typedPhrase)
+                } else {
+                    wanRoomHex.trim() to wanSecretHex.trim()
+                }
+                if (typed) {
+                    wanRoomHex = room
+                    wanSecretHex = secret
+                    persistWanPrefs()
+                    // Typed/manual pairing: TOFU (no pinned fingerprint).
+                    setExpectedFp(context, null)
+                }
+                val paths = queuedFiles.map { it.absolutePath }
+                startDirectSendService(
+                    context, paths, signalingUrl.trim(), room, secret,
+                    if (typed) null else expectedFp(context)
+                )
+                log("Direct send queued: ${paths.size} file(s) -> room $room")
+            },
+            enabled = queuedFiles.isNotEmpty() && signalingUrl.isNotBlank() && !wanSending &&
+                ((typedDigits.isNotBlank() && typedPhrase.isNotBlank()) ||
+                    (wanRoomHex.isNotBlank() && wanSecretHex.isNotBlank()))
+        ) { Text("Send direct") }
         Spacer(Modifier.height(12.dp))
         Text("Receive folder: $receiveFolder", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(8.dp))

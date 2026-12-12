@@ -15,4 +15,4 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 uniffi = { version = "0.33.0", features = ["cli"] }
 anyhow.workspace = true
 tokio.workspace = true
-transfer-core = { path = "../transfer-core" }
+transfer-core = { path = "../transfer-core", features = ["direct-iroh"] }
