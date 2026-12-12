@@ -64,11 +64,9 @@ spike punches this pair (neither expected).
 
 ## Phase 0 findings (main agent, 2026-12-12)
 
-- **PC has a global IPv6 address** on Wi-Fi (`2405:201:5003:…/64` + /128).
-  If the phone's mobile-data connection also has global IPv6, direct v6
-  bypasses CGNAT entirely for iroh (and ICE) — the T6 probe (phone
-  mobile IPv6?) is therefore decision-critical and runs first when the
-  phone is reachable again.
+- **PC has a global IPv6 address** on Wi-Fi (`2405:201:5003:…/64` + /128),
+  and the phone probe (below, execution log) measured global IPv6 on
+  mobile data too — direct v6 bypasses CGNAT entirely for iroh (and ICE).
 - PC public-IPv4 echo returned empty (inconclusive: double-NAT/CGNAT in
   front of home v4, or echo unreachable). Router WAN IP / UPnP status
   still TBD (router admin page; user-side 2-minute check).
@@ -192,5 +190,14 @@ it falls back via panic unwinding to fallback nameservers — integration must
 install the JNI context from the Android host (our release profile keeps
 panic=unwind, but on-device verification is still required).
 
+Phone mobile probe (2026-12-12 16:50 IST, scripted Wi-Fi-off/on, log read
+after reconnect): default internet bearer is Jio NR (`jionet`, dual-stack) —
+IPv4 `192.0.0.8/27` behind CGNAT (public echo `152.59.82.107`), global IPv6
+`2409:40d1:439:3b56:…/64` with `::/0` route, INTERNET+VALIDATED; second SIM
+(BSNL LTE) is IMS-only for data. Both endpoints therefore hold global IPv6:
+a direct v6 path is expected and CGNAT is bypassed; remaining unknown is
+home-router inbound-IPv6 filtering (iroh simultaneous probing mitigates),
+answered by the phone trials.
+
 Gates 1-2 PASS. Next: engine integration spike (Step 3), then phone LAN
-trials, then mobile probes/trials (gates 3-5).
+trials, then mobile trials (gates 3-5).
