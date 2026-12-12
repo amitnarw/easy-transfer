@@ -9,8 +9,11 @@ pub mod crypto;
 pub mod discovery;
 pub mod hash;
 pub mod protocol;
+pub mod signaling;
 pub mod store;
 pub mod transfer;
+pub mod tunnel;
 
 pub use protocol::{FileEntry, Manifest, CHUNK_SIZE, DEFAULT_PORT};
 pub use store::Bitmap;
+pub use transfer::{new_room_secret, room_id_hex, send_files_wan, serve_wan_once};

@@ -123,7 +123,18 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     wrong-pin rejected, correct-pin + trust/auto-accept, GUI<->phone
     TLS both directions hash-identical, phone prompt shows the
     authenticated fingerprint.
-    Next: P3 Phase 1 — signaling server + SPAKE2 tunnel.
+  - P3 Phase 1 complete (2026-12-12, 3 parallel agents): axum
+    signaling server (WS challenge/register/presence/rooms, rate
+    limits, /v1/info; 11 tests), engine SPAKE2 pairing (pinned
+    spake2 0.4.0, confirmation tags) + ChaCha20-Poly1305 tunnel
+    carrying the Phase-0 mTLS stream, CLI serve/send --signaling.
+    Verified: 2 GB hash-identical over tunnel, wrong-secret rejected
+    (pake confirmation failed), kill->resume with 255 chunks skipped
+    at 39 MB/s loopback release. Integration fixes: server relay
+    token bucket split from control plane, 32 KiB tunnel frames,
+    room-peer-left tunnel-close handling, peer_device_id in
+    room-peer-joined.
+    Next: P3 Phase 2 — Android/GUI WAN -> official 5G gate.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

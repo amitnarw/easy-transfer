@@ -21,6 +21,20 @@ sha2 = "0.11"
 subtle = "2"
 zeroize = "1"
 base64 = "0.22"
+# P3 WAN (docs/14 D5-D7): SPAKE2 pairing, HKDF/HMAC confirmation,
+# ChaCha20-Poly1305 tunnel, WebSocket signaling client.
+# spake2 is exactly pinned =0.4.0 per design D7 (see docs/14 crate picks).
+spake2 = "=0.4.0"
+# hkdf/hmac 0.13 (not 0.12): 0.13 targets digest 0.11, matching the
+# workspace sha2 0.11 / digest 0.11; 0.12 would need digest 0.10 types.
+hkdf = "0.13"
+hmac = "0.13"
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+# wss:// needs a TLS backend; rustls-tls-webpki-roots keeps the ring
+# provider (feature-unified with the rustls "ring" feature above) and
+# pulls no aws-lc. "connect" covers plaintext ws:// (loopback tests).
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }

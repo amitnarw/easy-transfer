@@ -1,7 +1,7 @@
 //! Headless EasyTransfer CLI — the P0 gate vehicle (docs/12-roadmap.md).
 //!
-//!   easy-transfer serve [--dir DIR] [--port N] [--ip IP]
-//!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP]
+//!   easy-transfer serve [--dir DIR] [--port N] [--ip IP] [--signaling URL [--wan-room HEX32] [--wan-secret HEX32]]
+//!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP] [--signaling URL --wan-room HEX32 --wan-secret HEX32]
 //!   easy-transfer hash <FILE>
 
 use std::path::PathBuf;
@@ -12,14 +12,19 @@ fn usage() -> ! {
     eprintln!(
         "EasyTransfer CLI (P0)\n\n\
          USAGE:\n  \
-         easy-transfer serve [--dir DIR] [--port N] [--ip IP]\n  \
-         easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP]\n  \
+         easy-transfer serve [--dir DIR] [--port N] [--ip IP] [--signaling URL [--wan-room HEX32] [--wan-secret HEX32]]\n  \
+         easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP] [--signaling URL --wan-room HEX32 --wan-secret HEX32]\n  \
          easy-transfer hash <FILE>\n\n\
          --sweep (send only, no value): if --to is absent, sweep the local\n\
          subnet for a receiver and send to the first peer found.\n\
          --expect-fp FP (send only): pin the peer's TLS certificate\n\
          fingerprint; the transfer is rejected if it differs. Default is\n\
-         TOFU (accept any peer certificate).\n\
+         TOFU (accept any peer certificate). Required for WAN send.\n\
+         --signaling URL (serve/send): WAN mode instead of LAN — relay\n\
+         via the signaling server at URL (e.g. ws://127.0.0.1:8787/v1/ws).\n\
+         --wan-room HEX32 / --wan-secret HEX32 (serve/send): 32-hex-char\n\
+         (16-byte) room id and pairing secret. On serve, omitted values\n\
+         are generated and printed; on send, both are required.\n\
          Data dir (identity + trust store): $ET_DATA_DIR if set, else\n\
          %LOCALAPPDATA%\\EasyTransfer on Windows, else\n\
          $XDG_DATA_HOME/easy-transfer or ~/.local/share/easy-transfer.\n\
@@ -80,6 +85,50 @@ fn opt(args: &[String], name: &str) -> Option<String> {
         .map(|w| w[1].clone())
 }
 
+/// Lowercase hex encoding (no separators).
+fn to_hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+/// Parse a 32-hex-char (16-byte) flag value (WAN room/secret).
+fn parse_hex_16(s: &str, flag: &str) -> Result<[u8; 16], String> {
+    let bytes = s.as_bytes();
+    if bytes.len() != 32 {
+        return Err(format!(
+            "{flag} expects 32 hex chars (16 bytes), got {} chars",
+            bytes.len()
+        ));
+    }
+    let mut out = [0u8; 16];
+    for i in 0..16 {
+        let hi = (bytes[i * 2] as char)
+            .to_digit(16)
+            .ok_or_else(|| format!("{flag} is not valid hex: {s:?}"))?;
+        let lo = (bytes[i * 2 + 1] as char)
+            .to_digit(16)
+            .ok_or_else(|| format!("{flag} is not valid hex: {s:?}"))?;
+        out[i] = ((hi << 4) | lo) as u8;
+    }
+    Ok(out)
+}
+
+/// `opt` + `parse_hex_16` for `--wan-room`/`--wan-secret`: exit with
+/// usage on a malformed value. `None` when the flag is absent.
+fn opt_hex_16(args: &[String], flag: &str) -> Option<[u8; 16]> {
+    let value = opt(args, flag)?;
+    match parse_hex_16(&value, flag) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            eprintln!("error: {e}\n");
+            usage();
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -100,12 +149,61 @@ async fn main() -> anyhow::Result<()> {
             let identity = load_identity()?;
             let fingerprint = identity.fingerprint().to_string();
             let device_id = identity.device_id().to_string();
-            eprintln!("[easy-transfer] device fingerprint {fingerprint}");
-            // LAN discovery alongside the receiver: peers (phone app, other
-            // CLIs) see us via multicast, and we log peers we see.
             let alias = std::env::var("COMPUTERNAME")
                 .or_else(|_| std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_| "desktop".to_string());
+            // WAN mode (`--signaling URL`) replaces the LAN listener +
+            // discovery below: register in a room on the signaling
+            // server and loop one-shot WAN receives (250 ms pause,
+            // log-and-continue on error — same resilience as LAN).
+            if let Some(signaling_url) = opt(&args, "--signaling") {
+                let room_flag = opt_hex_16(&args, "--wan-room");
+                let secret_flag = opt_hex_16(&args, "--wan-secret");
+                let (room, secret) = match (room_flag, secret_flag) {
+                    (Some(room), Some(secret)) => (room, secret),
+                    (Some(room), None) => (room, transfer_core::transfer::new_room_secret().1),
+                    (None, Some(secret)) => (transfer_core::transfer::new_room_secret().0, secret),
+                    (None, None) => transfer_core::transfer::new_room_secret(),
+                };
+                eprintln!(
+                    "[easy-transfer] WAN room {}",
+                    transfer_core::transfer::room_id_hex(&room)
+                );
+                eprintln!("[easy-transfer] WAN secret {}", to_hex(&secret));
+                eprintln!("[easy-transfer] device fingerprint {fingerprint}");
+                let cancel = transfer_core::transfer::new_cancel_token();
+                let progress: Option<transfer_core::transfer::ProgressCallback> = None;
+                // `None` prepare = auto-accept, same as LAN serve.
+                let prepare_auto_accept: Option<transfer_core::transfer::PrepareCallback> = None;
+                loop {
+                    match transfer_core::transfer::serve_wan_once(
+                        dir.clone(),
+                        &signaling_url,
+                        &room,
+                        &secret,
+                        &identity,
+                        "desktop",
+                        &alias,
+                        &cancel,
+                        &progress,
+                        &prepare_auto_accept,
+                    )
+                    .await
+                    {
+                        Ok(()) => eprintln!("[easy-transfer] transfer complete"),
+                        Err(e) => {
+                            eprintln!(
+                                "[easy-transfer] transfer interrupted: {e:#} \
+                                 (resume by re-running send; listening again)"
+                            );
+                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        }
+                    }
+                }
+            }
+            eprintln!("[easy-transfer] device fingerprint {fingerprint}");
+            // LAN discovery alongside the receiver: peers (phone app, other
+            // CLIs) see us via multicast, and we log peers we see.
             let token = transfer_core::transfer::new_cancel_token();
             let discovery_alias = alias.clone();
             let discovery_fingerprint = fingerprint.clone();
@@ -209,7 +307,13 @@ async fn main() -> anyhow::Result<()> {
             let mut i = 1;
             while i < args.len() {
                 let a = &args[i];
-                if a == "--to" || a == "--chunk-size" || a == "--expect-fp" {
+                if a == "--to"
+                    || a == "--chunk-size"
+                    || a == "--expect-fp"
+                    || a == "--signaling"
+                    || a == "--wan-room"
+                    || a == "--wan-secret"
+                {
                     i += 2;
                     continue;
                 }
@@ -233,11 +337,46 @@ async fn main() -> anyhow::Result<()> {
             // created on first run. Also our discovery/sweep fingerprint.
             let identity = load_identity()?;
             let expected_fingerprint = opt(&args, "--expect-fp");
+            // WAN send (`--signaling URL`) replaces the LAN dial/sweep:
+            // join the room on the signaling server instead. Room,
+            // secret, and the expected host fingerprint are all
+            // required (no LAN-style TOFU over WAN).
+            let wan: Option<(String, [u8; 16], [u8; 16], String)> =
+                opt(&args, "--signaling").map(|signaling_url| {
+                    let expect_fp = match expected_fingerprint.clone() {
+                        Some(fp) => fp,
+                        None => {
+                            eprintln!(
+                                "error: WAN send requires --expect-fp <host fingerprint>\n"
+                            );
+                            usage();
+                        }
+                    };
+                    let room = match opt_hex_16(&args, "--wan-room") {
+                        Some(room) => room,
+                        None => {
+                            eprintln!(
+                                "error: WAN send requires --wan-room <32-hex-char room id>\n"
+                            );
+                            usage();
+                        }
+                    };
+                    let secret = match opt_hex_16(&args, "--wan-secret") {
+                        Some(secret) => secret,
+                        None => {
+                            eprintln!(
+                                "error: WAN send requires --wan-secret <32-hex-char secret>\n"
+                            );
+                            usage();
+                        }
+                    };
+                    (signaling_url, room, secret, expect_fp)
+                });
             // --to wins over --sweep; --to is only required when --sweep
-            // is absent.
+            // is absent (and always absent in WAN mode).
             let to = match opt(&args, "--to") {
                 Some(to) => to,
-                None if sweep => {
+                None if sweep && wan.is_none() => {
                     let sweep_fp = identity.fingerprint().to_string();
                     let peers: Arc<Mutex<Vec<transfer_core::discovery::PeerInfo>>> =
                         Arc::new(Mutex::new(Vec::new()));
@@ -285,6 +424,9 @@ async fn main() -> anyhow::Result<()> {
                         }
                     }
                 }
+                // WAN mode needs no LAN address: `to` stays empty and
+                // the send below goes through signaling instead.
+                None if wan.is_some() => String::new(),
                 None => {
                     eprintln!("error: --to IP:PORT is required (or pass --sweep)\n");
                     usage();
@@ -294,17 +436,34 @@ async fn main() -> anyhow::Result<()> {
             let alias = std::env::var("COMPUTERNAME")
                 .or_else(|_| std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_| "desktop".to_string());
-            let stats = transfer_core::transfer::send_files_with(
-                &files,
-                &to,
-                &identity,
-                expected_fingerprint.as_deref(),
-                chunk_size,
-                &transfer_core::transfer::new_cancel_token(),
-                &None,
-                &alias,
-            )
-            .await?;
+            let stats = if let Some((signaling_url, room, secret, expect_fp)) = wan {
+                transfer_core::transfer::send_files_wan(
+                    &files,
+                    &signaling_url,
+                    &room,
+                    &secret,
+                    &identity,
+                    "desktop",
+                    &alias,
+                    &expect_fp,
+                    chunk_size,
+                    &transfer_core::transfer::new_cancel_token(),
+                    &None,
+                )
+                .await?
+            } else {
+                transfer_core::transfer::send_files_with(
+                    &files,
+                    &to,
+                    &identity,
+                    expected_fingerprint.as_deref(),
+                    chunk_size,
+                    &transfer_core::transfer::new_cancel_token(),
+                    &None,
+                    &alias,
+                )
+                .await?
+            };
             eprintln!(
                 "[easy-transfer] peer fingerprint {}",
                 stats.peer_fingerprint

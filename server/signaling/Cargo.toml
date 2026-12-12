@@ -6,10 +6,18 @@ license = "Apache-2.0"
 description = "WAN pairing/signaling only (rooms + ICE exchange). Never touches file bytes. P3."
 
 [dependencies]
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ed25519-dalek = "3"
+base64 = "0.22"
+sha2 = "0.11"
+getrandom = "0.3"
+futures-util = "0.3"
+
+[dev-dependencies]
+tokio-tungstenite = "0.28"
 
 # Standalone: deployable as a tiny VM binary or replaced by a
 # Cloudflare Worker + Durable Object (docs/04-network-paths.md).

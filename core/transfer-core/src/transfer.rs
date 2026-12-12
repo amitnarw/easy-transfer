@@ -7,16 +7,19 @@
 //! slot in behind the same `BoxedStream` + `ConnMeta` boundary
 //! (docs/14-p3-wan-design.md D3/D9). There is no plain-TCP fallback.
 
+use crate::crypto::pake::{verify_peer_tag, PakeKeys, PakeRole, PakeState};
 use crate::crypto::{client_config, server_config, sha256_hex, Identity};
 use crate::protocol::{
     chunk_count, chunk_len, Ack, ChunkHeader, FileEntry, Manifest, PrepareResponse,
 };
+use crate::signaling::SignalingClient;
 use crate::store::Bitmap;
+use crate::tunnel::{RELAY_CONFIRM, RELAY_HELLO, RELAY_PAKE};
 use anyhow::Context;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -80,12 +83,15 @@ pub struct PrepareFileInfo {
 /// Incoming transfer presented to the embedder before any bytes land.
 #[derive(Debug, Clone)]
 pub struct PrepareRequest {
-    /// Sender socket address ("ip:port").
+    /// Sender socket address ("ip:port") on LAN, `"wan:<device_id>"` on WAN.
     pub peer: String,
     pub sender_alias: String,
     pub sender_fingerprint: String,
     pub transfer_id: String,
     pub files: Vec<PrepareFileInfo>,
+    /// Transport the transfer arrived over, mirroring [`ConnMeta::via`]:
+    /// `"lan"` or `"wan"`.
+    pub via: String,
 }
 
 /// Blocking decision callback: return true to accept the transfer.
@@ -115,6 +121,10 @@ pub type BoxedStream = std::pin::Pin<Box<dyn IoStream + Send>>;
 pub struct ConnMeta {
     pub peer_label: String,
     pub sender_fingerprint: String,
+    /// Transport this connection arrived over: `"lan"` for the TCP/TLS
+    /// listener path, `"wan"` for the signaling-tunnel path. Mirrored
+    /// into [`PrepareRequest::via`] at the accept gate.
+    pub via: String,
 }
 
 // ---------- framing helpers ----------
@@ -228,6 +238,7 @@ pub async fn serve_stream(
             sender_fingerprint: meta.sender_fingerprint.clone(),
             sender_alias: manifest.sender_alias.clone(),
             transfer_id: manifest.transfer_id.clone(),
+            via: meta.via.clone(),
             files: manifest
                 .files
                 .iter()
@@ -454,6 +465,7 @@ async fn accept_tls(
     let meta = ConnMeta {
         peer_label: peer.to_string(),
         sender_fingerprint: authenticated_fp,
+        via: "lan".to_string(),
     };
     Ok((boxed, meta))
 }
@@ -538,6 +550,62 @@ pub async fn send_files_with(
     sender_alias: &str,
 ) -> anyhow::Result<SendStats> {
     anyhow::ensure!(!paths.is_empty(), "nothing to send");
+    let tcp_stream = TcpStream::connect(peer)
+        .await
+        .with_context(|| format!("connecting to {peer} (is `serve` running there?)"))?;
+    tcp_stream.set_nodelay(true).ok();
+
+    let recorder = Arc::new(Mutex::new(None::<String>));
+    let config = client_config(identity, expected_fingerprint, recorder.clone())
+        .context("building TLS client config")?;
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    // ServerName is only carried in SNI; our verifier pins by
+    // certificate fingerprint and ignores the name.
+    let host = peer.rsplit_once(':').map(|(h, _)| h).unwrap_or(peer);
+    let server_name = rustls::pki_types::ServerName::try_from(host.to_string())
+        .with_context(|| format!("invalid peer host {host:?} in {peer:?}"))?;
+    let tls_stream = connector
+        .connect(server_name, tcp_stream)
+        .await
+        .context("TLS handshake with peer")?;
+    send_over_stream(
+        Box::pin(tls_stream),
+        identity,
+        paths,
+        chunk_size,
+        cancel,
+        progress,
+        sender_alias,
+        recorder,
+    )
+    .await
+}
+
+fn recorded_fingerprint(recorder: &Arc<Mutex<Option<String>>>) -> String {
+    recorder
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .unwrap_or_default()
+}
+
+/// Manifest + bitmap + chunk sending over an already-established
+/// stream (LAN TLS in [`send_files_with`], WAN tunnel TLS in
+/// [`send_files_wan`]). `peer_fp_recorder` is the fingerprint slot the
+/// TLS verifier filled during the handshake; it becomes
+/// `SendStats::peer_fingerprint`.
+#[allow(clippy::too_many_arguments)]
+async fn send_over_stream(
+    stream: BoxedStream,
+    identity: &Identity,
+    paths: &[PathBuf],
+    chunk_size: u64,
+    cancel: &CancelToken,
+    progress: &Option<ProgressCallback>,
+    sender_alias: &str,
+    peer_fp_recorder: Arc<Mutex<Option<String>>>,
+) -> anyhow::Result<SendStats> {
+    anyhow::ensure!(!paths.is_empty(), "nothing to send");
     let mut entries = Vec::new();
     for p in paths {
         entries.push(build_entry(p, chunk_size).await?);
@@ -551,31 +619,7 @@ pub async fn send_files_with(
         sender_fingerprint: identity.fingerprint().to_string(),
     };
 
-    let tcp_stream = TcpStream::connect(peer)
-        .await
-        .with_context(|| format!("connecting to {peer} (is `serve` running there?)"))?;
-    tcp_stream.set_nodelay(true).ok();
-
-    let recorder = Arc::new(std::sync::Mutex::new(None::<String>));
-    let config = client_config(identity, expected_fingerprint, recorder.clone())
-        .context("building TLS client config")?;
-    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
-    // ServerName is only carried in SNI; our verifier pins by
-    // certificate fingerprint and ignores the name.
-    let host = peer.rsplit_once(':').map(|(h, _)| h).unwrap_or(peer);
-    let server_name = rustls::pki_types::ServerName::try_from(host.to_string())
-        .with_context(|| format!("invalid peer host {host:?} in {peer:?}"))?;
-    let tls_stream = connector
-        .connect(server_name, tcp_stream)
-        .await
-        .context("TLS handshake with peer")?;
-    let peer_fingerprint = recorder
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
-        .unwrap_or_default();
-    let mut stream: BoxedStream = Box::pin(tls_stream);
-
+    let mut stream = stream;
     write_msg(&mut stream, &manifest).await?;
 
     let resp_bytes = read_msg(&mut stream).await?;
@@ -616,7 +660,7 @@ pub async fn send_files_with(
 
     let mut stats = SendStats {
         files: entries.len(),
-        peer_fingerprint,
+        peer_fingerprint: recorded_fingerprint(&peer_fp_recorder),
         ..Default::default()
     };
 
@@ -686,6 +730,291 @@ pub async fn send_files_with(
     let ack: Ack = serde_json::from_slice(&ack_bytes)?;
     anyhow::ensure!(ack.ok, "receiver reported failure: {}", ack.message);
     Ok(stats)
+}
+
+// ---------- WAN pairing helpers (P3 Phase 1) ----------
+
+/// Generate a fresh 128-bit routing room id and 128-bit pairing secret
+/// (the QR payload values). The room id is only a server-visible
+/// routing key (hex via [`room_id_hex`]); the secret is the SPAKE2
+/// password and never reaches the signaling server.
+pub fn new_room_secret() -> ([u8; 16], [u8; 16]) {
+    let mut room = [0u8; 16];
+    let mut secret = [0u8; 16];
+    getrandom::fill(&mut room).expect("OS RNG failed while generating WAN room id");
+    getrandom::fill(&mut secret).expect("OS RNG failed while generating WAN pairing secret");
+    (room, secret)
+}
+
+/// Lowercase hex encoding of a room id, as used verbatim in signaling
+/// `create-room`/`join-room`/`relay` messages and printed by shells.
+pub fn room_id_hex(room: &[u8]) -> String {
+    let mut out = String::with_capacity(room.len() * 2);
+    for b in room {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+async fn recv_relay_classified(
+    client: &mut SignalingClient,
+    cancel: &CancelToken,
+    want: u8,
+    what: &str,
+) -> anyhow::Result<Vec<u8>> {
+    loop {
+        let payload = client.recv_relay_payload(cancel).await?;
+        match payload.first().copied() {
+            Some(b) if b == want => return Ok(payload),
+            // Pre-PAKE device-id announcements are not PAKE/confirm
+            // data; the peer id they carry is captured by the client.
+            Some(RELAY_HELLO) => continue,
+            Some(other) => anyhow::bail!(
+                "unexpected relay payload during {what}: first byte 0x{other:02x} (expected 0x{want:02x})"
+            ),
+            None => anyhow::bail!("empty relay payload during {what}"),
+        }
+    }
+}
+
+/// Drive the SPAKE2 + confirmation exchange over signaling relay.
+/// Host is role A, joiner role B; SPAKE2 identities are the device_ids
+/// (host = idA). If the peer device_id was not announced by the room
+/// handshake, it is learned from relay traffic: we first announce our
+/// own id with a `0x00` hello, and the peer's id arrives via its
+/// hello (body/`from`) or the `from` on its PAKE message (which is
+/// then reused as the buffered peer PAKE message).
+async fn run_pake(
+    client: &mut SignalingClient,
+    role: PakeRole,
+    secret: &[u8],
+    own_device_id: &str,
+    cancel: &CancelToken,
+) -> anyhow::Result<PakeKeys> {
+    anyhow::ensure!(!secret.is_empty(), "wan pairing secret is empty");
+    if crate::signaling::wan_debug() {
+        eprintln!(
+            "[wan-debug] run_pake start role={role:?} peer_known={}",
+            client.peer_device_id().is_some()
+        );
+    }
+    fn start(
+        role: PakeRole,
+        secret: &[u8],
+        own_device_id: &str,
+        peer_device_id: &str,
+    ) -> (PakeState, Vec<u8>) {
+        match role {
+            // Host is identity A; joiner is identity B (peer == host).
+            PakeRole::A => {
+                PakeState::start_a(secret, own_device_id.as_bytes(), peer_device_id.as_bytes())
+            }
+            PakeRole::B => {
+                PakeState::start_b(secret, peer_device_id.as_bytes(), own_device_id.as_bytes())
+            }
+        }
+    }
+
+    let mut buffered_peer_pake: Option<Vec<u8>> = None;
+    let (state, own_msg) = match client.peer_device_id() {
+        Some(peer) => {
+            let peer = peer.to_string();
+            start(role, secret, own_device_id, &peer)
+        }
+        None => {
+            // The room handshake disclosed no peer device_id (bare
+            // `room-peer-joined`). Announce ours (`0x00` hello) so the
+            // peer learns it from the relay `from`/hello body, then
+            // wait until the peer's id is known — via its hello, or
+            // via the `from` on its PAKE message (kept as buffered).
+            let mut hello = Vec::with_capacity(1 + own_device_id.len());
+            hello.push(RELAY_HELLO);
+            hello.extend_from_slice(own_device_id.as_bytes());
+            client.send_relay_payload(&hello, cancel).await?;
+            while client.peer_device_id().is_none() {
+                let payload = client.recv_relay_payload(cancel).await?;
+                match payload.first().copied() {
+                    Some(RELAY_HELLO) => {
+                        if let Ok(peer) = std::str::from_utf8(&payload[1..]) {
+                            client.note_peer_device_id(peer);
+                        }
+                    }
+                    Some(RELAY_PAKE) => {
+                        buffered_peer_pake = Some(payload);
+                        break;
+                    }
+                    Some(other) => anyhow::bail!(
+                        "unexpected relay payload during pake exchange: first byte 0x{other:02x}"
+                    ),
+                    None => anyhow::bail!("empty relay payload during pake exchange"),
+                }
+            }
+            let peer = client
+                .peer_device_id()
+                .ok_or_else(|| {
+                    anyhow::anyhow!("peer device_id unknown from signaling (room or relay)")
+                })?
+                .to_string();
+            start(role, secret, own_device_id, &peer)
+        }
+    };
+
+    let mut out = Vec::with_capacity(1 + own_msg.len());
+    out.push(RELAY_PAKE);
+    out.extend_from_slice(&own_msg);
+    client.send_relay_payload(&out, cancel).await?;
+    if crate::signaling::wan_debug() {
+        eprintln!("[wan-debug] run_pake: sent PAKE msg");
+    }
+
+    let peer_payload = match buffered_peer_pake {
+        Some(payload) => payload,
+        None => recv_relay_classified(client, cancel, RELAY_PAKE, "pake exchange").await?,
+    };
+    if crate::signaling::wan_debug() {
+        eprintln!("[wan-debug] run_pake: received peer PAKE msg, finishing");
+    }
+    let keys = state.finish(&peer_payload[1..])?;
+
+    // Both sides send their tag first, then verify the peer's, so
+    // neither waits on the other before speaking.
+    let mut tag_msg = Vec::with_capacity(1 + keys.own_tag.len());
+    tag_msg.push(RELAY_CONFIRM);
+    tag_msg.extend_from_slice(&keys.own_tag);
+    client.send_relay_payload(&tag_msg, cancel).await?;
+    if crate::signaling::wan_debug() {
+        eprintln!("[wan-debug] run_pake: sent confirm tag, awaiting peer tag");
+    }
+
+    let peer_tag_payload =
+        recv_relay_classified(client, cancel, RELAY_CONFIRM, "pake confirmation").await?;
+    verify_peer_tag(&keys, &peer_tag_payload[1..])?;
+    if crate::signaling::wan_debug() {
+        eprintln!("[wan-debug] run_pake: confirmation verified");
+    }
+    Ok(keys)
+}
+
+/// Receive exactly one transfer over WAN: register with signaling,
+/// create the room, complete SPAKE2 pairing as host (role A), then run
+/// the usual mTLS handshake *inside* the AEAD tunnel and serve one
+/// transfer via [`serve_stream`] (`via: "wan"`, peer label
+/// `"wan:<peer device_id>"`). `signaling_url` is the full WS endpoint
+/// (e.g. `ws://127.0.0.1:8787/v1/ws`); `room_id`/`secret` are the raw
+/// 16-byte values from [`new_room_secret`].
+#[allow(clippy::too_many_arguments)]
+pub async fn serve_wan_once(
+    dir: PathBuf,
+    signaling_url: &str,
+    room_id: &[u8],
+    secret: &[u8],
+    identity: &Identity,
+    device_type: &str,
+    alias: &str,
+    cancel: &CancelToken,
+    progress: &Option<ProgressCallback>,
+    prepare: &Option<PrepareCallback>,
+) -> anyhow::Result<()> {
+    tokio::fs::create_dir_all(&dir).await?;
+    let room_hex = room_id_hex(room_id);
+    let mut client =
+        SignalingClient::connect_and_register(signaling_url, identity, alias, device_type, cancel)
+            .await?;
+    client.create_room(&room_hex, cancel).await?;
+    let own_device_id = identity.device_id();
+    let keys = run_pake(&mut client, PakeRole::A, secret, &own_device_id, cancel).await?;
+    let peer_device_id = client.peer_device_id().unwrap_or_default().to_string();
+    let (tunnel, pump) = client.into_tunnel(keys.send_key, keys.recv_key);
+
+    let result = async {
+        let recorder = Arc::new(Mutex::new(None::<String>));
+        let config =
+            server_config(identity, recorder.clone()).context("building TLS server config")?;
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let tls_stream = acceptor
+            .accept(tunnel)
+            .await
+            .context("TLS handshake over WAN tunnel")?;
+        let meta = ConnMeta {
+            peer_label: format!("wan:{peer_device_id}"),
+            sender_fingerprint: recorded_fingerprint(&recorder),
+            via: "wan".to_string(),
+        };
+        serve_stream(Box::pin(tls_stream), meta, dir, cancel, progress, prepare).await
+    }
+    .await;
+    drain_pump(pump).await;
+    result
+}
+
+/// Send files over WAN: register, join the host's room, complete
+/// SPAKE2 pairing as joiner (role B), then the usual mTLS handshake
+/// inside the AEAD tunnel with the host certificate pinned to
+/// `expected_fingerprint`, then [`send_over_stream`]. `signaling_url`
+/// is the full WS endpoint; `room_id`/`secret` are the raw values the
+/// host put in its QR payload.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_files_wan(
+    paths: &[PathBuf],
+    signaling_url: &str,
+    room_id: &[u8],
+    secret: &[u8],
+    identity: &Identity,
+    device_type: &str,
+    alias: &str,
+    expected_fingerprint: &str,
+    chunk_size: u64,
+    cancel: &CancelToken,
+    progress: &Option<ProgressCallback>,
+) -> anyhow::Result<SendStats> {
+    anyhow::ensure!(!paths.is_empty(), "nothing to send");
+    let room_hex = room_id_hex(room_id);
+    let mut client =
+        SignalingClient::connect_and_register(signaling_url, identity, alias, device_type, cancel)
+            .await?;
+    client.join_room(&room_hex, cancel).await?;
+    let own_device_id = identity.device_id();
+    let keys = run_pake(&mut client, PakeRole::B, secret, &own_device_id, cancel).await?;
+    let (tunnel, pump) = client.into_tunnel(keys.send_key, keys.recv_key);
+
+    let result = async {
+        let recorder = Arc::new(Mutex::new(None::<String>));
+        let config = client_config(identity, Some(expected_fingerprint), recorder.clone())
+            .context("building TLS client config")?;
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+        // ServerName is only SNI here; the verifier pins by fingerprint.
+        let server_name = rustls::pki_types::ServerName::try_from("localhost".to_string())
+            .context("invalid tunnel server name")?;
+        let tls_stream = connector
+            .connect(server_name, tunnel)
+            .await
+            .context("TLS handshake over WAN tunnel")?;
+        send_over_stream(
+            Box::pin(tls_stream),
+            identity,
+            paths,
+            chunk_size,
+            cancel,
+            progress,
+            alias,
+            recorder,
+        )
+        .await
+    }
+    .await;
+    drain_pump(pump).await;
+    result
+}
+
+/// Let the signaling pump drain queued relay frames to the WebSocket
+/// (the tunnel is already dropped, so its channel closes after the
+/// queued tail — e.g. the final Ack — is forwarded) before aborting
+/// it as a backstop. Aborting immediately could discard that tail.
+async fn drain_pump(mut pump: tokio::task::JoinHandle<()>) {
+    let drained = tokio::time::timeout(std::time::Duration::from_secs(5), &mut pump).await;
+    if drained.is_err() {
+        pump.abort();
+    }
 }
 
 #[cfg(test)]
@@ -1016,6 +1345,7 @@ mod tests {
             let meta = ConnMeta {
                 peer_label: peer.to_string(),
                 sender_fingerprint: authentic_for_server,
+                via: "lan".to_string(),
             };
             let boxed: BoxedStream = Box::pin(tcp);
             serve_stream(boxed, meta, recv_dir, &recv_token, &None, &prepare).await
@@ -1059,5 +1389,232 @@ mod tests {
             "no partial may be created when rejected at prepare"
         );
         let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    type FakeRooms = Arc<
+        StdMutex<
+            HashMap<
+                String,
+                Vec<(
+                    String,
+                    tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
+                )>,
+            >,
+        >,
+    >;
+
+    /// Minimal in-test signaling server implementing the pinned wire
+    /// contract (challenge/register, create/join room, relay with
+    /// `from`). Returns the full `ws://…/v1/ws` endpoint.
+    async fn fake_signaling_server() -> String {
+        use futures_util::{SinkExt as _, StreamExt as _};
+        use tokio_tungstenite::tungstenite::protocol::Message as WsMessage;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let rooms: FakeRooms = Arc::new(StdMutex::new(HashMap::new()));
+        tokio::spawn(async move {
+            let mut counter = 0u32;
+            while let Ok((tcp, _)) = listener.accept().await {
+                counter += 1;
+                let nonce = format!("test-nonce-{counter}");
+                let rooms = rooms.clone();
+                tokio::spawn(async move {
+                    let ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                    let (mut ws_write, mut ws_read) = ws.split();
+                    let (out_tx, mut out_rx) =
+                        tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+                    tokio::spawn(async move {
+                        while let Some(v) = out_rx.recv().await {
+                            if ws_write.send(WsMessage::text(v.to_string())).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                    let _ = out_tx.send(serde_json::json!({"type":"challenge","nonce":nonce}));
+                    let mut my_device_id = String::new();
+                    while let Some(Ok(msg)) = ws_read.next().await {
+                        let WsMessage::Text(text) = msg else {
+                            continue;
+                        };
+                        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+                            continue;
+                        };
+                        match v["type"].as_str().unwrap_or("") {
+                            "register" => {
+                                my_device_id = v["device_id"].as_str().unwrap_or("").to_string();
+                                let _ = out_tx.send(serde_json::json!({
+                                    "type": "registered", "device_id": my_device_id,
+                                }));
+                            }
+                            "create-room" => {
+                                let room = v["room_id"].as_str().unwrap_or("").to_string();
+                                rooms
+                                    .lock()
+                                    .unwrap()
+                                    .entry(room.clone())
+                                    .or_default()
+                                    .push((my_device_id.clone(), out_tx.clone()));
+                                let _ = out_tx.send(serde_json::json!({
+                                    "type": "room-created", "room_id": room,
+                                }));
+                            }
+                            "join-room" => {
+                                let room = v["room_id"].as_str().unwrap_or("").to_string();
+                                // Bare notification like the real server:
+                                // no peer device_id — clients learn it
+                                // from relay traffic (hello/`from`).
+                                let peer_notifications: Vec<
+                                    tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
+                                > = {
+                                    let mut map = rooms.lock().unwrap();
+                                    let members = map.entry(room.clone()).or_default();
+                                    members.push((my_device_id.clone(), out_tx.clone()));
+                                    if members.len() >= 2 {
+                                        vec![members[0].1.clone(), out_tx.clone()]
+                                    } else {
+                                        Vec::new()
+                                    }
+                                };
+                                for tx in peer_notifications {
+                                    let _ = tx.send(serde_json::json!({
+                                        "type": "room-peer-joined",
+                                        "room_id": room,
+                                    }));
+                                }
+                            }
+                            "relay" => {
+                                let room = v["room_id"].as_str().unwrap_or("").to_string();
+                                let targets: Vec<_> = rooms
+                                    .lock()
+                                    .unwrap()
+                                    .get(&room)
+                                    .map(|members| {
+                                        members
+                                            .iter()
+                                            .filter(|(device_id, _)| *device_id != my_device_id)
+                                            .map(|(_, tx)| tx.clone())
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                for tx in targets {
+                                    let _ = tx.send(serde_json::json!({
+                                        "type": "relay",
+                                        "room_id": room,
+                                        "from": my_device_id,
+                                        "data": v["data"],
+                                    }));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+            }
+        });
+        format!("ws://127.0.0.1:{port}/v1/ws")
+    }
+
+    #[tokio::test]
+    async fn wan_loopback_end_to_end() {
+        let base = std::env::temp_dir().join(format!("et-wan-test-{}", std::process::id()));
+        let src_dir = base.join("src");
+        let recv_dir = base.join("recv");
+        tokio::fs::create_dir_all(&src_dir).await.unwrap();
+        tokio::fs::create_dir_all(&recv_dir).await.unwrap();
+        let data: Vec<u8> = (0..1_000_003u32).map(|i| (i % 251) as u8).collect();
+        let src_file = src_dir.join("wan.bin");
+        tokio::fs::write(&src_file, &data).await.unwrap();
+
+        let url = fake_signaling_server().await;
+        let send_identity = Identity::load_or_create(&base.join("send-id")).unwrap();
+        let recv_identity = Identity::load_or_create(&base.join("recv-id")).unwrap();
+        let recv_fp = recv_identity.fingerprint().to_string();
+        let sender_fp = send_identity.fingerprint().to_string();
+        let (room, secret) = new_room_secret();
+
+        let captured: Arc<StdMutex<Option<(String, String, String)>>> =
+            Arc::new(StdMutex::new(None));
+        let captured2 = captured.clone();
+        let prepare: Option<PrepareCallback> = Some(Arc::new(move |req| {
+            *captured2.lock().unwrap() = Some((
+                req.via.clone(),
+                req.peer.clone(),
+                req.sender_fingerprint.clone(),
+            ));
+            true
+        }));
+        let recv_token = new_cancel_token();
+        let recv_room = room;
+        let recv_secret = secret;
+        let recv_url = url.clone();
+        let recv_task = tokio::spawn(async move {
+            serve_wan_once(
+                recv_dir,
+                &recv_url,
+                &recv_room,
+                &recv_secret,
+                &recv_identity,
+                "desktop",
+                "Receiver",
+                &recv_token,
+                &None,
+                &prepare,
+            )
+            .await
+        });
+        // Let the host register + create the room before the joiner joins.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        let stats = send_files_wan(
+            std::slice::from_ref(&src_file),
+            &url,
+            &room,
+            &secret,
+            &send_identity,
+            "desktop",
+            "Sender",
+            &recv_fp,
+            crate::protocol::CHUNK_SIZE,
+            &new_cancel_token(),
+            &None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(stats.peer_fingerprint, recv_fp);
+        assert_eq!(stats.bytes_sent, data.len() as u64);
+
+        recv_task.await.unwrap().unwrap();
+        let got = tokio::fs::read(base.join("recv").join("wan.bin"))
+            .await
+            .unwrap();
+        assert_eq!(got, data);
+
+        let (via, peer, gate_fp) = captured
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("prepare gate must have run over WAN");
+        assert_eq!(via, "wan");
+        assert!(peer.starts_with("wan:"), "peer label: {peer}");
+        assert_eq!(gate_fp, sender_fp);
+        let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    #[test]
+    fn room_secret_generation_and_hex() {
+        assert_eq!(room_id_hex(&[0xab, 0x0c, 0x00, 0xff]), "ab0c00ff");
+        assert_eq!(room_id_hex(&[]), "");
+        let (room1, secret1) = new_room_secret();
+        let (room2, secret2) = new_room_secret();
+        assert_eq!(room1.len(), 16);
+        assert_eq!(secret1.len(), 16);
+        assert_ne!(room1, room2);
+        assert_ne!(secret1, secret2);
+        assert_ne!(room1, secret1);
+        assert_eq!(room_id_hex(&room1).len(), 32);
+        assert!(room_id_hex(&room1)
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     }
 }

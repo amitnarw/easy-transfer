@@ -2165,6 +2165,11 @@ data class PrepareRequest (
     var `files`: List<PrepareFile>
     , 
     var `totalBytes`: kotlin.ULong
+    , 
+    /**
+     * "lan" or "wan" (P3 Phase 1+).
+     */
+    var `via`: kotlin.String
     
 ){
     
@@ -2187,6 +2192,7 @@ public object FfiConverterTypePrepareRequest: FfiConverterRustBuffer<PrepareRequ
             FfiConverterString.read(buf),
             FfiConverterSequenceTypePrepareFile.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -2196,7 +2202,8 @@ public object FfiConverterTypePrepareRequest: FfiConverterRustBuffer<PrepareRequ
             FfiConverterString.allocationSize(value.`senderFingerprint`) +
             FfiConverterString.allocationSize(value.`transferId`) +
             FfiConverterSequenceTypePrepareFile.allocationSize(value.`files`) +
-            FfiConverterULong.allocationSize(value.`totalBytes`)
+            FfiConverterULong.allocationSize(value.`totalBytes`) +
+            FfiConverterString.allocationSize(value.`via`)
     )
 
     override fun write(value: PrepareRequest, buf: ByteBuffer) {
@@ -2206,6 +2213,7 @@ public object FfiConverterTypePrepareRequest: FfiConverterRustBuffer<PrepareRequ
             FfiConverterString.write(value.`transferId`, buf)
             FfiConverterSequenceTypePrepareFile.write(value.`files`, buf)
             FfiConverterULong.write(value.`totalBytes`, buf)
+            FfiConverterString.write(value.`via`, buf)
     }
 }
 

@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
+pub mod pake;
+
 pub(crate) const ALPN: &[u8] = b"easytransfer/v1";
 const IDENTITY_MAGIC: &[u8; 5] = b"ETID1";
 const IDENTITY_FILE: &str = "identity_v1.bin";
@@ -179,6 +181,7 @@ pub(crate) fn ed25519_pubkey_from_cert(cert_der: &[u8]) -> Option<[u8; 32]> {
 struct IdentityInner {
     fingerprint: String,
     device_id: String,
+    public_key: [u8; 32],
     cert_der: Vec<u8>,
     key_der: Vec<u8>,
 }
@@ -219,6 +222,7 @@ impl Identity {
             inner: Arc::new(IdentityInner {
                 fingerprint,
                 device_id,
+                public_key: *pubkey,
                 cert_der,
                 key_der,
             }),
@@ -333,6 +337,28 @@ impl Identity {
     /// public key. Used for signaling routing.
     pub fn device_id(&self) -> String {
         self.inner.device_id.clone()
+    }
+
+    /// Raw 32-byte Ed25519 public key bytes (the SPKI point, without
+    /// DER framing). Sent as standard base64 in signaling `register`
+    /// messages so the server can verify the registration signature.
+    pub fn public_key_bytes(&self) -> [u8; 32] {
+        self.inner.public_key
+    }
+
+    /// Sign `msg` with this device's Ed25519 key (64-byte signature).
+    /// Used for the signaling register challenge-response; the key is
+    /// re-derived from the stored PKCS#8 private-key DER on each call
+    /// so no long-lived signing-key copy is held in `IdentityInner`.
+    pub(crate) fn sign_message(&self, msg: &[u8]) -> anyhow::Result<[u8; 64]> {
+        use ed25519_dalek::pkcs8::DecodePrivateKey;
+        use ed25519_dalek::Signer as _;
+        let signing = ed25519_dalek::SigningKey::from_pkcs8_der(&self.inner.key_der)
+            .context("decoding identity signing key for signaling signature")?;
+        let sig = signing
+            .try_sign(msg)
+            .map_err(|e| anyhow::anyhow!("signing signaling message failed: {e}"))?;
+        Ok(sig.to_bytes())
     }
 
     /// Certificate DER bytes presented during the TLS handshake.

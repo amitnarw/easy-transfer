@@ -448,6 +448,8 @@ pub struct PrepareRequest {
     pub transfer_id: String,
     pub files: Vec<PrepareFile>,
     pub total_bytes: u64,
+    /// "lan" or "wan" (P3 Phase 1+).
+    pub via: String,
 }
 
 /// Foreign-implemented receive-confirmation handler. Called (blocking, on
@@ -474,6 +476,7 @@ pub fn start_serve_once_gated(
             sender_fingerprint,
             transfer_id,
             files,
+            via,
         } = req;
         let total_bytes: u64 = files.iter().map(|f| f.size).sum();
         handler.on_prepare(PrepareRequest {
@@ -489,6 +492,7 @@ pub fn start_serve_once_gated(
                 })
                 .collect(),
             total_bytes,
+            via,
         })
     }));
     spawn_handle(
