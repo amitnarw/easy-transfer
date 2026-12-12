@@ -158,9 +158,14 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     agents): spike-first iroh behind the stream trait (inner mTLS for
     the spike, same Ed25519 seed), gated on Android tls-ring build +
     PC<->PC prototype + phone-mobile >=10-trial path/CPU logging
-    (PC has global IPv6; phone mobile IPv6 probe first). Raw quinn =
+    (PC has global IPv6; phone mobile IPv6 probe first). Spike gates
+    1-2 PASSED 2026-12-12 (`experiments/iroh-spike`): PC<->PC 512 MB
+    @ 87 MB/s hash-identical, direct path selected 0.2 s after relay
+    start; Android arm64 tls-ring build clean, aws-lc absent (stripped
+    spike binary 10.1 MB incl. tokio vs current .so 5.2 MB). Raw quinn =
     ceiling benchmark only; WebRTC+TURN = preserved fallback and
-    P4-forced for browser. Phase 4 VPS completes the 5G gate.
+    P4-forced for browser. Next: engine integration spike, then phone
+    LAN + mobile trials; Phase 4 (free hosting TBD) completes the gate.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

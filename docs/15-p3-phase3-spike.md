@@ -1,6 +1,7 @@
 # 15 — P3 Phase 3 direct-transport spike synthesis (2026-12-12)
 
-Status: **spike synthesized; decision = spike-first `iroh`, gated.** Three
+Status: **spike synthesized; decision = spike-first `iroh`, gated.
+Gates 1-2 passed 2026-12-12 (execution log at end).** Three
 parallel research agents (QUIC/iroh, WebRTC/TURN, codebase integration
 survey) reported 2026-12-12, plus main-agent Phase 0 checks. Each agent
 scored only its assigned option, so the cross-option decision below is the
@@ -156,3 +157,40 @@ SDP-MITM negative T14) stands as the fallback's measurement plan.
   long transfers direct↔relay; resume tolerates, logs must show it.
 - `rustls 0.23.48` deprecates `ring` (PQ kex); iroh 1.7 `tls-ring-ml-kem`
   is the pure-Rust upgrade path later — separate deliberate step, not spike.
+
+## Spike execution log (2026-12-12, main agent)
+
+Standalone crate `experiments/iroh-spike/` (own workspace; iroh `=1.7.0`,
+`default-features=false, features=["tls-ring"]`; two processes, distinct
+`SecretKey::from_bytes` seeds — the same call the identity bridge will use;
+`presets::N0`, raw stream copy, path-event logging, no engine framing).
+
+| Trial | Payload | Send | Receive | Hash | Selected path |
+|---|---|---|---|---|---|
+| A (seeds 7/9) | 64 MiB | 98.5 MB/s (0.68 s) | 112.8 MB/s | SHA-256 match (`03D1082D…`) | Relay `aps1-1` handshake (~25 KB), then **direct IPv6** at 0.2 s carried 68,709,431 wire bytes |
+| B (seeds 11/13) | 512 MiB | 87.4 MB/s (6.14 s) | 88.7 MB/s | SHA-256 match (`5CBD067C…`) | Relay start, **direct LAN IPv4** `192.168.29.103` selected at 0.2 s |
+
+Discovery by `EndpointId` alone (no relay URL/direct addresses passed by the
+sender) connected 0.5 s after `online()` in both trials.
+
+Android gate: `cargo ndk -t arm64-v8a check` PASS; `--release` build PASS
+(3m07s); `cargo tree -i aws-lc-sys` = absent for host *and*
+`aarch64-linux-android`; stripped spike binary 10,564,800 bytes vs current
+`libuniffi_transfer_ffi.so` 5,485,176 bytes — the spike total includes tokio
+(already linked by the engine), so the iroh increment is <10 MB (exact delta
+measured at integration build). PC reflexive addresses observed by the relay
+include public IPv4 `49.43.145.219` and global IPv6 — supersedes the earlier
+inconclusive v4 echo; home v4 is public or endpoint-independent-mapped.
+
+API notes for integration (1.7.0, verified by compiling): `accept()` yields a
+synchronous `Result<Accepting>`; `Connection::close` is synchronous;
+`accept_bi`/`open_bi` return `(SendStream, RecvStream)` implementing tokio
+`AsyncWrite`/`AsyncRead`. Android runtime note (docs.rs `Endpoint`): the
+default `DnsResolver` reads system DNS via JNI and needs a JVM context
+published to `ndk_context` (`iroh::dns::install_android_jni_context`), else
+it falls back via panic unwinding to fallback nameservers — integration must
+install the JNI context from the Android host (our release profile keeps
+panic=unwind, but on-device verification is still required).
+
+Gates 1-2 PASS. Next: engine integration spike (Step 3), then phone LAN
+trials, then mobile probes/trials (gates 3-5).

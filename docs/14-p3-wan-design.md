@@ -31,7 +31,10 @@ presets::N0 trials) behind the trait, gated on Android build + PC↔PC +
 phone-mobile ≥10-trial path logging (PC already has global IPv6 —
 phone mobile IPv6 probe is decision-critical); raw quinn = benchmark
 only; WebRTC+TURN preserved fallback and forced for P4 browser. Phase 4
-not started. Synthesized
+not started. Spike gates 1-2 passed 2026-12-12 (PC<->PC 512 MB @ 87 MB/s
+hash-identical via direct path after 0.2 s relay start; Android arm64
+tls-ring build clean, aws-lc absent — `docs/15` execution log). Next:
+engine integration, then phone LAN + mobile trials. Synthesized
 from three parallel read-only spike reports (transport/NAT, pairing/crypto,
 signaling/engine) grounded in the current code and `docs/04`, `docs/06`,
 `docs/protocol.md`, `docs/13`. Where the spikes disagreed, the adopted

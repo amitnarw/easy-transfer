@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "iroh-spike"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "P3 Phase 3 spike: raw iroh (tls-ring) bulk transfer + path logging. Not product code; see docs/15-p3-phase3-spike.md."
+
+[dependencies]
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"] }
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+futures-util = "0.3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
