@@ -9,7 +9,6 @@ import "./App.css";
 // contract implemented by the Rust engine (transfer-core).
 
 const ALIAS_KEY = "easy-transfer.alias";
-const FINGERPRINT_KEY = "easy-transfer.fingerprint";
 const LOG_CAP = 200;
 
 interface TransferProgress {
@@ -55,33 +54,11 @@ interface PeerFound {
   via: string;
 }
 
-function generateFingerprint(): string {
-  const cryptoObj = globalThis.crypto as Crypto | undefined;
-  if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
-    return cryptoObj.randomUUID();
-  }
-  const bytes = new Uint8Array(16);
-  cryptoObj?.getRandomValues?.(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 function loadInitialAlias(): string {
   try {
     return localStorage.getItem(ALIAS_KEY) || "desktop";
   } catch {
     return "desktop";
-  }
-}
-
-function loadInitialFingerprint(): string {
-  try {
-    const existing = localStorage.getItem(FINGERPRINT_KEY);
-    if (existing) return existing;
-    const generated = generateFingerprint();
-    localStorage.setItem(FINGERPRINT_KEY, generated);
-    return generated;
-  } catch {
-    return generateFingerprint();
   }
 }
 
@@ -126,9 +103,10 @@ function peerKey(p: PeerFound): string {
 export default function App() {
   const [version, setVersion] = useState<string>("…");
   const [alias, setAlias] = useState<string>(loadInitialAlias);
-  const [fingerprint, setFingerprint] = useState<string>(loadInitialFingerprint);
+  const [fingerprint, setFingerprint] = useState<string>("…");
 
   const [peer, setPeer] = useState<string>("");
+  const [expectedFp, setExpectedFp] = useState<string | null>(null);
   const [files, setFiles] = useState<string[]>([]);
   const [sendId, setSendId] = useState<string | null>(null);
   const [progressById, setProgressById] = useState<Record<string, TransferProgress>>({});
@@ -175,6 +153,16 @@ export default function App() {
         if (!disposed) {
           setVersion("unavailable");
           appendLogRef.current(`engine_version failed: ${errText(e)}`);
+        }
+      });
+
+    invoke<string>("device_fingerprint")
+      .then((fp) => {
+        if (!disposed) setFingerprint(fp);
+      })
+      .catch((e: unknown) => {
+        if (!disposed) {
+          appendLogRef.current(`device_fingerprint failed: ${errText(e)}`);
         }
       });
 
@@ -275,19 +263,6 @@ export default function App() {
     }
   };
 
-  const handleFingerprintChange = (value: string) => {
-    setFingerprint(value);
-    try {
-      localStorage.setItem(FINGERPRINT_KEY, value);
-    } catch {
-      // storage unavailable; keep in-memory value
-    }
-  };
-
-  const regenerateFingerprint = () => {
-    handleFingerprintChange(generateFingerprint());
-  };
-
   const fail = (what: string, e: unknown) => {
     const msg = `${what}: ${errText(e)}`;
     setStatus(msg);
@@ -336,7 +311,7 @@ export default function App() {
         peer: target,
         files: [...files],
         alias,
-        fingerprint,
+        expectedFingerprint: expectedFp,
       });
       setSendId(id);
       sendIdRef.current = id;
@@ -388,7 +363,6 @@ export default function App() {
         dir,
         port,
         alias,
-        fingerprint,
       });
       let parsed: Partial<ServeStarted> = {};
       try {
@@ -424,7 +398,7 @@ export default function App() {
     if (discoveryId !== null) return;
     clearStatus();
     try {
-      const id = await invoke<string>("start_discovery", { alias, fingerprint });
+      const id = await invoke<string>("start_discovery", { alias });
       setDiscoveryId(id);
       appendLog(`Discovery started (${id})`);
     } catch (e) {
@@ -449,7 +423,7 @@ export default function App() {
     clearStatus();
     setSweeping(true);
     try {
-      const count = await invoke<number>("sweep_now", { fingerprint });
+      const count = await invoke<number>("sweep_now", {});
       appendLog(`sweep found ${count} peer(s)`);
     } catch (e) {
       fail("sweep_now failed", e);
@@ -461,6 +435,8 @@ export default function App() {
   const selectPeer = (found: PeerFound) => {
     clearStatus();
     setPeer(`${found.ip}:${found.port}`);
+    const fp = typeof found.fingerprint === "string" ? found.fingerprint.trim() : "";
+    setExpectedFp(fp.length > 0 ? fp : null);
     appendLog(`peer selected: ${found.alias} at ${found.ip}:${found.port}`);
   };
 
@@ -540,15 +516,9 @@ export default function App() {
         </div>
         <div className="row">
           <label htmlFor="fingerprint">Fingerprint</label>
-          <input
-            id="fingerprint"
-            type="text"
-            value={fingerprint}
-            onChange={(e) => handleFingerprintChange(e.target.value)}
-          />
-          <button type="button" onClick={regenerateFingerprint}>
-            New
-          </button>
+          <span id="fingerprint" className="fingerprint-text" title={fingerprint}>
+            {fingerprint}
+          </span>
         </div>
       </section>
 
@@ -608,7 +578,10 @@ export default function App() {
             type="text"
             value={peer}
             placeholder="192.168.1.10:53317"
-            onChange={(e) => setPeer(e.target.value)}
+            onChange={(e) => {
+              setPeer(e.target.value);
+              setExpectedFp(null);
+            }}
           />
         </div>
 

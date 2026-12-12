@@ -3,6 +3,8 @@ package dev.easytransfer
 import android.content.Context
 import dev.easytransfer.ffi.PrepareHandler
 import dev.easytransfer.ffi.PrepareRequest
+import dev.easytransfer.ffi.trustAdd
+import dev.easytransfer.ffi.trustIsTrusted
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -11,11 +13,13 @@ import java.util.concurrent.TimeUnit
  * Bridge between the Rust engine's blocking prepare callback (invoked on
  * the receive thread) and the UI/notification prompt.
  *
- * Flow: engine presents a [PrepareRequest] → if its fingerprint is in the
- * persisted trust store, accept immediately; otherwise publish [pending],
- * block the receive thread on a latch (up to [TIMEOUT_SEC], then reject).
+ * Flow: engine presents a [PrepareRequest] (its senderFingerprint is now
+ * the TLS-authenticated cert fingerprint) → if it is in the engine trust
+ * store, accept immediately; otherwise publish [pending], block the
+ * receive thread on a latch (up to [TIMEOUT_SEC], then reject).
  * The Activity dialog or the service notification actions call [answer].
- * Accepting with "remember" stores the fingerprint as trusted.
+ * Accepting with "remember" records the fingerprint as trusted in the
+ * engine trust store.
  */
 object PreparePromptBridge : PrepareHandler {
 
@@ -32,19 +36,16 @@ object PreparePromptBridge : PrepareHandler {
     val pending = MutableStateFlow<Pending?>(null)
 
     private const val TIMEOUT_SEC = 120L
-    private const val KEY_TRUSTED = "trusted_fingerprints"
 
-    @Volatile
-    private var appContext: Context? = null
-
+    @Suppress("UNUSED_PARAMETER")
     fun init(context: Context) {
-        appContext = context.applicationContext
+        // No-op retained for the existing call site: identity/trust now
+        // live in the engine (TransferService calls initIdentity first).
     }
 
     override fun onPrepare(request: PrepareRequest): Boolean {
-        val ctx = appContext
         val fp = request.senderFingerprint
-        if (fp.isNotBlank() && ctx != null && isTrusted(ctx, fp)) {
+        if (fp.isNotBlank() && isTrusted(fp)) {
             return true
         }
         val prompt = Pending(request)
@@ -52,8 +53,8 @@ object PreparePromptBridge : PrepareHandler {
         val completed = prompt.latch.await(TIMEOUT_SEC, TimeUnit.SECONDS)
         pending.value = null
         val accepted = completed && prompt.answer
-        if (accepted && prompt.remember && fp.isNotBlank() && ctx != null) {
-            trust(ctx, fp)
+        if (accepted && prompt.remember && fp.isNotBlank()) {
+            trust(fp, request.senderAlias)
         }
         return accepted
     }
@@ -65,16 +66,10 @@ object PreparePromptBridge : PrepareHandler {
         prompt.latch.countDown()
     }
 
-    private fun prefs(ctx: Context) =
-        ctx.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
+    private fun isTrusted(fingerprint: String): Boolean =
+        runCatching { trustIsTrusted(fingerprint) }.getOrDefault(false)
 
-    private fun isTrusted(ctx: Context, fingerprint: String): Boolean =
-        prefs(ctx).getStringSet(KEY_TRUSTED, null)?.contains(fingerprint) == true
-
-    private fun trust(ctx: Context, fingerprint: String) {
-        val set = prefs(ctx).getStringSet(KEY_TRUSTED, null)?.toMutableSet() ?: mutableSetOf()
-        if (set.add(fingerprint)) {
-            prefs(ctx).edit().putStringSet(KEY_TRUSTED, set).apply()
-        }
+    private fun trust(fingerprint: String, alias: String) {
+        runCatching { trustAdd(fingerprint, alias, "prompt") }
     }
 }

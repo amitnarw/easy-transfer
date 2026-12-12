@@ -755,9 +755,15 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_device_fingerprint(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_device_id(
+    ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_engine_version(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_hash_file(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_init_identity(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_send_files(
     ): Int
@@ -774,6 +780,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once_gated(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_sweep_peers(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_trust_add(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_trust_is_trusted(
+    ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_trust_list(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_method_discoveryhandle_is_running(
     ): Int
@@ -837,25 +849,37 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_init_callback_vtable_preparehandler(`vtable`: UniffiVTableCallbackInterfacePrepareHandler,
     ): Unit
+    external fun uniffi_uniffi_transfer_ffi_fn_func_device_fingerprint(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_uniffi_transfer_ffi_fn_func_device_id(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_engine_version(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_hash_file(`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_uniffi_transfer_ffi_fn_func_init_identity(`dataDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_uniffi_transfer_ffi_fn_func_send_files(`paths`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_serve(`dir`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_uniffi_transfer_ffi_fn_func_serve_once(`dir`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_uniffi_transfer_ffi_fn_func_start_discovery(`alias`: RustBuffer.ByValue,`fingerprint`: RustBuffer.ByValue,`deviceType`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_uniffi_transfer_ffi_fn_func_start_discovery(`alias`: RustBuffer.ByValue,`deviceType`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_uniffi_transfer_ffi_fn_func_start_send(`paths`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,`senderAlias`: RustBuffer.ByValue,`senderFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_uniffi_transfer_ffi_fn_func_start_send(`paths`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,`senderAlias`: RustBuffer.ByValue,`expectedFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_once(`dir`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_start_serve_once_gated(`dir`: RustBuffer.ByValue,`port`: Short,`handler`: Long,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_uniffi_transfer_ffi_fn_func_sweep_peers(`ownFingerprint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_uniffi_transfer_ffi_fn_func_sweep_peers(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_uniffi_transfer_ffi_fn_func_trust_add(`fp`: RustBuffer.ByValue,`alias`: RustBuffer.ByValue,`source`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_uniffi_transfer_ffi_fn_func_trust_is_trusted(`fp`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_uniffi_transfer_ffi_fn_func_trust_list(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_uniffi_transfer_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -976,10 +1000,19 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_device_fingerprint() and 0xFFFF) != 33670) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_device_id() and 0xFFFF) != 65340) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_engine_version() and 0xFFFF) != 39289) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_hash_file() and 0xFFFF) != 10929) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_init_identity() and 0xFFFF) != 23860) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_send_files() and 0xFFFF) != 57369) {
@@ -991,10 +1024,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_serve_once() and 0xFFFF) != 28686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_discovery() and 0xFFFF) != 61225) {
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_discovery() and 0xFFFF) != 30191) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send() and 0xFFFF) != 15193) {
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_send() and 0xFFFF) != 12764) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once() and 0xFFFF) != 46198) {
@@ -1003,7 +1036,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_start_serve_once_gated() and 0xFFFF) != 36381) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_sweep_peers() and 0xFFFF) != 6532) {
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_sweep_peers() and 0xFFFF) != 62867) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_trust_add() and 0xFFFF) != 14520) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_trust_is_trusted() and 0xFFFF) != 18851) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_trust_list() and 0xFFFF) != 57559) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_method_discoveryhandle_is_running() and 0xFFFF) != 15037) {
@@ -1288,6 +1330,29 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 
     override fun write(value: ULong, buf: ByteBuffer) {
         buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterLong: FfiConverter<Long, Long> {
+    override fun lift(value: Long): Long {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Long {
+        return buf.getLong()
+    }
+
+    override fun lower(value: Long): Long {
+        return value
+    }
+
+    override fun allocationSize(value: Long) = 8UL
+
+    override fun write(value: Long, buf: ByteBuffer) {
+        buf.putLong(value)
     }
 }
 
@@ -2234,6 +2299,8 @@ data class TransferStats (
     var `chunksSent`: kotlin.ULong
     , 
     var `chunksSkippedResume`: kotlin.ULong
+    , 
+    var `peerFingerprint`: kotlin.String
     
 ){
     
@@ -2254,6 +2321,7 @@ public object FfiConverterTypeTransferStats: FfiConverterRustBuffer<TransferStat
             FfiConverterULong.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -2261,7 +2329,8 @@ public object FfiConverterTypeTransferStats: FfiConverterRustBuffer<TransferStat
             FfiConverterUInt.allocationSize(value.`files`) +
             FfiConverterULong.allocationSize(value.`bytesSent`) +
             FfiConverterULong.allocationSize(value.`chunksSent`) +
-            FfiConverterULong.allocationSize(value.`chunksSkippedResume`)
+            FfiConverterULong.allocationSize(value.`chunksSkippedResume`) +
+            FfiConverterString.allocationSize(value.`peerFingerprint`)
     )
 
     override fun write(value: TransferStats, buf: ByteBuffer) {
@@ -2269,6 +2338,58 @@ public object FfiConverterTypeTransferStats: FfiConverterRustBuffer<TransferStat
             FfiConverterULong.write(value.`bytesSent`, buf)
             FfiConverterULong.write(value.`chunksSent`, buf)
             FfiConverterULong.write(value.`chunksSkippedResume`, buf)
+            FfiConverterString.write(value.`peerFingerprint`, buf)
+    }
+}
+
+
+
+/**
+ * One trusted peer, mirrored to Kotlin as a plain record.
+ */
+data class TrustedRecord (
+    var `fingerprint`: kotlin.String
+    , 
+    var `alias`: kotlin.String
+    , 
+    var `firstSeen`: kotlin.Long
+    , 
+    var `source`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTrustedRecord: FfiConverterRustBuffer<TrustedRecord> {
+    override fun read(buf: ByteBuffer): TrustedRecord {
+        return TrustedRecord(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TrustedRecord) = (
+            FfiConverterString.allocationSize(value.`fingerprint`) +
+            FfiConverterString.allocationSize(value.`alias`) +
+            FfiConverterLong.allocationSize(value.`firstSeen`) +
+            FfiConverterString.allocationSize(value.`source`)
+    )
+
+    override fun write(value: TrustedRecord, buf: ByteBuffer) {
+            FfiConverterString.write(value.`fingerprint`, buf)
+            FfiConverterString.write(value.`alias`, buf)
+            FfiConverterLong.write(value.`firstSeen`, buf)
+            FfiConverterString.write(value.`source`, buf)
     }
 }
 
@@ -2410,6 +2531,38 @@ public object FfiConverterTypePrepareHandler: FfiConverterCallbackInterface<Prep
 /**
  * @suppress
  */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -2487,6 +2640,60 @@ public object FfiConverterSequenceTypePrepareFile: FfiConverterRustBuffer<List<P
         }
     }
 }
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTrustedRecord: FfiConverterRustBuffer<List<TrustedRecord>> {
+    override fun read(buf: ByteBuffer): List<TrustedRecord> {
+        val len = buf.getInt()
+        return List<TrustedRecord>(len) {
+            FfiConverterTypeTrustedRecord.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TrustedRecord>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTrustedRecord.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TrustedRecord>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTrustedRecord.write(it, buf)
+        }
+    }
+}
+        /**
+         * Our TLS certificate fingerprint (hex), or "" if uninitialized.
+         */ fun `deviceFingerprint`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_device_fingerprint(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Our stable device id, or "" if uninitialized.
+         */ fun `deviceId`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_device_id(
+    
+        _status)
+}
+    )
+    }
+    
+
         /**
          * Engine version string (shown in diagnostics/about).
          */ fun `engineVersion`(): kotlin.String {
@@ -2513,6 +2720,24 @@ public object FfiConverterSequenceTypePrepareFile: FfiConverterRustBuffer<List<P
 }
     )
     }
+    
+
+        /**
+         * Load (or create) this device's identity and trust store from
+         * `data_dir`. Idempotent: a second call is a no-op returning `Ok(())`.
+         * Must be called before any send/serve/discovery operation.
+         * Errors use [`FfiError`] (not `String`): uniffi-bindgen 0.33 panics
+         * on `Result<_, String>` ("unknown throw type").
+         */
+    @Throws(FfiException::class) fun `initIdentity`(`dataDir`: kotlin.String)
+        = 
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_init_identity(
+    
+        
+        FfiConverterString.lower(`dataDir`),_status)
+}
+    
     
 
         /**
@@ -2568,15 +2793,15 @@ public object FfiConverterSequenceTypePrepareFile: FfiConverterRustBuffer<List<P
          * Start announcing ourselves as (`alias`, `device_type`) and listening
          * for peers via multicast + mDNS browse (both feed [`DiscoveryHandle::peers`],
          * deduped). Also registers ourselves on mDNS for the handle's lifetime.
-         * `fingerprint` is our stable device id (self-filter key).
-         */ fun `startDiscovery`(`alias`: kotlin.String, `fingerprint`: kotlin.String, `deviceType`: kotlin.String): DiscoveryHandle {
+         * Our fingerprint (self-filter key) comes from the global identity
+         * set by [`init_identity`] (empty if uninitialized).
+         */ fun `startDiscovery`(`alias`: kotlin.String, `deviceType`: kotlin.String): DiscoveryHandle {
             return FfiConverterTypeDiscoveryHandle.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_start_discovery(
     
         
         FfiConverterString.lower(`alias`),
-        FfiConverterString.lower(`fingerprint`),
         FfiConverterString.lower(`deviceType`),_status)
 }
     )
@@ -2585,9 +2810,11 @@ public object FfiConverterSequenceTypePrepareFile: FfiConverterRustBuffer<List<P
 
         /**
          * Start a send on a background thread; poll the returned handle.
-         * `sender_alias`/`sender_fingerprint` identify us to the receiver's
-         * confirmation prompt / trust store.
-         */ fun `startSend`(`paths`: List<kotlin.String>, `peer`: kotlin.String, `senderAlias`: kotlin.String, `senderFingerprint`: kotlin.String): TransferHandle {
+         * Our identity comes from the global [`init_identity`] state;
+         * `sender_alias` identifies us to the receiver's confirmation prompt.
+         * `expected_fingerprint` pins the peer's TLS certificate fingerprint:
+         * `None` is TOFU (accept any), `Some(fp)` rejects any other peer.
+         */ fun `startSend`(`paths`: List<kotlin.String>, `peer`: kotlin.String, `senderAlias`: kotlin.String, `expectedFingerprint`: kotlin.String?): TransferHandle {
             return FfiConverterTypeTransferHandle.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_start_send(
@@ -2596,7 +2823,7 @@ public object FfiConverterSequenceTypePrepareFile: FfiConverterRustBuffer<List<P
         FfiConverterSequenceString.lower(`paths`),
         FfiConverterString.lower(`peer`),
         FfiConverterString.lower(`senderAlias`),
-        FfiConverterString.lower(`senderFingerprint`),_status)
+        FfiConverterOptionalString.lower(`expectedFingerprint`),_status)
 }
     )
     }
@@ -2638,13 +2865,55 @@ public object FfiConverterSequenceTypePrepareFile: FfiConverterRustBuffer<List<P
          * One-shot subnet sweep (~1 s): probe every host on the local /24 and
          * return peers that answered (excluding our own fingerprint).
          * Blocking — call from a background thread.
-         */ fun `sweepPeers`(`ownFingerprint`: kotlin.String): List<PeerRecord> {
+         */ fun `sweepPeers`(): List<PeerRecord> {
             return FfiConverterSequenceTypePeerRecord.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_sweep_peers(
     
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Add `fp` to the trust store and persist it.
+         */
+    @Throws(FfiException::class) fun `trustAdd`(`fp`: kotlin.String, `alias`: kotlin.String, `source`: kotlin.String)
+        = 
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_trust_add(
+    
         
-        FfiConverterString.lower(`ownFingerprint`),_status)
+        FfiConverterString.lower(`fp`),
+        FfiConverterString.lower(`alias`),
+        FfiConverterString.lower(`source`),_status)
+}
+    
+    
+
+        /**
+         * Whether `fp` is in the trust store (false if uninitialized).
+         */ fun `trustIsTrusted`(`fp`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_trust_is_trusted(
+    
+        
+        FfiConverterString.lower(`fp`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * List all trusted peers (empty if uninitialized).
+         */ fun `trustList`(): List<TrustedRecord> {
+            return FfiConverterSequenceTypeTrustedRecord.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_trust_list(
+    
+        _status)
 }
     )
     }

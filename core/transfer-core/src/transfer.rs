@@ -1,11 +1,13 @@
-//! LAN transfer engine (P0 own-mode framing over TCP).
+//! LAN transfer engine (own-mode framing, P3 Phase 0: mTLS over TCP).
 //!
 //! Flow: manifest → bitmap reply → missing chunks only → finish+verify.
-//! TLS 1.3, mDNS, LocalSend-v2 compat and QUIC/WebRTC transports slot in
-//! behind this same manifest/bitmap logic in P1–P3 (docs/protocol.md).
-//! P0 deliberately uses plain TCP so the resume+speed gate is measurable
-//! without platform plumbing.
+//! The manifest/bitmap logic lives in [`serve_stream`], decoupled from
+//! the concrete transport: LAN TCP is wrapped in TLS 1.3 mTLS with
+//! fingerprint pinning (see `crate::crypto`), and later WAN transports
+//! slot in behind the same `BoxedStream` + `ConnMeta` boundary
+//! (docs/14-p3-wan-design.md D3/D9). There is no plain-TCP fallback.
 
+use crate::crypto::{client_config, server_config, sha256_hex, Identity};
 use crate::protocol::{
     chunk_count, chunk_len, Ack, ChunkHeader, FileEntry, Manifest, PrepareResponse,
 };
@@ -15,7 +17,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 const FINISH_ID: &str = "__FINISH__";
@@ -90,6 +92,30 @@ pub struct PrepareRequest {
 /// Called on the receiver thread; embedders typically show UI and wait
 /// (with a timeout that defaults to reject). `None` = auto-accept (CLI).
 pub type PrepareCallback = Arc<dyn Fn(PrepareRequest) -> bool + Send + Sync + 'static>;
+
+// ---------- transport abstraction (embedder / WAN API) ----------
+
+/// Any async byte stream the framing can run over: plain TCP in tests,
+/// `tokio-rustls` TLS streams on the LAN path, and (later) WAN tunnel
+/// streams. Blanket-implemented for every `AsyncRead + AsyncWrite +
+/// Unpin` stream.
+pub trait IoStream: AsyncRead + AsyncWrite + Unpin {}
+
+impl<T> IoStream for T where T: AsyncRead + AsyncWrite + Unpin {}
+
+/// A type-erased, owned stream handed to [`serve_stream`].
+pub type BoxedStream = std::pin::Pin<Box<dyn IoStream + Send>>;
+
+/// Per-connection metadata supplied by the transport layer, i.e.
+/// established *before* any manifest bytes are read.
+/// `sender_fingerprint` is the handshake-authenticated peer
+/// fingerprint (empty only on non-TLS/test streams); the prepare gate
+/// trusts this value, never the manifest's unauthenticated copy.
+#[derive(Debug, Clone, Default)]
+pub struct ConnMeta {
+    pub peer_label: String,
+    pub sender_fingerprint: String,
+}
 
 // ---------- framing helpers ----------
 
@@ -173,8 +199,13 @@ struct Partial {
     bitmap: Bitmap,
 }
 
-async fn handle_conn(
-    mut stream: TcpStream,
+/// Run one transfer over an already-established stream. The manifest
+/// is read from `stream`; the prepare gate is fed the *authenticated*
+/// fingerprint/label from `meta` (transport-supplied), not the
+/// manifest's unauthenticated copies.
+pub async fn serve_stream(
+    mut stream: BoxedStream,
+    meta: ConnMeta,
     dir: PathBuf,
     cancel: &CancelToken,
     progress: &Option<ProgressCallback>,
@@ -190,12 +221,12 @@ async fn handle_conn(
     check_cancelled(cancel)?;
     let accepted = match prepare {
         Some(cb) => cb(PrepareRequest {
-            peer: stream
-                .peer_addr()
-                .map(|a| a.to_string())
-                .unwrap_or_default(),
+            peer: meta.peer_label.clone(),
+            // Authenticated fingerprint from the TLS handshake
+            // (transport-supplied), NOT the manifest's copy, which a
+            // sender can spoof freely.
+            sender_fingerprint: meta.sender_fingerprint.clone(),
             sender_alias: manifest.sender_alias.clone(),
-            sender_fingerprint: manifest.sender_fingerprint.clone(),
             transfer_id: manifest.transfer_id.clone(),
             files: manifest
                 .files
@@ -246,15 +277,22 @@ async fn handle_conn(
 
         let n = chunk_count(entry.size, manifest.chunk_size);
         let bitmap = if bitmap_path.exists() && partial_path.exists() {
-            // Resume: trust sidecar for this transferId spike. P1 binds
-            // bitmap validity to transferId + size + chunk hashes.
-            Bitmap::load(&bitmap_path, n).unwrap_or_else(|_| Bitmap::new(n))
+            // Resume only with a sidecar bound to this exact transfer
+            // + file (transfer_id, size, chunk hashes); mismatched or
+            // old-format sidecars are discarded by Bitmap::load.
+            Bitmap::load(
+                &bitmap_path,
+                &manifest.transfer_id,
+                entry.size,
+                &entry.chunk_hashes,
+            )
+            .0
         } else {
-            Bitmap::new(n)
+            Bitmap::new_bound(n, &manifest.transfer_id, entry.size, &entry.chunk_hashes)
         };
         // Preallocate partial file to full size.
         if !partial_path.exists() {
-            tokio::fs::write(&partial_path, b"") .await?;
+            tokio::fs::write(&partial_path, b"").await?;
         }
         let f = tokio::fs::OpenOptions::new()
             .write(true)
@@ -282,7 +320,7 @@ async fn handle_conn(
     }
 
     let resp = PrepareResponse {
-        session_id: "p0-session".into(),
+        session_id: manifest.transfer_id.clone(),
         bitmaps,
         accept: true,
     };
@@ -380,61 +418,15 @@ async fn handle_conn(
     Ok(())
 }
 
-/// Run the receiver loop until killed. Ctrl-C / kill is safe: partials
-/// and bitmaps persist for the next `serve` + `send` resume.
-pub async fn serve(dir: PathBuf, port: u16) -> anyhow::Result<()> {
-    serve_with(dir, port, &new_cancel_token(), &None, &None).await
-}
-
-/// [`serve`] with progress reporting, cooperative cancellation, and an
-/// optional receive-confirmation callback (`None` = auto-accept).
-#[allow(clippy::too_many_arguments)]
-pub async fn serve_with(
-    dir: PathBuf,
-    port: u16,
+/// Accept one TCP connection and drive the TLS 1.3 mTLS handshake
+/// (client certificate mandatory). Returns the boxed TLS stream plus
+/// metadata whose `sender_fingerprint` is the fingerprint the client
+/// authenticated with during the handshake.
+async fn accept_tls(
+    listener: &TcpListener,
+    identity: &Identity,
     cancel: &CancelToken,
-    progress: &Option<ProgressCallback>,
-    prepare: &Option<PrepareCallback>,
-) -> anyhow::Result<()> {
-    tokio::fs::create_dir_all(&dir).await?;
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
-    eprintln!("[easy-transfer] listening on 0.0.0.0:{port}  save-dir={}", dir.display());
-    loop {
-        let (stream, peer) = listener.accept().await?;
-        eprintln!("[easy-transfer] connection from {peer}");
-        let d = dir.clone();
-        let c = cancel.clone();
-        let p = progress.clone();
-        let prep = prepare.clone();
-        tokio::spawn(async move {
-            match handle_conn(stream, d, &c, &p, &prep).await {
-                Ok(()) => eprintln!("[easy-transfer] transfer complete"),
-                Err(e) => eprintln!("[easy-transfer] transfer interrupted: {e:#} (resume by re-running send)"),
-            }
-        });
-    }
-}
-
-/// Like [`serve`], but handle exactly one connection, then return.
-/// Lets embedders (Android foreground service) loop themselves and
-/// react after each completed/interrupted transfer (save-to-SAF, notify).
-pub async fn serve_once(dir: PathBuf, port: u16) -> anyhow::Result<()> {
-    serve_once_with(dir, port, &new_cancel_token(), &None, &None).await
-}
-
-/// [`serve_once`] with progress reporting, cooperative cancellation, and
-/// an optional receive-confirmation callback (`None` = auto-accept).
-#[allow(clippy::too_many_arguments)]
-pub async fn serve_once_with(
-    dir: PathBuf,
-    port: u16,
-    cancel: &CancelToken,
-    progress: &Option<ProgressCallback>,
-    prepare: &Option<PrepareCallback>,
-) -> anyhow::Result<()> {
-    tokio::fs::create_dir_all(&dir).await?;
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
-    eprintln!("[easy-transfer] listening (once) on 0.0.0.0:{port}  save-dir={}", dir.display());
+) -> anyhow::Result<(BoxedStream, ConnMeta)> {
     // Poll the cancel token while idle-waiting so embedders can stop us
     // without a connection ever arriving.
     let (stream, peer) = loop {
@@ -446,7 +438,47 @@ pub async fn serve_once_with(
         }
     };
     eprintln!("[easy-transfer] connection from {peer}");
-    handle_conn(stream, dir, cancel, progress, prepare).await
+    let recorder = Arc::new(std::sync::Mutex::new(None::<String>));
+    let config = server_config(identity, recorder.clone()).context("building TLS server config")?;
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let tls_stream = acceptor
+        .accept(stream)
+        .await
+        .context("TLS handshake with peer")?;
+    let authenticated_fp = recorder
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .unwrap_or_default();
+    let boxed: BoxedStream = Box::pin(tls_stream);
+    let meta = ConnMeta {
+        peer_label: peer.to_string(),
+        sender_fingerprint: authenticated_fp,
+    };
+    Ok((boxed, meta))
+}
+
+/// Handle exactly one TLS connection, then return. Lets embedders
+/// (Android foreground service) loop themselves and react after each
+/// completed/interrupted transfer (save-to-SAF, notify). Partials and
+/// bound bitmaps persist for the next send resume.
+#[allow(clippy::too_many_arguments)]
+pub async fn serve_once_with(
+    dir: PathBuf,
+    port: u16,
+    identity: &Identity,
+    cancel: &CancelToken,
+    progress: &Option<ProgressCallback>,
+    prepare: &Option<PrepareCallback>,
+) -> anyhow::Result<()> {
+    tokio::fs::create_dir_all(&dir).await?;
+    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+    eprintln!(
+        "[easy-transfer] listening (once, TLS) on 0.0.0.0:{port}  save-dir={}",
+        dir.display()
+    );
+    let (stream, meta) = accept_tls(&listener, identity, cancel).await?;
+    serve_stream(stream, meta, dir, cancel, progress, prepare).await
 }
 
 // ---------- client ----------
@@ -457,47 +489,93 @@ pub struct SendStats {
     pub chunks_sent: u64,
     pub chunks_skipped_resume: u64,
     pub files: usize,
+    /// Fingerprint the peer authenticated with during the TLS
+    /// handshake (`hex(SHA256(peer cert DER))`); empty only if the
+    /// handshake did not record one (should not happen on TLS path).
+    pub peer_fingerprint: String,
 }
 
-/// Send one or more files to a peer (`ip:port`, default port 53317).
+/// Deterministic transfer id: hex SHA-256 over
+/// `sender_fingerprint bytes || for each file (file_name ||
+/// size.to_be_bytes() || chunk_hashes joined)`. Same sender + same
+/// file set always yields the same id, which binds receiver-side
+/// resume bitmaps to this exact transfer.
+fn compute_transfer_id(sender_fingerprint: &str, entries: &[FileEntry]) -> String {
+    let mut data: Vec<u8> = Vec::new();
+    data.extend_from_slice(sender_fingerprint.as_bytes());
+    for entry in entries {
+        let file_name = Path::new(&entry.path)
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| entry.path.clone());
+        data.extend_from_slice(file_name.as_bytes());
+        data.extend_from_slice(&entry.size.to_be_bytes());
+        data.extend_from_slice(entry.chunk_hashes.join("").as_bytes());
+    }
+    sha256_hex(&data)
+}
+
+/// Send one or more files to a peer (`ip:port`) over TLS 1.3 mTLS.
+///
+/// The manifest's `sender_fingerprint` is `identity`'s fingerprint
+/// (display-only on the wire; the receiver's prepare gate uses the
+/// handshake-authenticated value). If `expected_fingerprint` is
+/// `Some`, the handshake fails unless the peer's certificate hashes
+/// to exactly that pin; the peer's actual fingerprint is always
+/// reported in `SendStats::peer_fingerprint` on success.
 ///
 /// Resume: asks the receiver for its bitmaps and sends only missing
 /// chunks — re-transfer after a 60% kill should be <2 s of data.
-pub async fn send_files(paths: &[PathBuf], peer: &str, chunk_size: u64) -> anyhow::Result<SendStats> {
-    send_files_with(paths, peer, chunk_size, &new_cancel_token(), &None, "", String::new()).await
-}
-
-/// [`send_files`] with progress reporting, cooperative cancellation, and
-/// sender identity for the receiver's confirmation prompt / trust store.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_files_with(
     paths: &[PathBuf],
     peer: &str,
+    identity: &Identity,
+    expected_fingerprint: Option<&str>,
     chunk_size: u64,
     cancel: &CancelToken,
     progress: &Option<ProgressCallback>,
     sender_alias: &str,
-    sender_fingerprint: String,
 ) -> anyhow::Result<SendStats> {
     anyhow::ensure!(!paths.is_empty(), "nothing to send");
     let mut entries = Vec::new();
     for p in paths {
         entries.push(build_entry(p, chunk_size).await?);
     }
+    let transfer_id = compute_transfer_id(identity.fingerprint(), &entries);
     let manifest = Manifest {
-        transfer_id: format!("{}-{}", std::process::id(), std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs()),
+        transfer_id,
         chunk_size,
         files: entries.clone(),
         sender_alias: sender_alias.to_string(),
-        sender_fingerprint,
+        sender_fingerprint: identity.fingerprint().to_string(),
     };
 
-    let mut stream = TcpStream::connect(peer)
+    let tcp_stream = TcpStream::connect(peer)
         .await
         .with_context(|| format!("connecting to {peer} (is `serve` running there?)"))?;
-    stream.set_nodelay(true).ok();
+    tcp_stream.set_nodelay(true).ok();
+
+    let recorder = Arc::new(std::sync::Mutex::new(None::<String>));
+    let config = client_config(identity, expected_fingerprint, recorder.clone())
+        .context("building TLS client config")?;
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    // ServerName is only carried in SNI; our verifier pins by
+    // certificate fingerprint and ignores the name.
+    let host = peer.rsplit_once(':').map(|(h, _)| h).unwrap_or(peer);
+    let server_name = rustls::pki_types::ServerName::try_from(host.to_string())
+        .with_context(|| format!("invalid peer host {host:?} in {peer:?}"))?;
+    let tls_stream = connector
+        .connect(server_name, tcp_stream)
+        .await
+        .context("TLS handshake with peer")?;
+    let peer_fingerprint = recorder
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+        .unwrap_or_default();
+    let mut stream: BoxedStream = Box::pin(tls_stream);
+
     write_msg(&mut stream, &manifest).await?;
 
     let resp_bytes = read_msg(&mut stream).await?;
@@ -538,6 +616,7 @@ pub async fn send_files_with(
 
     let mut stats = SendStats {
         files: entries.len(),
+        peer_fingerprint,
         ..Default::default()
     };
 
@@ -631,9 +710,13 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
 
+        let send_identity = Identity::load_or_create(&base.join("send-id")).unwrap();
+        let recv_identity = Identity::load_or_create(&base.join("recv-id")).unwrap();
+        let recv_fp = recv_identity.fingerprint().to_string();
+
         let recv_token = new_cancel_token();
         let recv_task = tokio::spawn(async move {
-            serve_once_with(recv_dir, port, &recv_token, &None, &None).await
+            serve_once_with(recv_dir, port, &recv_identity, &recv_token, &None, &None).await
         });
         // Give serve_once_with a moment to bind (loopback bind is fast).
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -655,11 +738,12 @@ mod tests {
         let err = send_files_with(
             std::slice::from_ref(&src_file),
             &format!("127.0.0.1:{port}"),
+            &send_identity,
+            Some(&recv_fp),
             crate::protocol::CHUNK_SIZE,
             &cancel,
             &progress,
             "",
-            String::new(),
         )
         .await
         .unwrap_err();
@@ -672,19 +756,23 @@ mod tests {
         // partial + bitmap remain on disk for a later resume, and no
         // final file is produced.
         let recv_err = recv_task.await.unwrap().unwrap_err();
+        let recv_msg = format!("{recv_err:#}").to_lowercase();
         assert!(
-            format!("{recv_err:#}").contains("unexpected end of file")
-                || format!("{recv_err:#}").contains("early eof")
-                || format!("{recv_err:#}").contains("failed to fill whole buffer"),
-            "expected EOF interruption, got: {recv_err:#}"
+            recv_msg.contains("unexpected end of file")
+                || recv_msg.contains("early eof")
+                || recv_msg.contains("failed to fill whole buffer")
+                || recv_msg.contains("unexpected eof")
+                || recv_msg.contains("connection closed")
+                || recv_msg.contains("tls")
+                || recv_msg.contains("alert"),
+            "expected EOF/closed-connection interruption, got: {recv_err:#}"
         );
 
         let snapshots = seen.lock().unwrap();
         assert!(
             snapshots
                 .iter()
-                .any(|p| p.phase == ProgressPhase::Sending
-                    && p.bytes_total == 16 * 1024 * 1024),
+                .any(|p| p.phase == ProgressPhase::Sending && p.bytes_total == 16 * 1024 * 1024),
             "expected an initial Sending progress snapshot, got: {snapshots:?}"
         );
         drop(snapshots);
@@ -707,32 +795,42 @@ mod tests {
         tokio::fs::create_dir_all(&src_dir).await.unwrap();
         tokio::fs::create_dir_all(&recv_dir).await.unwrap();
         let src_file = src_dir.join("small.bin");
-        tokio::fs::write(&src_file, vec![3u8; 1024 * 1024]).await.unwrap();
+        tokio::fs::write(&src_file, vec![3u8; 1024 * 1024])
+            .await
+            .unwrap();
 
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
 
-        let prepare: Option<PrepareCallback> = Some(Arc::new(|req| {
+        let send_identity = Identity::load_or_create(&base.join("send-id")).unwrap();
+        let recv_identity = Identity::load_or_create(&base.join("recv-id")).unwrap();
+        let recv_fp = recv_identity.fingerprint().to_string();
+        let sender_fp = send_identity.fingerprint().to_string();
+
+        let prepare: Option<PrepareCallback> = Some(Arc::new(move |req| {
             assert_eq!(req.files.len(), 1);
             assert_eq!(req.files[0].name, "small.bin");
-            assert_eq!(req.sender_fingerprint, "test-fp");
+            // Gate sees the handshake-authenticated fingerprint of the
+            // sender identity, not a caller-supplied manifest string.
+            assert_eq!(req.sender_fingerprint, sender_fp);
             false // reject
         }));
         let recv_token = new_cancel_token();
         let recv_task = tokio::spawn(async move {
-            serve_once_with(recv_dir, port, &recv_token, &None, &prepare).await
+            serve_once_with(recv_dir, port, &recv_identity, &recv_token, &None, &prepare).await
         });
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
         let err = send_files_with(
             std::slice::from_ref(&src_file),
             &format!("127.0.0.1:{port}"),
+            &send_identity,
+            Some(&recv_fp),
             crate::protocol::CHUNK_SIZE,
             &new_cancel_token(),
             &None,
             "tester",
-            "test-fp".to_string(),
         )
         .await
         .unwrap_err();
@@ -746,6 +844,216 @@ mod tests {
             format!("{recv_err:#}").contains("rejected"),
             "expected receiver rejection, got: {recv_err:#}"
         );
+        assert!(
+            !base.join("recv").join("small.et-partial").exists(),
+            "no partial may be created when rejected at prepare"
+        );
+        let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    #[test]
+    fn transfer_id_is_deterministic() {
+        let entry = FileEntry {
+            id: "a.bin".to_string(),
+            path: "a.bin".to_string(),
+            size: 10,
+            file_type: "application/octet-stream".to_string(),
+            blake3: "00".to_string(),
+            chunk_hashes: vec!["aa".to_string()],
+            mtime: String::new(),
+        };
+        let id1 = compute_transfer_id("sender-fp", std::slice::from_ref(&entry));
+        let id2 = compute_transfer_id("sender-fp", std::slice::from_ref(&entry));
+        assert_eq!(id1, id2);
+        assert_eq!(id1.len(), 64);
+        assert_ne!(
+            id1,
+            compute_transfer_id("other-fp", std::slice::from_ref(&entry))
+        );
+        let mut bigger = entry.clone();
+        bigger.size = 11;
+        assert_ne!(
+            id1,
+            compute_transfer_id("sender-fp", std::slice::from_ref(&bigger))
+        );
+    }
+
+    #[tokio::test]
+    async fn tls_happy_path_with_correct_pin() {
+        let base = std::env::temp_dir().join(format!("et-happy-test-{}", std::process::id()));
+        let src_dir = base.join("src");
+        let recv_dir = base.join("recv");
+        tokio::fs::create_dir_all(&src_dir).await.unwrap();
+        tokio::fs::create_dir_all(&recv_dir).await.unwrap();
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let src_file = src_dir.join("small.bin");
+        tokio::fs::write(&src_file, &data).await.unwrap();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let send_identity = Identity::load_or_create(&base.join("send-id")).unwrap();
+        let recv_identity = Identity::load_or_create(&base.join("recv-id")).unwrap();
+        let recv_fp = recv_identity.fingerprint().to_string();
+
+        let recv_token = new_cancel_token();
+        let recv_task = tokio::spawn(async move {
+            serve_once_with(recv_dir, port, &recv_identity, &recv_token, &None, &None).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        let stats = send_files_with(
+            std::slice::from_ref(&src_file),
+            &format!("127.0.0.1:{port}"),
+            &send_identity,
+            Some(&recv_fp),
+            crate::protocol::CHUNK_SIZE,
+            &new_cancel_token(),
+            &None,
+            "tester",
+        )
+        .await
+        .unwrap();
+        assert_eq!(stats.peer_fingerprint, recv_fp);
+        assert_eq!(stats.files, 1);
+        assert_eq!(stats.bytes_sent, data.len() as u64);
+
+        recv_task.await.unwrap().unwrap();
+        let got = tokio::fs::read(base.join("recv").join("small.bin"))
+            .await
+            .unwrap();
+        assert_eq!(got, data);
+        let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    #[tokio::test]
+    async fn wrong_pin_rejected_by_handshake() {
+        let base = std::env::temp_dir().join(format!("et-wrongpin-test-{}", std::process::id()));
+        let src_dir = base.join("src");
+        let recv_dir = base.join("recv");
+        tokio::fs::create_dir_all(&src_dir).await.unwrap();
+        tokio::fs::create_dir_all(&recv_dir).await.unwrap();
+        let src_file = src_dir.join("small.bin");
+        tokio::fs::write(&src_file, vec![5u8; 1024]).await.unwrap();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let send_identity = Identity::load_or_create(&base.join("send-id")).unwrap();
+        let recv_identity = Identity::load_or_create(&base.join("recv-id")).unwrap();
+        let other_identity = Identity::load_or_create(&base.join("other-id")).unwrap();
+        let wrong_fp = other_identity.fingerprint().to_string();
+
+        let recv_token = new_cancel_token();
+        let recv_task = tokio::spawn(async move {
+            serve_once_with(recv_dir, port, &recv_identity, &recv_token, &None, &None).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        let err = send_files_with(
+            std::slice::from_ref(&src_file),
+            &format!("127.0.0.1:{port}"),
+            &send_identity,
+            Some(&wrong_fp),
+            crate::protocol::CHUNK_SIZE,
+            &new_cancel_token(),
+            &None,
+            "tester",
+        )
+        .await
+        .unwrap_err();
+        let msg = format!("{err:#}").to_lowercase();
+        assert!(
+            msg.contains("pinned")
+                || msg.contains("certificate")
+                || msg.contains("tls")
+                || msg.contains("handshake"),
+            "expected pin/handshake rejection, got: {err:#}"
+        );
+
+        let recv_err = recv_task.await.unwrap().unwrap_err();
+        assert!(!format!("{recv_err:#}").is_empty());
+        assert!(
+            !base.join("recv").join("small.et-partial").exists(),
+            "no partial may be created when the pin rejects the handshake"
+        );
+        assert!(
+            !base.join("recv").join("small.bin").exists(),
+            "no final file may appear when the pin rejects the handshake"
+        );
+        let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    #[tokio::test]
+    async fn prepare_gate_sees_authenticated_fp_not_manifest_spoof() {
+        let base = std::env::temp_dir().join(format!("et-spoof-test-{}", std::process::id()));
+        let src_dir = base.join("src");
+        let recv_dir = base.join("recv");
+        tokio::fs::create_dir_all(&src_dir).await.unwrap();
+        tokio::fs::create_dir_all(&recv_dir).await.unwrap();
+        let src_file = src_dir.join("small.bin");
+        tokio::fs::write(&src_file, vec![4u8; 2048]).await.unwrap();
+
+        let authentic = Identity::load_or_create(&base.join("auth-id")).unwrap();
+        let authentic_fp = authentic.fingerprint().to_string();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let observed: Arc<StdMutex<Option<(String, String)>>> = Arc::new(StdMutex::new(None));
+        let observed2 = observed.clone();
+        let prepare: Option<PrepareCallback> = Some(Arc::new(move |req| {
+            *observed2.lock().unwrap() = Some((req.peer.clone(), req.sender_fingerprint.clone()));
+            false // reject: we only need the gate's view of identity
+        }));
+
+        let authentic_for_server = authentic_fp.clone();
+        let recv_token = new_cancel_token();
+        let server_task = tokio::spawn(async move {
+            let (tcp, peer) = listener.accept().await.unwrap();
+            let meta = ConnMeta {
+                peer_label: peer.to_string(),
+                sender_fingerprint: authentic_for_server,
+            };
+            let boxed: BoxedStream = Box::pin(tcp);
+            serve_stream(boxed, meta, recv_dir, &recv_token, &None, &prepare).await
+        });
+
+        // Raw client that lies about sender_fingerprint in the manifest.
+        let mut client = TcpStream::connect(format!("127.0.0.1:{port}"))
+            .await
+            .unwrap();
+        let entry = build_entry(&src_file, crate::protocol::CHUNK_SIZE)
+            .await
+            .unwrap();
+        let manifest = Manifest {
+            transfer_id: "spoof-tid".to_string(),
+            chunk_size: crate::protocol::CHUNK_SIZE,
+            files: vec![entry],
+            sender_alias: "mallory".to_string(),
+            sender_fingerprint: "spoofed-fp".to_string(),
+        };
+        write_msg(&mut client, &manifest).await.unwrap();
+        let resp_bytes = read_msg(&mut client).await.unwrap();
+        let resp: PrepareResponse = serde_json::from_slice(&resp_bytes).unwrap();
+        assert!(!resp.accept);
+
+        let recv_err = server_task.await.unwrap().unwrap_err();
+        assert!(
+            format!("{recv_err:#}").contains("rejected"),
+            "expected receiver rejection, got: {recv_err:#}"
+        );
+
+        let (peer_label, gate_fp) = observed
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("prepare gate must have run");
+        assert_eq!(gate_fp, authentic_fp);
+        assert_ne!(gate_fp, "spoofed-fp");
+        assert!(peer_label.contains("127.0.0.1"), "peer label: {peer_label}");
         assert!(
             !base.join("recv").join("small.et-partial").exists(),
             "no partial may be created when rejected at prepare"

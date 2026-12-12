@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import dev.easytransfer.ffi.deviceFingerprint
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -64,6 +65,9 @@ import java.util.Locale
 class TvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Idempotent engine identity init (also done in TransferService):
+        // the QR payload below carries the engine cert fingerprint.
+        TransferService.ensureIdentity(this)
         setContent {
             MaterialTheme {
                 TvScreen()
@@ -79,7 +83,7 @@ private fun TvScreen() {
     val progress by TransferService.progress.collectAsState()
     val pending by PreparePromptBridge.pending.collectAsState()
 
-    val fingerprint = remember { TransferService.deviceFingerprintStatic(context) }
+    val fingerprint = remember { runCatching { deviceFingerprint() }.getOrDefault("") }
     val ip = remember { lanIpv4(context) }
     val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
     val qrBitmap = remember(ip, fingerprint, deviceName) {

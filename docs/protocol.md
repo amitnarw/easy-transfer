@@ -3,9 +3,11 @@
 Status: v0 (own protocol) + LocalSend v2.2 compatibility layer.
 Normative text lives here; code: `core/transfer-core`.
 
-**Implementation status (2026-12-11):** own-mode v1 is implemented over
-**plain TCP** (length-prefixed JSON framing, see `transfer.rs`) — the
-TLS 1.3 base URL in §2 is the target design, not yet built. Discovery
+**Implementation status (2026-12-12):** own-mode v1 runs over **TLS 1.3
+(mutual, cert-pinned; length-prefixed JSON framing inside, see
+`transfer.rs`/`crypto.rs`)** — Phase 0 landed 2026-12-12 (identity +
+pinning + trust migration). The §2 base-URL text was the design target
+for this; WAN (§4) still unbuilt. Discovery
 (multicast, mDNS, UDP-probe sweep) and QR pairing are implemented (§1
 notes). LocalSend v2 compat (§3) and WAN (§4) are **not** implemented
 yet; signaling server is a health-check placeholder.

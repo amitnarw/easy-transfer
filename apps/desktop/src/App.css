@@ -115,6 +115,15 @@ button.danger {
   font-size: 13px;
 }
 
+.fingerprint-text {
+  flex: 1;
+  min-width: 180px;
+  color: #e8eaed;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  word-break: break-all;
+}
+
 .status-line {
   background: #3d2b12;
   border: 1px solid #7b5e24;

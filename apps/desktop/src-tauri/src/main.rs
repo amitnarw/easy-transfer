@@ -11,7 +11,8 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State, WindowEvent};
-use transfer_core::discovery::{fingerprint_for, local_ipv4, PeerCallback, PeerInfo, QrPayload};
+use transfer_core::crypto::{Identity, TrustStore};
+use transfer_core::discovery::{local_ipv4, PeerCallback, PeerInfo, QrPayload};
 use transfer_core::protocol::{CHUNK_SIZE, DEFAULT_PORT};
 use transfer_core::transfer::{
     new_cancel_token, CancelToken, PrepareCallback, PrepareRequest as EnginePrepareRequest,
@@ -114,6 +115,7 @@ struct PrepareDecision {
 
 struct PendingPrepare {
     fingerprint: String,
+    sender_alias: String,
     sender: std::sync::mpsc::Sender<PrepareDecision>,
 }
 
@@ -122,6 +124,8 @@ struct SharedState {
     transfers: Mutex<HashMap<String, CancelToken>>,
     pending_prepare: Mutex<HashMap<String, PendingPrepare>>,
     config_dir: Mutex<Option<PathBuf>>,
+    identity: Mutex<Option<Identity>>,
+    trust: Mutex<Option<TrustStore>>,
     counter: AtomicU64,
 }
 
@@ -146,39 +150,19 @@ fn cancel_by_id(shared: &SharedState, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ---------- trusted senders (trusted.json in the app config dir) ----------
+// ---------- identity & trusted senders (engine TrustStore persists itself) ----------
 
-fn load_trusted_file(path: &Path) -> Vec<String> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|contents| serde_json::from_str(&contents).ok())
-        .unwrap_or_default()
-}
-
-fn trusted_list(shared: &SharedState) -> Vec<String> {
-    let config_dir = lock(&shared.config_dir).clone();
-    match config_dir {
-        Some(dir) => load_trusted_file(&dir.join("trusted.json")),
-        None => Vec::new(),
-    }
+fn identity(shared: &SharedState) -> Result<Identity, String> {
+    lock(&shared.identity)
+        .clone()
+        .ok_or_else(|| "identity not initialized".to_string())
 }
 
 fn is_trusted(shared: &SharedState, fingerprint: &str) -> bool {
-    !fingerprint.is_empty() && trusted_list(shared).iter().any(|f| f == fingerprint)
-}
-
-fn persist_trusted(shared: &SharedState, fingerprint: &str) -> Result<(), String> {
-    let config_dir = lock(&shared.config_dir)
-        .clone()
-        .ok_or_else(|| "app config dir unavailable".to_string())?;
-    std::fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
-    let path = config_dir.join("trusted.json");
-    let mut trusted = load_trusted_file(&path);
-    if !trusted.iter().any(|f| f == fingerprint) {
-        trusted.push(fingerprint.to_string());
-    }
-    let json = serde_json::to_string(&trusted).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| e.to_string())
+    !fingerprint.is_empty()
+        && lock(&shared.trust)
+            .as_ref()
+            .map_or(false, |store| store.is_trusted(fingerprint))
 }
 
 // ---------- progress reporting ----------
@@ -398,6 +382,7 @@ fn make_prepare_callback(
             request_id.clone(),
             PendingPrepare {
                 fingerprint: req.sender_fingerprint.clone(),
+                sender_alias: req.sender_alias.clone(),
                 sender,
             },
         );
@@ -462,6 +447,11 @@ fn engine_version() -> String {
 }
 
 #[tauri::command]
+fn device_fingerprint(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(identity(&state.shared())?.fingerprint().to_string())
+}
+
+#[tauri::command]
 async fn hash_file(path: String) -> Result<String, String> {
     if path.trim().is_empty() {
         return Err("empty path".into());
@@ -497,7 +487,7 @@ async fn start_send(
     peer: String,
     files: Vec<String>,
     alias: String,
-    fingerprint: String,
+    expected_fingerprint: Option<String>,
 ) -> Result<String, String> {
     if files.is_empty() {
         return Err("no files to send".into());
@@ -509,6 +499,7 @@ async fn start_send(
     let peer = peer.trim().to_string();
 
     let shared = state.shared();
+    let identity = identity(&shared)?;
     let id = next_id(&shared, "send");
     let cancel = new_cancel_token();
     lock(&shared.transfers).insert(id.clone(), cancel.clone());
@@ -537,11 +528,12 @@ async fn start_send(
         let result = transfer_core::transfer::send_files_with(
             &paths,
             &peer,
+            &identity,
+            expected_fingerprint.as_deref(),
             CHUNK_SIZE,
             &task_cancel,
             &progress,
             &alias,
-            fingerprint,
         )
         .await;
         match result {
@@ -576,7 +568,6 @@ async fn start_serve(
     dir: String,
     port: u16,
     alias: String,
-    fingerprint: String,
 ) -> Result<String, String> {
     if dir.trim().is_empty() {
         return Err("empty save directory".into());
@@ -592,11 +583,9 @@ async fn start_serve(
     }
 
     let alias = alias.trim().to_string();
-    let fingerprint = if fingerprint.trim().is_empty() {
-        fingerprint_for(&alias, port)
-    } else {
-        fingerprint.trim().to_string()
-    };
+    let identity = identity(&state.shared())?;
+    let fingerprint = identity.fingerprint().to_string();
+    let device_id = identity.device_id();
 
     let shared = state.shared();
     let id = next_id(&shared, "serve");
@@ -609,7 +598,8 @@ async fn start_serve(
         ip: local_ipv4(),
         port,
         fp: fingerprint.clone(),
-        did: fingerprint.clone(),
+        did: device_id,
+        pk: None,
     };
     let qr = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
     let response = serde_json::json!({ "id": id.clone(), "qr": qr }).to_string();
@@ -640,6 +630,7 @@ async fn start_serve(
 
     // Receive loop: one gated transfer per iteration until cancelled.
     let dir_path = PathBuf::from(dir.trim());
+    let task_identity = identity;
     let task_app = app;
     let task_shared = shared;
     let task_id = id.clone();
@@ -670,6 +661,7 @@ async fn start_serve(
             let result = transfer_core::transfer::serve_once_with(
                 dir_path.clone(),
                 port,
+                &task_identity,
                 &task_cancel,
                 &progress,
                 &prepare,
@@ -749,14 +741,9 @@ async fn start_discovery(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     alias: String,
-    fingerprint: String,
 ) -> Result<String, String> {
     let alias = alias.trim().to_string();
-    let fingerprint = if fingerprint.trim().is_empty() {
-        fingerprint_for(&alias, DEFAULT_PORT)
-    } else {
-        fingerprint.trim().to_string()
-    };
+    let fingerprint = identity(&state.shared())?.fingerprint().to_string();
 
     let shared = state.shared();
     let id = next_id(&shared, "disc");
@@ -869,8 +856,11 @@ async fn stop_discovery(
 }
 
 #[tauri::command]
-async fn sweep_now(app: tauri::AppHandle, fingerprint: String) -> Result<usize, String> {
-    let own_fingerprint = fingerprint.trim().to_string();
+async fn sweep_now(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let own_fingerprint = identity(&state.shared())?.fingerprint().to_string();
     let on_peer = make_peer_callback(app.clone(), own_fingerprint.clone(), "sweep");
     let cancel = new_cancel_token();
     emit_log(&app, "[easy-transfer] sweeping subnet for peers");
@@ -899,16 +889,29 @@ async fn respond_prepare(
         .remove(&request_id)
         .ok_or_else(|| format!("unknown prepare request: {request_id}"))?;
     // Persist trust before completing the oneshot so the sender is in
-    // trusted.json before the engine proceeds with the transfer.
+    // the trust store before the engine proceeds with the transfer.
     if accept && trust && !pending.fingerprint.is_empty() {
-        if let Err(e) = persist_trusted(&shared, &pending.fingerprint) {
-            emit_log(
-                &app,
-                format!(
-                    "[easy-transfer] could not persist trusted sender {}: {e}",
-                    pending.fingerprint
-                ),
-            );
+        let mut trust_guard = lock(&shared.trust);
+        match trust_guard.as_mut() {
+            Some(store) => {
+                if let Err(e) =
+                    store.trust(&pending.fingerprint, &pending.sender_alias, "prompt")
+                {
+                    emit_log(
+                        &app,
+                        format!(
+                            "[easy-transfer] could not persist trusted sender {}: {e}",
+                            pending.fingerprint
+                        ),
+                    );
+                }
+            }
+            None => {
+                emit_log(
+                    &app,
+                    "[easy-transfer] trust store not initialized; trusted sender not persisted",
+                );
+            }
         }
     }
     pending
@@ -924,7 +927,53 @@ fn main() {
         .setup(|app| {
             if let Ok(config_dir) = app.path().app_config_dir() {
                 let state = app.state::<AppState>();
-                *lock(&state.0.config_dir) = Some(config_dir);
+                // Retire pre-TLS trust before loading anything: v1
+                // fingerprints were spoofable strings, so trusted.json
+                // is renamed aside (never parsed) when no v2 store exists yet.
+                let v1_trusted = config_dir.join("trusted.json");
+                let v2_trusted = config_dir.join("trusted_v2.json");
+                if v1_trusted.exists() && !v2_trusted.exists() {
+                    if let Err(e) = std::fs::rename(
+                        &v1_trusted,
+                        config_dir.join("trusted.json.pretls"),
+                    ) {
+                        emit_log(
+                            app.handle(),
+                            format!(
+                                "[easy-transfer] could not retire pre-TLS trusted.json: {e}"
+                            ),
+                        );
+                    }
+                }
+                let _ = std::fs::create_dir_all(&config_dir);
+                *lock(&state.0.config_dir) = Some(config_dir.clone());
+                match Identity::load_or_create(&config_dir) {
+                    Ok(loaded_identity) => {
+                        let fingerprint = loaded_identity.fingerprint().to_string();
+                        *lock(&state.0.identity) = Some(loaded_identity);
+                        emit_log(
+                            app.handle(),
+                            format!("[easy-transfer] identity fingerprint {fingerprint}"),
+                        );
+                    }
+                    Err(e) => {
+                        emit_log(
+                            app.handle(),
+                            format!("[easy-transfer] identity load failed: {e}"),
+                        );
+                    }
+                }
+                match TrustStore::load(&config_dir) {
+                    Ok(store) => {
+                        *lock(&state.0.trust) = Some(store);
+                    }
+                    Err(e) => {
+                        emit_log(
+                            app.handle(),
+                            format!("[easy-transfer] trust store load failed: {e}"),
+                        );
+                    }
+                }
             }
 
             // System tray: right-click menu; left-click shows the window.
@@ -977,6 +1026,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             engine_version,
+            device_fingerprint,
             hash_file,
             start_send,
             cancel_transfer,

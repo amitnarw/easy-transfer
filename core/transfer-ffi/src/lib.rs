@@ -11,10 +11,11 @@
 //! them; the engine entry points below stay stable.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
+use transfer_core::crypto::{Identity, TrustStore};
 use transfer_core::protocol::CHUNK_SIZE;
 use transfer_core::transfer::{
     new_cancel_token, CancelToken, PrepareCallback, ProgressCallback, ProgressPhase,
@@ -68,6 +69,7 @@ pub struct TransferStats {
     pub bytes_sent: u64,
     pub chunks_sent: u64,
     pub chunks_skipped_resume: u64,
+    pub peer_fingerprint: String,
 }
 
 impl From<&transfer_core::transfer::SendStats> for TransferStats {
@@ -77,8 +79,131 @@ impl From<&transfer_core::transfer::SendStats> for TransferStats {
             bytes_sent: s.bytes_sent,
             chunks_sent: s.chunks_sent,
             chunks_skipped_resume: s.chunks_skipped_resume,
+            peer_fingerprint: s.peer_fingerprint.clone(),
         }
     }
+}
+
+// ---------- global identity / trust store ----------
+
+static IDENTITY: OnceLock<Identity> = OnceLock::new();
+static TRUST_STORE: OnceLock<Mutex<TrustStore>> = OnceLock::new();
+
+fn identity() -> Result<&'static Identity, String> {
+    IDENTITY
+        .get()
+        .ok_or_else(|| "identity not initialized".to_string())
+}
+
+fn trust_store() -> Result<&'static Mutex<TrustStore>, String> {
+    TRUST_STORE
+        .get()
+        .ok_or_else(|| "identity not initialized".to_string())
+}
+
+/// One trusted peer, mirrored to Kotlin as a plain record.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TrustedRecord {
+    pub fingerprint: String,
+    pub alias: String,
+    pub first_seen: i64,
+    pub source: String,
+}
+
+impl From<&transfer_core::crypto::TrustedRecord> for TrustedRecord {
+    fn from(r: &transfer_core::crypto::TrustedRecord) -> Self {
+        TrustedRecord {
+            fingerprint: r.fingerprint.clone(),
+            alias: r.alias.clone(),
+            first_seen: r.first_seen,
+            source: r.source.clone(),
+        }
+    }
+}
+
+impl From<transfer_core::crypto::TrustedRecord> for TrustedRecord {
+    fn from(r: transfer_core::crypto::TrustedRecord) -> Self {
+        TrustedRecord {
+            fingerprint: r.fingerprint,
+            alias: r.alias,
+            first_seen: r.first_seen,
+            source: r.source,
+        }
+    }
+}
+
+/// Load (or create) this device's identity and trust store from
+/// `data_dir`. Idempotent: a second call is a no-op returning `Ok(())`.
+/// Must be called before any send/serve/discovery operation.
+/// Errors use [`FfiError`] (not `String`): uniffi-bindgen 0.33 panics
+/// on `Result<_, String>` ("unknown throw type").
+#[uniffi::export]
+pub fn init_identity(data_dir: String) -> Result<(), FfiError> {
+    if IDENTITY.get().is_some() && TRUST_STORE.get().is_some() {
+        return Ok(());
+    }
+    let path = Path::new(&data_dir);
+    let identity = Identity::load_or_create(path)?;
+    let trust_store = TrustStore::load(path)?;
+    // If a concurrent call won the race, keep the winner's values.
+    let _ = IDENTITY.set(identity);
+    let _ = TRUST_STORE.set(Mutex::new(trust_store));
+    Ok(())
+}
+
+/// Our TLS certificate fingerprint (hex), or "" if uninitialized.
+#[uniffi::export]
+pub fn device_fingerprint() -> String {
+    IDENTITY
+        .get()
+        .map(|i| i.fingerprint().to_string())
+        .unwrap_or_default()
+}
+
+/// Our stable device id, or "" if uninitialized.
+#[uniffi::export]
+pub fn device_id() -> String {
+    IDENTITY
+        .get()
+        .map(|i| i.device_id().to_string())
+        .unwrap_or_default()
+}
+
+/// Whether `fp` is in the trust store (false if uninitialized).
+#[uniffi::export]
+pub fn trust_is_trusted(fp: String) -> bool {
+    let Some(store) = TRUST_STORE.get() else {
+        return false;
+    };
+    match store.lock() {
+        Ok(guard) => guard.is_trusted(&fp),
+        Err(_) => false,
+    }
+}
+
+/// Add `fp` to the trust store and persist it.
+#[uniffi::export]
+pub fn trust_add(fp: String, alias: String, source: String) -> Result<(), FfiError> {
+    let store =
+        trust_store().map_err(|text| FfiError::Message { text })?;
+    let mut guard = store.lock().map_err(|e| FfiError::Message {
+        text: format!("trust store lock poisoned: {e}"),
+    })?;
+    guard.trust(&fp, &alias, &source)?;
+    Ok(())
+}
+
+/// List all trusted peers (empty if uninitialized).
+#[uniffi::export]
+pub fn trust_list() -> Vec<TrustedRecord> {
+    let Some(store) = TRUST_STORE.get() else {
+        return Vec::new();
+    };
+    let guard = match store.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    guard.list().iter().map(TrustedRecord::from).collect()
 }
 
 /// Engine version string (shown in diagnostics/about).
@@ -97,11 +222,17 @@ pub fn hash_file(path: String) -> Result<String, FfiError> {
 /// Resumes automatically: only chunks missing at the receiver are sent.
 #[uniffi::export]
 pub fn send_files(paths: Vec<String>, peer: String) -> Result<TransferStats, FfiError> {
+    let identity = identity().map_err(|text| FfiError::Message { text })?;
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    let stats = runtime()?.block_on(transfer_core::transfer::send_files(
+    let stats = runtime()?.block_on(transfer_core::transfer::send_files_with(
         &paths,
         &peer,
+        identity,
+        None,
         CHUNK_SIZE,
+        &new_cancel_token(),
+        &None,
+        "",
     ))?;
     Ok(TransferStats::from(&stats))
 }
@@ -110,7 +241,37 @@ pub fn send_files(paths: Vec<String>, peer: String) -> Result<TransferStats, Ffi
 /// call from a background thread / foreground service, never the UI thread.
 #[uniffi::export]
 pub fn serve(dir: String, port: u16) -> Result<(), FfiError> {
-    runtime()?.block_on(transfer_core::transfer::serve(PathBuf::from(dir), port))?;
+    let identity = identity().map_err(|text| FfiError::Message { text })?;
+    let dir = PathBuf::from(dir);
+    let cancel = new_cancel_token();
+    // The engine only offers one-shot receives now: loop, logging and
+    // continuing past interrupted transfers (partials persist for
+    // resume), like the old engine accept loop did.
+    runtime()?.block_on(async {
+        loop {
+            match transfer_core::transfer::serve_once_with(
+                dir.clone(),
+                port,
+                identity,
+                &cancel,
+                &None,
+                &None,
+            )
+            .await
+            {
+                Ok(()) => eprintln!("[easy-transfer] transfer complete"),
+                Err(e) => {
+                    if cancel.load(Ordering::SeqCst) {
+                        return Err(e);
+                    }
+                    eprintln!(
+                        "[easy-transfer] transfer interrupted: {e:#} (listening again)"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+            }
+        }
+    })?;
     Ok(())
 }
 
@@ -118,7 +279,15 @@ pub fn serve(dir: String, port: u16) -> Result<(), FfiError> {
 /// Embedders loop on this to react after each transfer completes.
 #[uniffi::export]
 pub fn serve_once(dir: String, port: u16) -> Result<(), FfiError> {
-    runtime()?.block_on(transfer_core::transfer::serve_once(PathBuf::from(dir), port))?;
+    let identity = identity().map_err(|text| FfiError::Message { text })?;
+    runtime()?.block_on(transfer_core::transfer::serve_once_with(
+        PathBuf::from(dir),
+        port,
+        identity,
+        &new_cancel_token(),
+        &None,
+        &None,
+    ))?;
     Ok(())
 }
 
@@ -207,26 +376,30 @@ where
 }
 
 /// Start a send on a background thread; poll the returned handle.
-/// `sender_alias`/`sender_fingerprint` identify us to the receiver's
-/// confirmation prompt / trust store.
+/// Our identity comes from the global [`init_identity`] state;
+/// `sender_alias` identifies us to the receiver's confirmation prompt.
+/// `expected_fingerprint` pins the peer's TLS certificate fingerprint:
+/// `None` is TOFU (accept any), `Some(fp)` rejects any other peer.
 #[uniffi::export]
 pub fn start_send(
     paths: Vec<String>,
     peer: String,
     sender_alias: String,
-    sender_fingerprint: String,
+    expected_fingerprint: Option<String>,
 ) -> Arc<TransferHandle> {
     spawn_handle(
         move |cancel, progress, _prepare| {
+            let identity = identity().map_err(|text| FfiError::Message { text })?;
             let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
             let stats = runtime()?.block_on(transfer_core::transfer::send_files_with(
                 &paths,
                 &peer,
+                identity,
+                expected_fingerprint.as_deref(),
                 CHUNK_SIZE,
                 &cancel,
                 &progress,
                 &sender_alias,
-                sender_fingerprint,
             ))?;
             Ok(format!(
                 "sent {} bytes in {} chunks ({} skipped via resume)",
@@ -242,9 +415,11 @@ pub fn start_send(
 pub fn start_serve_once(dir: String, port: u16) -> Arc<TransferHandle> {
     spawn_handle(
         move |cancel, progress, prepare| {
+            let identity = identity().map_err(|text| FfiError::Message { text })?;
             runtime()?.block_on(transfer_core::transfer::serve_once_with(
                 PathBuf::from(dir),
                 port,
+                identity,
                 &cancel,
                 &progress,
                 &prepare,
@@ -318,9 +493,11 @@ pub fn start_serve_once_gated(
     }));
     spawn_handle(
         move |cancel, progress, prepare| {
+            let identity = identity().map_err(|text| FfiError::Message { text })?;
             runtime()?.block_on(transfer_core::transfer::serve_once_with(
                 PathBuf::from(dir),
                 port,
+                identity,
                 &cancel,
                 &progress,
                 &prepare,
@@ -406,13 +583,14 @@ fn peer_callback(
 /// Start announcing ourselves as (`alias`, `device_type`) and listening
 /// for peers via multicast + mDNS browse (both feed [`DiscoveryHandle::peers`],
 /// deduped). Also registers ourselves on mDNS for the handle's lifetime.
-/// `fingerprint` is our stable device id (self-filter key).
+/// Our fingerprint (self-filter key) comes from the global identity
+/// set by [`init_identity`] (empty if uninitialized).
 #[uniffi::export]
-pub fn start_discovery(
-    alias: String,
-    fingerprint: String,
-    device_type: String,
-) -> Arc<DiscoveryHandle> {
+pub fn start_discovery(alias: String, device_type: String) -> Arc<DiscoveryHandle> {
+    let fingerprint = IDENTITY
+        .get()
+        .map(|i| i.fingerprint().to_string())
+        .unwrap_or_default();
     let peers: Arc<Mutex<Vec<PeerRecord>>> = Arc::new(Mutex::new(Vec::new()));
     let running = Arc::new(AtomicBool::new(true));
     let cancel = new_cancel_token();
@@ -475,7 +653,11 @@ pub fn start_discovery(
 /// return peers that answered (excluding our own fingerprint).
 /// Blocking — call from a background thread.
 #[uniffi::export]
-pub fn sweep_peers(own_fingerprint: String) -> Vec<PeerRecord> {
+pub fn sweep_peers() -> Vec<PeerRecord> {
+    let own_fingerprint = IDENTITY
+        .get()
+        .map(|i| i.fingerprint().to_string())
+        .unwrap_or_default();
     let found: Arc<Mutex<Vec<PeerRecord>>> = Arc::new(Mutex::new(Vec::new()));
     let cb = peer_callback(found.clone());
     if let Ok(rt) = runtime() {

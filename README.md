@@ -114,7 +114,16 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     relay v1 (passes the 5G gate without ICE heroics), direct P2P
     (QUIC vs WebRTC) decided by measured spike data, browser WebRTC
     in P4. Est. 4-6 weeks solo to gate.
-    Next: P3 Phase 0 — transport trait + identity + LAN TLS.
+  - P3 Phase 0 complete (2026-12-12, 4 parallel agents): engine
+    identity (Ed25519 + rcgen cert, DPAPI-wrapped seed on Windows,
+    app-private file on Android), LAN mTLS with cert pinning (ring
+    provider; arm64 .so verified on device), transport-trait refactor,
+    deterministic transferId + bitmap binding, engine TrustStore;
+    old spoofable trust invalidated on all shells. Device-verified:
+    wrong-pin rejected, correct-pin + trust/auto-accept, GUI<->phone
+    TLS both directions hash-identical, phone prompt shows the
+    authenticated fingerprint.
+    Next: P3 Phase 1 — signaling server + SPAKE2 tunnel.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

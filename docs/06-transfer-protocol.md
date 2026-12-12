@@ -8,7 +8,7 @@ verifiable integrity, streaming (never whole-file in RAM).
 
 ## Implementation status (2026-12-11)
 
-Implemented today (own-mode, plain TCP framing): manifest exchange,
+Implemented today (own-mode, TLS 1.3 framing since 2026-12-12; plain TCP before): manifest exchange,
 per-file chunk bitmaps over the wire, missing-chunk-only streaming,
 per-chunk + whole-file BLAKE3 verification, partial+bitmap persistence
 surviving kill (verified at 512 MB and 10 GB loopback, and 1 GB over
@@ -42,7 +42,7 @@ streams (single stream today), `sendfile`/zero-copy, batched bitmap
 checkpoints (persisted per chunk today), binding bitmap validity to
 `transferId`+size+hashes (sidecar trusted today), sender-side folder
 trees (CLI sends flat files; receiver already handles nested relative
-paths safely), mtime restoration, TLS, LocalSend v2 compat, swarm mode.
+paths safely), mtime restoration, LocalSend v2 compat, swarm mode. (LAN TLS landed 2026-12-12 — see `14-p3-wan-design.md` Phase 0.)
 
 ## Manifest
 

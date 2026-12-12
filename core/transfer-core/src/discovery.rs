@@ -65,6 +65,15 @@ pub type PeerCallback = Arc<dyn Fn(PeerInfo) + Send + Sync + 'static>;
 /// Stable-ish fingerprint for a device with no persisted identity yet
 /// (CLI/desktop): BLAKE3 of "alias:port". Android shell passes a
 /// persisted random device id instead.
+///
+/// Deprecated: unauthenticated string fingerprints are spoofable and
+/// are no longer trusted for anything security-relevant. Use
+/// [`crate::crypto::Identity::fingerprint`] (hex SHA-256 of the
+/// device's Ed25519 certificate) instead; shells are migrating away
+/// from this helper.
+#[deprecated(
+    note = "spoofable unauthenticated fingerprint; use crypto::Identity::fingerprint() instead"
+)]
 pub fn fingerprint_for(alias: &str, port: u16) -> String {
     blake3::hash(format!("{alias}:{port}").as_bytes())
         .to_hex()
@@ -73,7 +82,13 @@ pub fn fingerprint_for(alias: &str, port: u16) -> String {
 
 /// QR pairing payload rendered by a serving desktop/CLI and scanned by a
 /// phone to connect without LAN discovery. `v` is the payload schema
-/// version (currently 1); `fp`/`did` carry the serving device fingerprint.
+/// version (1 = original, 2 = adds the optional `pk` field);
+/// `fp`/`did` carry the serving device fingerprint.
+///
+/// `pk` is the host's Ed25519 public key (base64url of the SPKI DER,
+/// when present) so a joiner can pin the host identity out-of-band
+/// before connecting. Absent in v1 payloads, hence the serde default
+/// and skip-if-none serialization.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QrPayload {
     pub v: u32,
@@ -82,23 +97,23 @@ pub struct QrPayload {
     pub port: u16,
     pub fp: String,
     pub did: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pk: Option<String>,
 }
 
-/// Parse and validate a scanned QR payload. Rejects oversized input,
-/// non-JSON garbage, unsupported versions, non-IPv4 addresses, and port 0.
+/// Parse and validate a scanned QR payload. Versions 1 and 2 are
+/// accepted (v2 adds the optional `pk` field; v1 payloads parse with
+/// `pk == None`). Rejects oversized input, non-JSON garbage,
+/// unsupported versions, non-IPv4 addresses, and port 0.
 pub fn parse_qr_payload(raw: &str) -> anyhow::Result<QrPayload> {
     let trimmed = raw.trim();
     if trimmed.len() > 2048 {
-        anyhow::bail!(
-            "qr payload too large: {} bytes (max 2048)",
-            trimmed.len()
-        );
+        anyhow::bail!("qr payload too large: {} bytes (max 2048)", trimmed.len());
     }
-    let payload: QrPayload =
-        serde_json::from_str(trimmed).context("parsing qr payload JSON")?;
-    if payload.v != 1 {
+    let payload: QrPayload = serde_json::from_str(trimmed).context("parsing qr payload JSON")?;
+    if payload.v != 1 && payload.v != 2 {
         anyhow::bail!(
-            "unsupported qr payload version {} (expected 1)",
+            "unsupported qr payload version {} (expected 1 or 2)",
             payload.v
         );
     }
@@ -141,9 +156,7 @@ pub async fn discovery_loop(
     on_peer: &Option<PeerCallback>,
 ) -> anyhow::Result<()> {
     let socket = UdpSocket::bind(("0.0.0.0", DEFAULT_PORT)).await?;
-    let group: std::net::Ipv4Addr = MULTICAST_ADDR
-        .parse()
-        .context("parsing multicast group")?;
+    let group: std::net::Ipv4Addr = MULTICAST_ADDR.parse().context("parsing multicast group")?;
     // Best-effort join: some NICs/drivers refuse; sending still works.
     let _ = socket.join_multicast_v4(group, std::net::Ipv4Addr::UNSPECIFIED);
 
@@ -171,7 +184,8 @@ pub async fn discovery_loop(
             let _ = socket.send_to(&own_bytes, dest).await;
             announce_at = tokio::time::Instant::now();
         }
-        let recv = tokio::time::timeout(Duration::from_millis(500), socket.recv_from(&mut buf)).await;
+        let recv =
+            tokio::time::timeout(Duration::from_millis(500), socket.recv_from(&mut buf)).await;
         let Ok(Ok((len, src))) = recv else {
             continue;
         };
@@ -323,7 +337,11 @@ pub fn mdns_register(
 ) -> anyhow::Result<MdnsRegistration> {
     let daemon = mdns_sd::ServiceDaemon::new().context("creating mDNS daemon")?;
     let host_name = format!("{alias}.local.");
-    let properties = [("fp", fingerprint), ("alias", alias), ("device_type", device_type)];
+    let properties = [
+        ("fp", fingerprint),
+        ("alias", alias),
+        ("device_type", device_type),
+    ];
     let service_info = mdns_sd::ServiceInfo::new(
         MDNS_SERVICE_TYPE,
         alias,
@@ -453,9 +471,13 @@ mod tests {
         assert_eq!(p.port, 53317);
         assert_eq!(p.fp, "abc123");
         assert_eq!(p.did, "abc123");
+        assert_eq!(p.pk, None);
         // Surrounding whitespace (e.g. scanner padding) is tolerated.
         let padded = format!("  {raw}\n");
-        assert_eq!(parse_qr_payload(&padded).expect("padded").ip, "192.168.1.42");
+        assert_eq!(
+            parse_qr_payload(&padded).expect("padded").ip,
+            "192.168.1.42"
+        );
     }
 
     #[test]
@@ -505,8 +527,20 @@ mod tests {
     }
 
     #[test]
+    fn v2_payload_with_pk_parses() {
+        let raw = r#"{"v":2,"name":"x","ip":"192.168.1.42","port":53317,"fp":"f","did":"d","pk":"MCowBQYDK2VwAyEAabc"}"#;
+        let p = parse_qr_payload(raw).expect("v2 payload with pk parses");
+        assert_eq!(p.v, 2);
+        assert_eq!(p.pk.as_deref(), Some("MCowBQYDK2VwAyEAabc"));
+        // v2 without the optional pk still parses, with pk = None.
+        let raw = r#"{"v":2,"name":"x","ip":"192.168.1.42","port":53317,"fp":"f","did":"d"}"#;
+        let p = parse_qr_payload(raw).expect("v2 payload without pk parses");
+        assert_eq!(p.pk, None);
+    }
+
+    #[test]
     fn wrong_version_rejected() {
-        let raw = r#"{"v":2,"name":"x","ip":"192.168.1.42","port":53317,"fp":"f","did":"f"}"#;
+        let raw = r#"{"v":3,"name":"x","ip":"192.168.1.42","port":53317,"fp":"f","did":"f"}"#;
         assert!(parse_qr_payload(raw).is_err());
     }
 }

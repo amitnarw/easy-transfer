@@ -1,7 +1,7 @@
 //! Headless EasyTransfer CLI — the P0 gate vehicle (docs/12-roadmap.md).
 //!
 //!   easy-transfer serve [--dir DIR] [--port N] [--ip IP]
-//!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep]
+//!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP]
 //!   easy-transfer hash <FILE>
 
 use std::path::PathBuf;
@@ -13,14 +13,65 @@ fn usage() -> ! {
         "EasyTransfer CLI (P0)\n\n\
          USAGE:\n  \
          easy-transfer serve [--dir DIR] [--port N] [--ip IP]\n  \
-         easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep]\n  \
+         easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP]\n  \
          easy-transfer hash <FILE>\n\n\
          --sweep (send only, no value): if --to is absent, sweep the local\n\
          subnet for a receiver and send to the first peer found.\n\
+         --expect-fp FP (send only): pin the peer's TLS certificate\n\
+         fingerprint; the transfer is rejected if it differs. Default is\n\
+         TOFU (accept any peer certificate).\n\
+         Data dir (identity + trust store): $ET_DATA_DIR if set, else\n\
+         %LOCALAPPDATA%\\EasyTransfer on Windows, else\n\
+         $XDG_DATA_HOME/easy-transfer or ~/.local/share/easy-transfer.\n\
          Resume: kill serve mid-transfer, restart it, re-run send —\n\
          only missing chunks are re-sent. Verify speed vs `iperf3`."
     );
     std::process::exit(2);
+}
+
+/// Identity/trust-store directory: `$ET_DATA_DIR`, else the platform
+/// default (`%LOCALAPPDATA%\EasyTransfer` on Windows, else
+/// `$XDG_DATA_HOME/easy-transfer` or `~/.local/share/easy-transfer`).
+fn data_dir() -> PathBuf {
+    if let Ok(v) = std::env::var("ET_DATA_DIR") {
+        if !v.trim().is_empty() {
+            return PathBuf::from(v);
+        }
+    }
+    if cfg!(windows) {
+        if let Ok(v) = std::env::var("LOCALAPPDATA") {
+            if !v.trim().is_empty() {
+                return PathBuf::from(v).join("EasyTransfer");
+            }
+        }
+        if let Ok(v) = std::env::var("USERPROFILE") {
+            if !v.trim().is_empty() {
+                return PathBuf::from(v)
+                    .join("AppData")
+                    .join("Local")
+                    .join("EasyTransfer");
+            }
+        }
+    } else {
+        if let Ok(v) = std::env::var("XDG_DATA_HOME") {
+            if !v.trim().is_empty() {
+                return PathBuf::from(v).join("easy-transfer");
+            }
+        }
+        if let Ok(v) = std::env::var("HOME") {
+            if !v.trim().is_empty() {
+                return PathBuf::from(v)
+                    .join(".local")
+                    .join("share")
+                    .join("easy-transfer");
+            }
+        }
+    }
+    PathBuf::from(".easy-transfer")
+}
+
+fn load_identity() -> anyhow::Result<transfer_core::crypto::Identity> {
+    transfer_core::crypto::Identity::load_or_create(&data_dir())
 }
 
 fn opt(args: &[String], name: &str) -> Option<String> {
@@ -44,12 +95,17 @@ async fn main() -> anyhow::Result<()> {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(DEFAULT_PORT);
             let ip_override = opt(&args, "--ip");
+            // Device identity (TLS cert + trust store) persisted in the
+            // data dir; created on first run.
+            let identity = load_identity()?;
+            let fingerprint = identity.fingerprint().to_string();
+            let device_id = identity.device_id().to_string();
+            eprintln!("[easy-transfer] device fingerprint {fingerprint}");
             // LAN discovery alongside the receiver: peers (phone app, other
             // CLIs) see us via multicast, and we log peers we see.
             let alias = std::env::var("COMPUTERNAME")
                 .or_else(|_| std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_| "desktop".to_string());
-            let fingerprint = transfer_core::discovery::fingerprint_for(&alias, port);
             let token = transfer_core::transfer::new_cancel_token();
             let discovery_alias = alias.clone();
             let discovery_fingerprint = fingerprint.clone();
@@ -93,7 +149,8 @@ async fn main() -> anyhow::Result<()> {
                 ip,
                 port,
                 fp: fingerprint.clone(),
-                did: fingerprint.clone(),
+                did: device_id.clone(),
+                pk: None,
             };
             match serde_json::to_string(&payload) {
                 Ok(json) => {
@@ -117,7 +174,31 @@ async fn main() -> anyhow::Result<()> {
                     eprintln!("[easy-transfer] qr payload serialize failed: {e}");
                 }
             }
-            transfer_core::transfer::serve(dir, port).await
+            // The engine only offers one-shot receives: loop, logging
+            // and continuing past interrupted transfers (partials
+            // persist for resume), like the old accept loop did.
+            let serve_token = transfer_core::transfer::new_cancel_token();
+            loop {
+                match transfer_core::transfer::serve_once_with(
+                    dir.clone(),
+                    port,
+                    &identity,
+                    &serve_token,
+                    &None,
+                    &None,
+                )
+                .await
+                {
+                    Ok(()) => eprintln!("[easy-transfer] transfer complete"),
+                    Err(e) => {
+                        eprintln!(
+                            "[easy-transfer] transfer interrupted: {e:#} \
+                             (resume by re-running send; listening again)"
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    }
+                }
+            }
         }
         "send" => {
             let chunk_size: u64 = opt(&args, "--chunk-size")
@@ -128,7 +209,7 @@ async fn main() -> anyhow::Result<()> {
             let mut i = 1;
             while i < args.len() {
                 let a = &args[i];
-                if a == "--to" || a == "--chunk-size" {
+                if a == "--to" || a == "--chunk-size" || a == "--expect-fp" {
                     i += 2;
                     continue;
                 }
@@ -148,16 +229,16 @@ async fn main() -> anyhow::Result<()> {
                 eprintln!("error: at least one FILE is required\n");
                 usage();
             }
+            // Device identity (TLS cert) persisted in the data dir;
+            // created on first run. Also our discovery/sweep fingerprint.
+            let identity = load_identity()?;
+            let expected_fingerprint = opt(&args, "--expect-fp");
             // --to wins over --sweep; --to is only required when --sweep
             // is absent.
             let to = match opt(&args, "--to") {
                 Some(to) => to,
                 None if sweep => {
-                    let sweep_alias = std::env::var("COMPUTERNAME")
-                        .or_else(|_| std::env::var("HOSTNAME"))
-                        .unwrap_or_else(|_| "desktop".to_string());
-                    let sweep_fp =
-                        transfer_core::discovery::fingerprint_for(&sweep_alias, DEFAULT_PORT);
+                    let sweep_fp = identity.fingerprint().to_string();
                     let peers: Arc<Mutex<Vec<transfer_core::discovery::PeerInfo>>> =
                         Arc::new(Mutex::new(Vec::new()));
                     let peers_cb = Arc::clone(&peers);
@@ -213,17 +294,21 @@ async fn main() -> anyhow::Result<()> {
             let alias = std::env::var("COMPUTERNAME")
                 .or_else(|_| std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_| "desktop".to_string());
-            let fingerprint = transfer_core::discovery::fingerprint_for(&alias, DEFAULT_PORT);
             let stats = transfer_core::transfer::send_files_with(
                 &files,
                 &to,
+                &identity,
+                expected_fingerprint.as_deref(),
                 chunk_size,
                 &transfer_core::transfer::new_cancel_token(),
                 &None,
                 &alias,
-                fingerprint,
             )
             .await?;
+            eprintln!(
+                "[easy-transfer] peer fingerprint {}",
+                stats.peer_fingerprint
+            );
             let secs = t0.elapsed().as_secs_f64();
             let mbps = if secs > 0.0 {
                 stats.bytes_sent as f64 / secs / 1_000_000.0

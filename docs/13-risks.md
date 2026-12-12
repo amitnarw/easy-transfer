@@ -44,6 +44,8 @@
     BLAKE3(alias:port); Android: persisted random UUID) used as a
     display/trust string, and trusted-device auto-accept trusts it.
     Anyone on the LAN can spoof a trusted fingerprint.
+    **Status 2026-12-12: mitigated on LAN** — mTLS cert pinning +
+    authenticated-fingerprint trust (Phase 0); WAN trust still to come (Phase 1+).
 12. **Bitmap not bound to transfer identity.** Receiver trusts the
     on-disk bitmap sidecar unbound to transferId/size/chunk hashes →
     wrong-file resume corruption risk if the partial is mismatched.

@@ -42,9 +42,9 @@
 |---|---|---|
 | `discovery` | mDNS (`_easytransfer._tcp`), UDP multicast, subnet sweep, QR payload, manual IP | ✅ multicast announce+listen, mDNS register/browse (mdns-sd), UDP-probe sweep, QR payload/gen/parse |
 | `protocol` | Manifest, chunk bitmap, resume FSM, framing (incl. LocalSend v2 compat layer) | ✅ own-mode framing + bitmap resume; ❌ LocalSend v2 compat layer |
-| `transport` | LAN TCP+TLS (`rustls`), QUIC (`quinn`), WebRTC data channel client, TURN client | 🟡 LAN TCP plain (P0 spike framing); ❌ TLS/QUIC/WebRTC/TURN |
+| `transport` | LAN TCP+TLS (`rustls`), QUIC (`quinn`), WebRTC data channel client, TURN client | 🟡 LAN TCP+TLS implemented 2026-12-12 (mTLS pinning, ring provider); ❌ QUIC/WebRTC/TURN |
 | `transfer` | Streaming sender/receiver, parallel chunk streams, flow control, cancel | 🟡 single-stream sender/receiver + progress/cancel tokens; ❌ parallel streams, flow control |
-| `crypto` | BLAKE3/SHA-256 verification, X25519 device keys, PAKE session keys (WAN) | 🟡 BLAKE3 per-chunk + whole-file only; ❌ device keys/PAKE/TLS identity |
+| `crypto` | BLAKE3/SHA-256 verification, X25519 device keys, PAKE session keys (WAN) | 🟡 BLAKE3 + Ed25519 device identity/cert pinning (2026-12-12); ❌ PAKE/X25519 (WAN phases) |
 | `store` | On-disk bitmap persistence, partial-file management, history DB | 🟡 bitmap sidecar + partials (persist per chunk); ❌ history DB |
 
 Shells: Android (UniFFI + foreground service) ✅ implemented; desktop

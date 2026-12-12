@@ -70,6 +70,9 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Idempotent engine identity init (also done in TransferService):
+        // makes the cert fingerprint available before the service starts.
+        TransferService.ensureIdentity(this)
         setContent {
             MaterialTheme {
                 EasyTransferScreen()
@@ -81,14 +84,35 @@ class MainActivity : ComponentActivity() {
 private const val TEST_FILE_MB = 16
 private const val TEST_FILE_NAME = "et-test.bin"
 
-private fun startSendService(context: Context, path: String, peer: String) {
+private fun startSendService(
+    context: Context, path: String, peer: String, expectedFingerprint: String? = null
+) {
     val intent = Intent(context, TransferService::class.java).apply {
         action = TransferService.ACTION_SEND
         putExtra(TransferService.EXTRA_PATH, path)
         putExtra(TransferService.EXTRA_PEER, peer)
+        if (!expectedFingerprint.isNullOrBlank()) {
+            putExtra(TransferService.EXTRA_EXPECTED_FP, expectedFingerprint)
+        }
     }
     ContextCompat.startForegroundService(context, intent)
 }
+
+/** Pin (or, with null/blank, clear) the expected cert fingerprint for sends. */
+private fun setExpectedFp(context: Context, fingerprint: String?) {
+    val editor = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE).edit()
+    if (fingerprint.isNullOrBlank()) {
+        editor.remove(TransferService.KEY_EXPECTED_FP)
+    } else {
+        editor.putString(TransferService.KEY_EXPECTED_FP, fingerprint)
+    }
+    editor.apply()
+}
+
+private fun expectedFp(context: Context): String? =
+    context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
+        .getString(TransferService.KEY_EXPECTED_FP, null)
+        ?.takeIf { it.isNotBlank() }
 
 @Composable
 private fun EasyTransferScreen() {
@@ -148,7 +172,7 @@ private fun EasyTransferScreen() {
                 val file = work()
                 val hash = withContext(Dispatchers.IO) { hashFile(file.absolutePath) }
                 log("$label hash=$hash")
-                startSendService(context, file.absolutePath, peer.trim())
+                startSendService(context, file.absolutePath, peer.trim(), expectedFp(context))
                 log("send queued -> ${peer.trim()} (service)")
             } catch (t: Throwable) {
                 log("send failed: ${t.message}")
@@ -181,23 +205,27 @@ private fun EasyTransferScreen() {
 
     /**
      * Validate a scanned QR payload (docs/protocol.md §1) and fill the peer
-     * field. The scanned fingerprint is informational only — it is NOT
-     * added to the trust store (that store trusts *senders*, and QR is
-     * unauthenticated on plain-TCP LAN today).
+     * field. When the payload carries a fingerprint, pin it as expected_fp:
+     * with TLS the sender verifies the receiver's cert against it (v1
+     * payloads' fp is treated the same way — against a new peer the engine
+     * pin simply fails loudly). The scanned fp is NOT added to the trust
+     * store (that store trusts *senders*, and QR is unauthenticated).
      */
     fun applyQrPayload(raw: String): Boolean {
         return try {
             if (raw.length > 2048) return false
             val obj = JSONObject(raw)
-            if (obj.optInt("v", 0) != 1) return false
+            if (obj.optInt("v", 0) < 1) return false
             val ip = obj.optString("ip")
             val port = obj.optInt("port", 0)
             if (!Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$").matches(ip)) return false
             if (ip.split('.').any { it.toInt() > 255 }) return false
             if (port !in 1..65535) return false
             peer = "$ip:$port"
+            val fp = obj.optString("fp")
+            setExpectedFp(context, fp.takeIf { it.isNotBlank() })
             val name = obj.optString("name").ifBlank { "?" }
-            log("QR peer: $name -> $peer fp=${obj.optString("fp").take(8)}")
+            log("QR peer: $name -> $peer fp=${fp.take(8)}")
             true
         } catch (t: Throwable) {
             false
@@ -247,7 +275,11 @@ private fun EasyTransferScreen() {
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
             value = peer,
-            onValueChange = { peer = it },
+            onValueChange = { value ->
+                peer = value
+                // Manual edits invalidate any pinned cert fingerprint.
+                setExpectedFp(context, null)
+            },
             label = { Text("Peer (PC ip:port)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -261,7 +293,11 @@ private fun EasyTransferScreen() {
             discovered.forEach { p ->
                 Button(onClick = {
                     peer = p.address
-                    log("peer selected: ${p.label} -> ${p.address}")
+                    setExpectedFp(context, p.fingerprint)
+                    log(
+                        "peer selected: ${p.label} -> ${p.address}" +
+                            if (p.fingerprint.isNotBlank()) " fp=${p.fingerprint.take(8)}" else ""
+                    )
                 }) { Text("${p.label} · ${p.address}") }
                 Spacer(Modifier.height(4.dp))
             }

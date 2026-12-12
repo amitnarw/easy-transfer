@@ -21,7 +21,8 @@ import dev.easytransfer.ffi.startDiscovery
 import dev.easytransfer.ffi.sweepPeers
 import dev.easytransfer.ffi.startSend
 import dev.easytransfer.ffi.startServeOnceGated
-import java.util.UUID
+import dev.easytransfer.ffi.initIdentity
+import dev.easytransfer.ffi.deviceFingerprint as ffiDeviceFingerprint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,7 +51,7 @@ import java.io.File
  * notification may be hidden on Android 13+.
  */
 /** One discovered peer as shown in the UI peer-picker. */
-data class PeerUi(val label: String, val address: String)
+data class PeerUi(val label: String, val address: String, val fingerprint: String = "")
 
 class TransferService : Service() {
 
@@ -70,8 +71,18 @@ class TransferService : Service() {
         const val PREFS = "easytransfer_prefs"
         const val KEY_SAF_TREE = "saf_tree_uri"
 
-        /** Persisted random device id used as discovery fingerprint. */
-        const val KEY_DEVICE_ID = "device_id"
+        /** Intent extra: expected TLS cert fingerprint for a send (absent = none). */
+        const val EXTRA_EXPECTED_FP = "expected_fp"
+
+        /** Pref: expected TLS cert fingerprint pinned for the current peer. */
+        const val KEY_EXPECTED_FP = "expected_fp"
+
+        // Legacy pre-TLS keys, backed up once by migrateLegacyPrefsOnce().
+        private const val KEY_DEVICE_ID_LEGACY = "device_id"
+        private const val KEY_DEVICE_ID_PRETLS_V1 = "device_id_pretls_v1"
+        private const val KEY_TRUSTED_LEGACY = "trusted_fingerprints"
+        private const val KEY_TRUSTED_PRETLS_V1 = "trusted_fingerprints_pretls_v1"
+        private const val KEY_PRETLS_MIGRATED = "pretls_migration_v1_done"
 
         /** Latest engine/service status, collected by the UI log. */
         val status = MutableStateFlow("idle")
@@ -85,15 +96,24 @@ class TransferService : Service() {
         @Volatile
         var serving: Boolean = false
 
-        /** Persisted random device id (discovery fingerprint + sender identity). */
-        fun deviceFingerprintStatic(context: Context): String {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            var fingerprint = prefs.getString(KEY_DEVICE_ID, null)
-            if (fingerprint == null) {
-                fingerprint = UUID.randomUUID().toString()
-                prefs.edit().putString(KEY_DEVICE_ID, fingerprint).apply()
+        @Volatile
+        private var cachedFingerprint: String = ""
+
+        /**
+         * Initialize the engine identity (idempotent; Rust OnceLock) using
+         * app filesDir, then refresh the cached cert fingerprint.
+         */
+        fun ensureIdentity(context: Context) {
+            runCatching { initIdentity(context.filesDir.absolutePath) }
+            runCatching { ffiDeviceFingerprint() }.onSuccess {
+                if (it.isNotBlank()) cachedFingerprint = it
             }
-            return fingerprint
+        }
+
+        /** Engine cert fingerprint ("" until identity init succeeds). */
+        fun deviceFingerprintStatic(context: Context): String {
+            if (cachedFingerprint.isBlank()) ensureIdentity(context)
+            return cachedFingerprint
         }
     }
 
@@ -123,6 +143,9 @@ class TransferService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // Engine identity first (idempotent): discovery/serve/send use it.
+        ensureIdentity(this)
+        migrateLegacyPrefsOnce()
         PreparePromptBridge.init(applicationContext)
         val channel = NotificationChannel(
             "transfers", "Transfers", NotificationManager.IMPORTANCE_LOW
@@ -150,6 +173,8 @@ class TransferService : Service() {
             ACTION_SEND -> {
                 val path = intent.getStringExtra(EXTRA_PATH).orEmpty()
                 val peer = intent.getStringExtra(EXTRA_PEER).orEmpty()
+                val expectedFp = intent.getStringExtra(EXTRA_EXPECTED_FP)
+                    ?.takeIf { it.isNotBlank() }
                 scope.launch {
                     status.value = "Sending ${File(path).name} -> $peer"
                     progressPercent = -1
@@ -158,7 +183,7 @@ class TransferService : Service() {
                     try {
                         val handle = startSend(
                             listOf(path), peer,
-                            Build.MODEL ?: "Android", deviceFingerprint()
+                            Build.MODEL ?: "Android", expectedFp
                         )
                         currentHandle = handle
                         val outcome = pollHandle(handle, "Sending")
@@ -311,21 +336,39 @@ class TransferService : Service() {
             .notify(1, buildNotification(status.value))
     }
 
-    /** Persisted random device id (discovery fingerprint + sender identity). */
-    private fun deviceFingerprint(): String = deviceFingerprintStatic(this)
+    /**
+     * One-time pre-TLS prefs migration: back the legacy UUID device id and
+     * trusted-fingerprint set up under *_pretls_v1 keys, then remove the
+     * originals (identity/trust now live in the engine). Guarded by a flag
+     * pref so it runs only once.
+     */
+    private fun migrateLegacyPrefsOnce() {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_PRETLS_MIGRATED, false)) return
+        val editor = prefs.edit()
+        prefs.getString(KEY_DEVICE_ID_LEGACY, null)?.let {
+            editor.putString(KEY_DEVICE_ID_PRETLS_V1, it)
+            editor.remove(KEY_DEVICE_ID_LEGACY)
+        }
+        prefs.getStringSet(KEY_TRUSTED_LEGACY, null)?.let {
+            editor.putStringSet(KEY_TRUSTED_PRETLS_V1, HashSet(it))
+            editor.remove(KEY_TRUSTED_LEGACY)
+        }
+        editor.putBoolean(KEY_PRETLS_MIGRATED, true).apply()
+    }
 
     /** Start announce+listen (idempotent) and hold the MulticastLock. */
     private fun startDiscovery() {
         if (discoveryHandle?.isRunning() == true) return
         acquireMulticastLock()
-        val handle = startDiscovery(Build.MODEL ?: "Android", deviceFingerprint(), "mobile")
+        val handle = startDiscovery(Build.MODEL ?: "Android", "mobile")
         discoveryHandle = handle
         status.value = "Discovering peers…"
         notifyStatus()
         scope.launch {
             while (handle.isRunning()) {
                 val fromDiscovery = handle.peers().map {
-                    PeerUi("${it.alias} (${it.deviceType})", "${it.ip}:${it.port}")
+                    PeerUi("${it.alias} (${it.deviceType})", "${it.ip}:${it.port}", it.fingerprint)
                 }
                 val list = (fromDiscovery + sweepExtra).distinctBy { it.address }
                 if (list != peers.value) peers.value = list
@@ -335,10 +378,10 @@ class TransferService : Service() {
         // One-shot subnet sweep as multicast/mDNS fallback (merges into list).
         scope.launch {
             try {
-                val found = sweepPeers(deviceFingerprint())
+                val found = sweepPeers()
                 if (found.isNotEmpty()) {
                     sweepExtra = found.map {
-                        PeerUi("${it.alias} (${it.deviceType})", "${it.ip}:${it.port}")
+                        PeerUi("${it.alias} (${it.deviceType})", "${it.ip}:${it.port}", it.fingerprint)
                     }
                 }
             } catch (t: Throwable) {

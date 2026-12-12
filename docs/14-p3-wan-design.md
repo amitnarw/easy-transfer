@@ -1,6 +1,8 @@
 # 14 — P3 WAN design (spike synthesis, 2026-12-11)
 
-Status: **design spike complete; implementation not started.** Synthesized
+Status: **Phase 0 implemented 2026-12-12** (transport trait, engine
+identity, LAN mTLS pinning, trust migration — device-verified);
+Phases 1-4 not started. Synthesized
 from three parallel read-only spike reports (transport/NAT, pairing/crypto,
 signaling/engine) grounded in the current code and `docs/04`, `docs/06`,
 `docs/protocol.md`, `docs/13`. Where the spikes disagreed, the adopted
