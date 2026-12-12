@@ -140,17 +140,22 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     room/typed generators, bindings regen), GUI WAN card (signaling
     URL, QR v2, typed generate/receive, send-over-WAN), Android WAN
     (second serve loop in FGS sharing staging->SAF pipeline, typed/QR
-    pairing UI, share-queue send). Official 5G gate ATTEMPTED: phone
-    on mobile data (Wi-Fi off) reached the GUI via Cloudflare quick
-    tunnel — register/SPAKE2/tunnel/mTLS/manifest/trusted auto-accept
-    all worked — but bulk throughput measured ~0.2 MB/s (quick tunnel
-    byte-throttles ~1 MB/s, confirmed PC-side; 64 MB took 157-204 s),
-    so the 2 GB file was aborted at ~5% (also PC disk filled mid-test).
-    Mitigations landed: tunnel frames 32->240 KiB, server frame cap
-    1 MiB, relay bucket split. Gate completion pending a faster relay
-    (Phase 4 VPS) or a ~35 min quick-tunnel run; phone APK rebuilt
-    with larger frames ready to install.
-    Next: re-run 5G gate to completion, then Phase 3 direct transport.
+    pairing UI, share-queue send). Official 5G gate ATTEMPTED TWICE:
+    phone on mobile data (Wi-Fi off) reached the GUI via Cloudflare
+    quick tunnel — register/SPAKE2/tunnel/mTLS/manifest/trusted
+    auto-accept all worked both times — but bulk throughput failed:
+    attempt #1 ~0.2 MB/s aborted at ~5% (PC disk also filled mid-test);
+    attempt #2 with rebuilt APK (240 KiB frames, frames 32->240 KiB,
+    server cap 1 MiB) collapsed to ~0.03 MB/s on the phone leg
+    (6/512 chunks in ~5 min, then 2 in ~4 min) and was aborted.
+    Quick tunnel byte-throttles ~1 MB/s (confirmed PC-side: plain HTTP
+    64 MB/65 s, WS relay 64 MB/157-204 s); phone-doze ruled out
+    (wake lock held for whole send). Decision 2026-12-12: proceed on
+    gathered evidence (internet path proven; bulk 2 GB completion
+    already proven locally at 39 MB/s); 2 GB-over-mobile completion
+    deferred to Phase 4 VPS relay, non-blocking.
+    Next: P3 Phase 3 direct-transport spike (QUIC vs WebRTC measured
+    on a real path), then ship winner; Phase 4 VPS completes the gate.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

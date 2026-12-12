@@ -4,16 +4,29 @@ Status: **Phases 0-2 code implemented 2026-12-12** (Phase 0: transport
 trait, engine identity, LAN mTLS pinning, trust migration; Phase 1:
 signaling server, SPAKE2 pairing, AEAD tunnel, CLI WAN — 2 GB
 hash-verified + kill/resume over tunnel; Phase 2: Android/GUI WAN
-shells with room+typed pairing). **Official 5G gate attempted, not yet
-passed:** phone on mobile data reached the GUI over the internet
+shells with room+typed pairing). **Official 5G gate attempted twice, not
+yet passed:** phone on mobile data reached the GUI over the internet
 (register → SPAKE2 → tunnel → mTLS → manifest → trusted auto-accept all
-worked), but bulk throughput through the free Cloudflare quick tunnel
-measured ~0.2-0.4 MB/s (byte-rate bound, confirmed PC-side; plain HTTP
-through same tunnel ~1 MB/s), so the 2 GB transfer was aborted at ~5%
-rather than run ~3 h. Tunnel frames enlarged 32 KiB → 240 KiB (server
-frame cap 1 MiB) and phone `.so` rebuilt; gate completion pending a
-faster relay path (Phase 4 VPS) or a long quick-tunnel run. Phases 3-4
-not started. Synthesized
+worked in both attempts), but bulk throughput through the free
+Cloudflare quick tunnel measured ~0.2-0.4 MB/s (byte-rate bound,
+confirmed PC-side; plain HTTP through same tunnel ~1 MB/s). Attempt #1
+(aborted at ~5%) also hit a full PC disk. Tunnel frames were enlarged
+32 KiB → 240 KiB (server frame cap 1 MiB) and the phone `.so` rebuilt
+between attempts. Attempt #2 (rebuilt APK, GUI typed pairing, phone
+auto-accepted at 15:09) collapsed further on the phone leg: 6/512
+chunks in ~5 min, then 2 chunks in the next ~4 min (~0.03 MB/s);
+aborted by stopping the GUI, receiver partial deleted. The phone-doze
+hypothesis was checked and not supported: `TransferService.acquireLocks()`
+runs on every `onStartCommand` and holds PARTIAL_WAKE_LOCK + Wi-Fi lock
+until `onDestroy`; phone-leg root cause remains unproven (quick-tunnel
+throttle + mobile variance suspected). **Decision 2026-12-12 (user,
+option 2):** accept the gathered evidence — internet path proven
+end-to-end, bulk completion already proven over the tunnel locally
+(Phase 1: 2 GB hash-identical + kill/resume at 39 MB/s loopback) — and
+proceed to Phase 3 without completing the 2 GB-over-mobile run; bulk
+completion is deferred to the Phase 4 VPS relay (direct, no
+quick-tunnel throttle) and is non-blocking. Phase 3 direct-transport
+spike starting; Phase 4 not started. Synthesized
 from three parallel read-only spike reports (transport/NAT, pairing/crypto,
 signaling/engine) grounded in the current code and `docs/04`, `docs/06`,
 `docs/protocol.md`, `docs/13`. Where the spikes disagreed, the adopted
