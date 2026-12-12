@@ -1015,15 +1015,117 @@ pub async fn send_files_wan(
 
 // ---------- P3 Phase 3 direct transport (docs/15, feature `direct-iroh`) ----------
 
-/// How long the sender waits for a direct iroh connection before
-/// falling back to the signaling tunnel.
+/// How long the sender waits for a direct iroh connection after the
+/// receiver offered its live address over the authenticated tunnel.
 #[cfg(feature = "direct-iroh")]
-const DIRECT_CONNECT_TIMEOUT_SECS: u64 = 20;
-/// How long the receiver waits for an incoming direct connection
-/// before falling back to accepting over the tunnel. Must exceed the
-/// sender's connect timeout so both sides fall back coherently.
+const DIRECT_CONNECT_TIMEOUT_SECS: u64 = 30;
+/// How long the sender waits for the receiver's address offer (the
+/// receiver binds its endpoint and waits for a home relay first).
 #[cfg(feature = "direct-iroh")]
-const DIRECT_ACCEPT_TIMEOUT_SECS: u64 = 30;
+const DIRECT_OFFER_TIMEOUT_SECS: u64 = 30;
+/// How long the receiver waits for the sender's direct/tunnel
+/// decision. Covers the sender's bind + connect timeouts plus margin.
+#[cfg(feature = "direct-iroh")]
+const DIRECT_DECISION_TIMEOUT_SECS: u64 = 60;
+/// How long the receiver's concurrent accept waits for the direct
+/// connection. Must cover the sender's bind + connect timeouts (the
+/// accept races the dial, not the decision) plus margin.
+#[cfg(feature = "direct-iroh")]
+const DIRECT_ACCEPT_TIMEOUT_SECS: u64 = 45;
+
+/// Control bytes exchanged inside the authenticated tunnel TLS stream
+/// before any transfer data (docs/15 M2g): the receiver offers its
+/// live iroh `EndpointAddr` (or `TUNNEL` when direct is unavailable),
+/// the sender answers with the path it will use.
+#[cfg(feature = "direct-iroh")]
+const DIRECT_CTRL_TUNNEL: u8 = 0x00;
+#[cfg(feature = "direct-iroh")]
+const DIRECT_CTRL_OFFER: u8 = 0x01;
+
+/// Write the receiver's address offer (or `TUNNEL`) on the control
+/// stream. The payload is length-prefixed JSON of iroh's `EndpointAddr`
+/// (relay URL + IP candidates + endpoint id).
+#[cfg(feature = "direct-iroh")]
+async fn write_direct_offer<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    addr_json: Option<&[u8]>,
+) -> anyhow::Result<()> {
+    match addr_json {
+        Some(bytes) => {
+            anyhow::ensure!(bytes.len() <= 64 * 1024, "direct offer too large");
+            stream.write_all(&[DIRECT_CTRL_OFFER]).await?;
+            stream
+                .write_all(&(bytes.len() as u32).to_be_bytes())
+                .await?;
+            stream.write_all(bytes).await?;
+        }
+        None => stream.write_all(&[DIRECT_CTRL_TUNNEL]).await?,
+    }
+    stream.flush().await.context("flushing direct offer")?;
+    Ok(())
+}
+
+/// Read the receiver's offer: `None` = use the tunnel, `Some(json)` =
+/// dial the encoded `EndpointAddr`.
+#[cfg(feature = "direct-iroh")]
+async fn read_direct_offer<S: AsyncRead + Unpin>(stream: &mut S) -> anyhow::Result<Option<Vec<u8>>> {
+    let mut status = [0u8; 1];
+    stream
+        .read_exact(&mut status)
+        .await
+        .context("reading direct offer status")?;
+    if status[0] == DIRECT_CTRL_TUNNEL {
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        status[0] == DIRECT_CTRL_OFFER,
+        "unexpected direct offer status 0x{:02x}",
+        status[0]
+    );
+    let mut len = [0u8; 4];
+    stream
+        .read_exact(&mut len)
+        .await
+        .context("reading direct offer length")?;
+    let len = u32::from_be_bytes(len) as usize;
+    anyhow::ensure!(len <= 64 * 1024, "direct offer too large ({len} bytes)");
+    let mut buf = vec![0u8; len];
+    stream
+        .read_exact(&mut buf)
+        .await
+        .context("reading direct offer payload")?;
+    Ok(Some(buf))
+}
+
+#[cfg(feature = "direct-iroh")]
+async fn write_direct_decision<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    direct: bool,
+) -> anyhow::Result<()> {
+    stream
+        .write_all(&[if direct {
+            DIRECT_CTRL_OFFER
+        } else {
+            DIRECT_CTRL_TUNNEL
+        }])
+        .await?;
+    stream.flush().await.context("flushing direct decision")?;
+    Ok(())
+}
+
+#[cfg(feature = "direct-iroh")]
+async fn read_direct_decision<S: AsyncRead + Unpin>(stream: &mut S) -> anyhow::Result<bool> {
+    let mut b = [0u8; 1];
+    stream
+        .read_exact(&mut b)
+        .await
+        .context("reading direct decision")?;
+    match b[0] {
+        DIRECT_CTRL_OFFER => Ok(true),
+        DIRECT_CTRL_TUNNEL => Ok(false),
+        other => anyhow::bail!("unexpected direct decision 0x{other:02x}"),
+    }
+}
 
 #[cfg(feature = "direct-iroh")]
 fn direct_disabled() -> bool {
@@ -1032,12 +1134,15 @@ fn direct_disabled() -> bool {
 
 /// Receive exactly one transfer over the direct transport: register,
 /// create the room, SPAKE2 as host (identical to [`serve_wan_once`]),
-/// resolve the peer pubkey via signaling `lookup`, then accept ONE
-/// iroh connection from that pubkey, run the usual mTLS handshake
-/// *inside* the iroh stream, and serve via [`serve_stream`]
-/// (`via: "wan-p2p"`). If no direct connection arrives within
-/// [`DIRECT_ACCEPT_TIMEOUT_SECS`] (or `ET_DIRECT_DISABLE=1`), falls
-/// back to the tunnel accept exactly as `serve_wan_once` does.
+/// authenticate the tunnel, then offer our live iroh `EndpointAddr`
+/// (relay + IP candidates) to the sender over that tunnel and serve
+/// whichever path the sender chose (`via: "wan-p2p"` or `"wan"`).
+///
+/// Exchanging the address over the already-authenticated tunnel avoids
+/// iroh's DNS publication timing: a receiver that just bound its
+/// endpoint has no published record yet, and dial-by-id fails until one
+/// appears (observed in M2g, docs/15). `ET_DIRECT_DISABLE=1` offers
+/// `TUNNEL` so both sides use the tunneling path immediately.
 #[cfg(feature = "direct-iroh")]
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_direct_once(
@@ -1053,7 +1158,7 @@ pub async fn serve_direct_once(
     prepare: &Option<PrepareCallback>,
 ) -> anyhow::Result<()> {
     use crate::direct::{
-        bind_direct_endpoint, peer_endpoint_id, spawn_path_log, DirectStream,
+        addr_summary, bind_direct_endpoint, endpoint_device_id, spawn_path_log, DirectStream,
     };
 
     tokio::fs::create_dir_all(&dir).await?;
@@ -1066,222 +1171,157 @@ pub async fn serve_direct_once(
     let keys = run_pake(&mut client, PakeRole::A, secret, &own_device_id, cancel).await?;
     let peer_device_id = client.peer_device_id().unwrap_or_default().to_string();
 
-    let peer_pubkey = match client.lookup_pubkey(&peer_device_id, cancel).await {
-        Ok(pk) => pk,
-        Err(e) => {
-            eprintln!("[direct] peer lookup failed ({e:#}); tunnel only");
-            None
-        }
-    };
-    let endpoint = if direct_disabled() {
-        None
-    } else if peer_pubkey.is_some() {
-        match bind_direct_endpoint(identity).await {
-            Ok(ep) => Some(ep),
-            Err(e) => {
-                eprintln!("[direct] endpoint bind failed ({e:#}); tunnel only");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let (tunnel, pump) = client.into_tunnel(keys.send_key, keys.recv_key);
+    let mut endpoint: Option<iroh::Endpoint> = None;
+    let result = async {
+        // Authenticated control stream over the signaling tunnel. Both
+        // peers speak the same TLS+mTLS session used for the fallback
+        // transfer, so the direct offer is encrypted and the peer is
+        // pinned by the existing identity checks.
+        let recorder = Arc::new(Mutex::new(None::<String>));
+        let config =
+            server_config(identity, recorder.clone()).context("building TLS server config")?;
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let mut tls_stream = acceptor
+            .accept(tunnel)
+            .await
+            .context("TLS handshake over WAN tunnel")?;
 
-    enum Outcome {
-        Direct(iroh::endpoint::Connection),
-        Tunnel,
-    }
-    let outcome = match &endpoint {
-        Some(ep) => {
-            tokio::select! {
-                biased;
-                incoming = ep.accept() => match incoming {
-                    Some(incoming) => Outcome::Direct(
-                        incoming
-                            .accept()
-                            .context("accept() refused direct connection")?
-                            .await
-                            .context("accepting direct connection")?,
-                    ),
-                    None => anyhow::bail!("direct endpoint closed while awaiting connection"),
-                },
-                _ = tokio::time::sleep(std::time::Duration::from_secs(
-                    DIRECT_ACCEPT_TIMEOUT_SECS,
-                )) => {
-                    eprintln!("[direct] no direct connection in time; accepting via tunnel");
-                    Outcome::Tunnel
+        if !direct_disabled() && !peer_device_id.is_empty() {
+            match bind_direct_endpoint(identity).await {
+                Ok(ep) => {
+                    let mut addr = ep.addr();
+                    // Trial/Gate-5 diagnostic: constrain advertised
+                    // candidate kinds. `relay-only` proves the relay
+                    // path; `ip-only` proves holepunching without it.
+                    match std::env::var("ET_DIRECT_ADVERTISE").as_deref() {
+                        Ok("relay-only") => addr.addrs.retain(|a| a.is_relay()),
+                        Ok("ip-only") => addr.addrs.retain(|a| a.is_ip()),
+                        _ => {}
+                    }
+                    eprintln!("[direct] offering {}", addr_summary(&addr));
+                    let json = serde_json::to_vec(&addr).context("encoding direct address")?;
+                    write_direct_offer(&mut tls_stream, Some(&json)).await?;
+                    endpoint = Some(ep);
+                }
+                Err(e) => {
+                    eprintln!("[direct] endpoint bind failed ({e:#}); tunnel only");
+                    write_direct_offer(&mut tls_stream, None).await?;
                 }
             }
+        } else {
+            write_direct_offer(&mut tls_stream, None).await?;
         }
-        None => Outcome::Tunnel,
-    };
 
-    let result = match outcome {
-        Outcome::Direct(conn) => {
-            let peer_id = peer_endpoint_id(peer_pubkey.expect("direct requires pubkey"))?;
-            anyhow::ensure!(
-                conn.remote_id() == peer_id,
-                "direct peer pubkey mismatch (remote {})",
-                conn.remote_id()
-            );
-            spawn_path_log(conn.clone());
-            let (send_half, recv_half) =
-                conn.accept_bi().await.context("accept_bi over direct")?;
-            let stream = DirectStream::new(send_half, recv_half);
-            let recorder = Arc::new(Mutex::new(None::<String>));
-            let config =
-                server_config(identity, recorder.clone()).context("building TLS server config")?;
-            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
-            let tls_stream = acceptor
-                .accept(stream)
-                .await
-                .context("TLS handshake over direct transport")?;
-            let meta = ConnMeta {
-                peer_label: format!("wan-p2p:{peer_device_id}"),
-                sender_fingerprint: recorded_fingerprint(&recorder),
-                via: "wan-p2p".to_string(),
-            };
-            let r =
-                serve_stream(Box::pin(tls_stream), meta, dir, cancel, progress, prepare).await;
-            // Graceful completion: the sender closes after reading our
-            // final response; closing first can discard that response
-            // in flight (observed in phone trials, docs/15). Wait for
-            // the peer to close (bounded), then close our side.
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(10), conn.closed()).await;
-            conn.close(0u32.into(), b"done");
-            r
-        }
-        Outcome::Tunnel => {
-            let (tunnel, pump) = client.into_tunnel(keys.send_key, keys.recv_key);
-            let r = async {
-                let recorder = Arc::new(Mutex::new(None::<String>));
-                let config = server_config(identity, recorder.clone())
-                    .context("building TLS server config")?;
-                let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
-                let tls_stream = acceptor
-                    .accept(tunnel)
+        if let Some(ep) = endpoint.as_ref() {
+            // Accept concurrently with the sender's dial: iroh only
+            // completes the QUIC handshake once the server accepts the
+            // incoming connection. Accepting *after* reading the
+            // decision (which the sender writes only after its connect
+            // returns) deadlocks — both sides time out (confirmed with
+            // `dial_probe delayed`, docs/15 M2h).
+            let accept_task = tokio::spawn({
+                let ep = ep.clone();
+                async move {
+                    let incoming = tokio::time::timeout(
+                        std::time::Duration::from_secs(DIRECT_ACCEPT_TIMEOUT_SECS),
+                        ep.accept(),
+                    )
                     .await
-                    .context("TLS handshake over WAN tunnel")?;
+                    .context("waiting for direct connection")?
+                    .context("direct endpoint closed while awaiting connection")?;
+                    incoming
+                        .accept()
+                        .context("accept() refused direct connection")?
+                        .await
+                        .context("accepting direct connection")
+                }
+            });
+            let decision = tokio::time::timeout(
+                std::time::Duration::from_secs(DIRECT_DECISION_TIMEOUT_SECS),
+                read_direct_decision(&mut tls_stream),
+            )
+            .await
+            .context("waiting for direct decision")??;
+            if decision {
+                // The sender already connected over iroh; this TLS
+                // session has served its purpose (offer + decision).
+                drop(tls_stream);
+                let conn = accept_task
+                    .await
+                    .context("direct accept task panicked")??;
+                anyhow::ensure!(
+                    endpoint_device_id(conn.remote_id()) == peer_device_id,
+                    "direct peer device_id mismatch (remote {})",
+                    conn.remote_id()
+                );
+                spawn_path_log(conn.clone());
+                let (send_half, recv_half) =
+                    conn.accept_bi().await.context("accept_bi over direct")?;
+                let stream = DirectStream::new(send_half, recv_half);
+                let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(
+                    server_config(identity, recorder.clone())
+                        .context("building TLS server config")?,
+                ));
+                let tls_direct = acceptor
+                    .accept(stream)
+                    .await
+                    .context("TLS handshake over direct transport")?;
                 let meta = ConnMeta {
-                    peer_label: format!("wan:{peer_device_id}"),
+                    peer_label: format!("wan-p2p:{peer_device_id}"),
                     sender_fingerprint: recorded_fingerprint(&recorder),
-                    via: "wan".to_string(),
+                    via: "wan-p2p".to_string(),
                 };
-                serve_stream(Box::pin(tls_stream), meta, dir, cancel, progress, prepare).await
+                let r = serve_stream(
+                    Box::pin(tls_direct),
+                    meta,
+                    dir,
+                    cancel,
+                    progress,
+                    prepare,
+                )
+                .await;
+                // Graceful completion: the sender closes after reading our
+                // final response; closing first can discard that response
+                // in flight (observed in phone trials, docs/15). Wait for
+                // the peer to close (bounded), then close our side.
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(10), conn.closed()).await;
+                conn.close(0u32.into(), b"done");
+                return r;
             }
-            .await;
-            drain_pump(pump).await;
-            r
+            // Sender fell back to the tunnel: stop waiting for a direct
+            // connection and serve on the already-authenticated TLS
+            // stream.
+            accept_task.abort();
         }
-    };
+
+        let meta = ConnMeta {
+            peer_label: format!("wan:{peer_device_id}"),
+            sender_fingerprint: recorded_fingerprint(&recorder),
+            via: "wan".to_string(),
+        };
+        serve_stream(Box::pin(tls_stream), meta, dir, cancel, progress, prepare).await
+    }
+    .await;
+
     if let Some(ep) = &endpoint {
+        crate::direct::deregister_direct_endpoint(ep);
         ep.close().await;
     }
+    drain_pump(pump).await;
     result
 }
 
-/// Outcome of one direct-send attempt, split by stage: failures
-/// *before* the stream is established may fall through to the tunnel
-/// (the receiver is still in its accept window and will fall back
-/// independently); failures after `open_bi` (TLS handshake, pin
-/// mismatch, mid-transfer errors) must propagate — retrying over the
-/// tunnel would race a receiver that already accepted direct.
-#[cfg(feature = "direct-iroh")]
-enum DirectOutcome {
-    Done(SendStats),
-    PreConnect(anyhow::Error),
-    PostConnect(anyhow::Error),
-}
-
-/// One direct-send attempt: connect iroh to `peer_id`, run mTLS
-/// inside the stream, then [`send_over_stream`].
-#[cfg(feature = "direct-iroh")]
-#[allow(clippy::too_many_arguments)]
-async fn send_over_direct(
-    endpoint: &iroh::Endpoint,
-    peer_id: iroh::EndpointId,
-    identity: &Identity,
-    paths: &[PathBuf],
-    alias: &str,
-    expected_fingerprint: Option<&str>,
-    chunk_size: u64,
-    cancel: &CancelToken,
-    progress: &Option<ProgressCallback>,
-) -> DirectOutcome {
-    use crate::direct::{spawn_path_log, DirectStream, DIRECT_ALPN};
-
-    let conn = match tokio::time::timeout(
-        std::time::Duration::from_secs(DIRECT_CONNECT_TIMEOUT_SECS),
-        endpoint.connect(peer_id, DIRECT_ALPN),
-    )
-    .await
-    {
-        Ok(Ok(conn)) => conn,
-        Ok(Err(e)) => return DirectOutcome::PreConnect(e.into()),
-        Err(_) => {
-            return DirectOutcome::PreConnect(anyhow::anyhow!(
-                "direct connect timed out"
-            ))
-        }
-    };
-    if conn.remote_id() != peer_id {
-        let e = anyhow::anyhow!(
-            "direct peer pubkey mismatch (remote {})",
-            conn.remote_id()
-        );
-        conn.close(0u32.into(), b"peer mismatch");
-        return DirectOutcome::PostConnect(e);
-    }
-    spawn_path_log(conn.clone());
-    let (send_half, recv_half) = match conn.open_bi().await {
-        Ok(pair) => pair,
-        Err(e) => return DirectOutcome::PostConnect(e.into()),
-    };
-    let stream = DirectStream::new(send_half, recv_half);
-    let recorder = Arc::new(Mutex::new(None::<String>));
-    let config = match client_config(identity, expected_fingerprint, recorder.clone()) {
-        Ok(c) => c,
-        Err(e) => return DirectOutcome::PostConnect(e),
-    };
-    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
-    let server_name = match rustls::pki_types::ServerName::try_from("localhost".to_string()) {
-        Ok(s) => s,
-        Err(e) => return DirectOutcome::PostConnect(e.into()),
-    };
-    let tls_stream = match connector.connect(server_name, stream).await {
-        Ok(s) => s,
-        Err(e) => {
-            return DirectOutcome::PostConnect(
-                anyhow::Error::new(e).context("TLS handshake over direct transport"),
-            )
-        }
-    };
-    let r = send_over_stream(
-        Box::pin(tls_stream),
-        identity,
-        paths,
-        chunk_size,
-        cancel,
-        progress,
-        alias,
-        recorder,
-    )
-    .await;
-    conn.close(0u32.into(), b"done");
-    match r {
-        Ok(stats) => DirectOutcome::Done(stats),
-        Err(e) => DirectOutcome::PostConnect(e),
-    }
-}
-
 /// Send files over the direct transport: register, join the room,
-/// SPAKE2 as joiner (identical to [`send_files_wan`]), resolve the
-/// host pubkey via signaling `lookup`, then connect iroh directly to
-/// that pubkey and run mTLS inside the stream (`via` peer side will
-/// record `"wan-p2p"`). Falls back to the full tunnel flow of
-/// `send_files_wan` when the direct attempt is disabled
-/// (`ET_DIRECT_DISABLE=1`), the pubkey cannot be resolved, or the
-/// direct connection cannot be established in time.
+/// SPAKE2 as joiner (identical to [`send_files_wan`]), authenticate
+/// the tunnel, receive the receiver's live iroh `EndpointAddr` over
+/// it, then dial that address and run mTLS inside the stream (`via`
+/// on the peer side records `"wan-p2p"`). Any pre-connect failure
+/// falls back to the same authenticated tunnel stream, which is
+/// already open — no second handshake and no window where the
+/// receiver waits for a direct connection that will never come
+/// (observed as mutual TLS EOF in M2g, docs/15).
 #[cfg(feature = "direct-iroh")]
 #[allow(clippy::too_many_arguments)]
 pub async fn send_files_direct(
@@ -1297,7 +1337,10 @@ pub async fn send_files_direct(
     cancel: &CancelToken,
     progress: &Option<ProgressCallback>,
 ) -> anyhow::Result<SendStats> {
-    use crate::direct::{bind_direct_endpoint, peer_endpoint_id};
+    use crate::direct::{
+        addr_summary, bind_direct_endpoint, endpoint_device_id, spawn_path_log, DirectStream,
+        DIRECT_ALPN,
+    };
 
     anyhow::ensure!(!paths.is_empty(), "nothing to send");
     let room_hex = room_id_hex(room_id);
@@ -1309,46 +1352,8 @@ pub async fn send_files_direct(
     let keys = run_pake(&mut client, PakeRole::B, secret, &own_device_id, cancel).await?;
     let peer_device_id = client.peer_device_id().unwrap_or_default().to_string();
 
-    if !direct_disabled() && !peer_device_id.is_empty() {
-        let peer_id = match client.lookup_pubkey(&peer_device_id, cancel).await {
-            Ok(Some(pk)) => peer_endpoint_id(pk).ok(),
-            Ok(None) => None,
-            Err(e) => {
-                eprintln!("[direct] peer lookup failed ({e:#}); tunnel fallback");
-                None
-            }
-        };
-        if let Some(peer_id) = peer_id {
-            match bind_direct_endpoint(identity).await {
-                Ok(endpoint) => {
-                    let attempt = send_over_direct(
-                        &endpoint,
-                        peer_id,
-                        identity,
-                        paths,
-                        alias,
-                        expected_fingerprint,
-                        chunk_size,
-                        cancel,
-                        progress,
-                    )
-                    .await;
-                    endpoint.close().await;
-                    match attempt {
-                        DirectOutcome::Done(stats) => return Ok(stats),
-                        DirectOutcome::PreConnect(e) => {
-                            eprintln!("[direct] failed ({e:#}); falling back to WAN tunnel")
-                        }
-                        DirectOutcome::PostConnect(e) => return Err(e),
-                    }
-                }
-                Err(e) => eprintln!("[direct] endpoint bind failed ({e:#}); tunnel fallback"),
-            }
-        }
-    }
-
-    // Tunnel fallthrough: identical to send_files_wan from here.
     let (tunnel, pump) = client.into_tunnel(keys.send_key, keys.recv_key);
+    let mut endpoint: Option<iroh::Endpoint> = None;
     let result = async {
         let recorder = Arc::new(Mutex::new(None::<String>));
         let config = client_config(identity, expected_fingerprint, recorder.clone())
@@ -1356,10 +1361,120 @@ pub async fn send_files_direct(
         let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
         let server_name = rustls::pki_types::ServerName::try_from("localhost".to_string())
             .context("invalid tunnel server name")?;
-        let tls_stream = connector
-            .connect(server_name, tunnel)
+        let mut tls_stream = connector
+            .connect(server_name.clone(), tunnel)
             .await
             .context("TLS handshake over WAN tunnel")?;
+
+        // The receiver offers its live iroh address on the
+        // authenticated control stream, so the dial does not depend on
+        // DNS publication timing (docs/15 M2g).
+        let offer = tokio::time::timeout(
+            std::time::Duration::from_secs(DIRECT_OFFER_TIMEOUT_SECS),
+            read_direct_offer(&mut tls_stream),
+        )
+        .await
+        .context("waiting for direct address offer")??;
+
+        if let Some(json) = offer.as_deref() {
+            let conn = if direct_disabled() || peer_device_id.is_empty() {
+                eprintln!("[direct] disabled; using WAN tunnel");
+                None
+            } else {
+                match serde_json::from_slice::<iroh::EndpointAddr>(json) {
+                    Ok(addr) if endpoint_device_id(addr.id) != peer_device_id => {
+                        eprintln!("[direct] offered endpoint id does not match peer; using tunnel");
+                        None
+                    }
+                    Ok(addr) if addr.is_empty() => {
+                        eprintln!("[direct] offer has no usable address; using tunnel");
+                        None
+                    }
+                    Ok(addr) => {
+                        eprintln!("[direct] peer offered {}", addr_summary(&addr));
+                        match bind_direct_endpoint(identity).await {
+                            Ok(ep) => {
+                                match tokio::time::timeout(
+                                    std::time::Duration::from_secs(DIRECT_CONNECT_TIMEOUT_SECS),
+                                    ep.connect(addr, DIRECT_ALPN),
+                                )
+                                .await
+                                {
+                                    Ok(Ok(conn)) => {
+                                        endpoint = Some(ep);
+                                        Some(conn)
+                                    }
+                                    Ok(Err(e)) => {
+                                        eprintln!(
+                                            "[direct] connect failed ({e:#}); using WAN tunnel"
+                                        );
+                                        crate::direct::deregister_direct_endpoint(&ep);
+                                        ep.close().await;
+                                        None
+                                    }
+                                    Err(_) => {
+                                        eprintln!(
+                                            "[direct] connect timed out after \
+                                             {DIRECT_CONNECT_TIMEOUT_SECS}s; using WAN tunnel"
+                                        );
+                                        crate::direct::deregister_direct_endpoint(&ep);
+                                        ep.close().await;
+                                        None
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("[direct] endpoint bind failed ({e:#}); using WAN tunnel");
+                                None
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[direct] invalid address offer ({e:#}); using tunnel");
+                        None
+                    }
+                }
+            };
+
+            if let Some(conn) = conn {
+                anyhow::ensure!(
+                    endpoint_device_id(conn.remote_id()) == peer_device_id,
+                    "direct peer device_id mismatch (remote {})",
+                    conn.remote_id()
+                );
+                // QUIC is up: tell the receiver to accept over iroh,
+                // release the control stream, and run the transfer on
+                // the direct connection.
+                write_direct_decision(&mut tls_stream, true).await?;
+                drop(tls_stream);
+                spawn_path_log(conn.clone());
+                let (send_half, recv_half) =
+                    conn.open_bi().await.context("open_bi over direct")?;
+                let stream = DirectStream::new(send_half, recv_half);
+                let tls_direct = connector
+                    .connect(server_name, stream)
+                    .await
+                    .context("TLS handshake over direct transport")?;
+                let r = send_over_stream(
+                    Box::pin(tls_direct),
+                    identity,
+                    paths,
+                    chunk_size,
+                    cancel,
+                    progress,
+                    alias,
+                    recorder,
+                )
+                .await;
+                conn.close(0u32.into(), b"done");
+                return r;
+            }
+
+            // Pre-connect failure: tell the receiver explicitly so it
+            // serves on the same control stream (no second handshake).
+            write_direct_decision(&mut tls_stream, false).await?;
+        }
+
         send_over_stream(
             Box::pin(tls_stream),
             identity,
@@ -1373,6 +1488,10 @@ pub async fn send_files_direct(
         .await
     }
     .await;
+    if let Some(ep) = &endpoint {
+        crate::direct::deregister_direct_endpoint(ep);
+        ep.close().await;
+    }
     drain_pump(pump).await;
     result
 }

@@ -771,6 +771,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_new_room_secret(
     ): Int
+    external fun uniffi_uniffi_transfer_ffi_checksum_func_notify_network_change(
+    ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_send_files(
     ): Int
     external fun uniffi_uniffi_transfer_ffi_checksum_func_serve(
@@ -879,6 +881,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_uniffi_transfer_ffi_fn_func_new_room_secret(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_uniffi_transfer_ffi_fn_func_notify_network_change(uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_uniffi_transfer_ffi_fn_func_send_files(`paths`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_uniffi_transfer_ffi_fn_func_serve(`dir`: RustBuffer.ByValue,`port`: Short,uniffi_out_err: Pointer, 
@@ -1050,6 +1054,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_new_room_secret() and 0xFFFF) != 53647) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_notify_network_change() and 0xFFFF) != 7982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_uniffi_transfer_ffi_checksum_func_send_files() and 0xFFFF) != 57369) {
@@ -2924,6 +2931,25 @@ public object FfiConverterSequenceTypeTrustedRecord: FfiConverterRustBuffer<List
             return FfiConverterTypeRoomSecret.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_new_room_secret(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Notify live direct (iroh) endpoints that the network changed.
+         * Android shells call this from `ConnectivityManager` callbacks:
+         * native code cannot observe default-network switches, and without
+         * the notification an endpoint bound on Wi-Fi stalls after a
+         * Wi-Fi→mobile switch (docs/15). Returns the number of live
+         * endpoints notified (0 = none was bound). Call from a background
+         * thread: endpoint re-probing may take a moment.
+         */ fun `notifyNetworkChange`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_uniffi_transfer_ffi_fn_func_notify_network_change(
     
         _status)
 }

@@ -223,40 +223,6 @@ impl SignalingClient {
         Ok(())
     }
 
-    /// Look up a peer's raw Ed25519 pubkey by `device_id` via
-    /// signaling presence (`lookup` → `presence`). Returns `None`
-    /// when the peer is unknown/offline (no pubkey published).
-    /// The pubkey is *verified* against the device_id
-    /// (`device_id == b64url(sha256(pubkey))`), binding it to the
-    /// PAKE-authenticated routing identity the direct transport
-    /// dials by (docs/15); a server substituting a pubkey therefore
-    /// cannot silently redirect the direct connection.
-    #[cfg(feature = "direct-iroh")]
-    pub(crate) async fn lookup_pubkey(
-        &mut self,
-        device_id: &str,
-        cancel: &CancelToken,
-    ) -> anyhow::Result<Option<[u8; 32]>> {
-        let msg = json!({ "type": "lookup", "device_id": device_id });
-        self.send_json(&msg, cancel).await?;
-        let v = self.wait_for_type("presence", cancel).await?;
-        let Some(s) = v.get("pubkey").and_then(Value::as_str) else {
-            return Ok(None);
-        };
-        let bytes = STANDARD
-            .decode(s)
-            .context("presence pubkey is not standard base64")?;
-        let pubkey: [u8; 32] = bytes
-            .as_slice()
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("presence pubkey is not 32 bytes"))?;
-        anyhow::ensure!(
-            device_id_for_pubkey(&pubkey) == device_id,
-            "presence pubkey does not match peer device_id"
-        );
-        Ok(Some(pubkey))
-    }
-
     /// Send one opaque relay payload to the room peer.
     pub(crate) async fn send_relay_payload(
         &mut self,

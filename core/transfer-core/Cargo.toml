@@ -44,5 +44,9 @@ iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"], 
 [features]
 direct-iroh = ["dep:iroh"]
 
+[dev-dependencies]
+# Examples only (dial_probe): same subscriber/filter stack as the CLI.
+tracing-subscriber = "0.3"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }

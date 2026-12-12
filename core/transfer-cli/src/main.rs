@@ -131,8 +131,34 @@ fn opt_hex_16(args: &[String], flag: &str) -> Option<[u8; 16]> {
     }
 }
 
+/// Install a tracing subscriber when `ET_DEBUG_WAN=1`, filtered to the
+/// P2P stack so iroh's dial/relay decisions are visible in stderr
+/// without drowning the log in quinn/tokio chatter (docs/15 trials).
+fn init_tracing() {
+    if !std::env::var("ET_DEBUG_WAN")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+    {
+        return;
+    }
+    use tracing_subscriber::filter::{LevelFilter, Targets};
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    let filter = Targets::new()
+        .with_target("iroh", LevelFilter::DEBUG)
+        .with_target("iroh_relay", LevelFilter::DEBUG)
+        .with_target("iroh_dns", LevelFilter::DEBUG)
+        .with_target("quinn_proto", LevelFilter::INFO)
+        .with_default(LevelFilter::WARN);
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .try_init();
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    init_tracing();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         usage();

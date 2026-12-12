@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -26,6 +28,7 @@ import dev.easytransfer.ffi.startServeOnceGated
 import dev.easytransfer.ffi.startServeWanOnceGated
 import dev.easytransfer.ffi.startServeDirectOnceGated
 import dev.easytransfer.ffi.initIdentity
+import dev.easytransfer.ffi.notifyNetworkChange
 import dev.easytransfer.ffi.deviceFingerprint as ffiDeviceFingerprint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -189,6 +192,8 @@ class TransferService : Service() {
     @Volatile
     private var discoveryHandle: DiscoveryHandle? = null
 
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     /** Peers found by the one-shot subnet sweep at discovery start. */
     @Volatile
     private var sweepExtra: List<PeerUi> = emptyList()
@@ -203,10 +208,53 @@ class TransferService : Service() {
         ensureIdentity(this)
         migrateLegacyPrefsOnce()
         PreparePromptBridge.init(applicationContext)
+        // Direct-transport endpoints cannot observe network switches
+        // from native code (docs/15): forward default-network changes.
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    forwardNetworkChange("available", network)
+                }
+
+                override fun onLost(network: Network) {
+                    forwardNetworkChange("lost", network)
+                }
+            }
+            networkCallback = cb
+            cm.registerDefaultNetworkCallback(cb)
+        } catch (t: Throwable) {
+            android.util.Log.e("EasyTransfer", "network callback registration failed", t)
+        }
         val channel = NotificationChannel(
             "transfers", "Transfers", NotificationManager.IMPORTANCE_LOW
         )
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    /**
+     * Forward a default-network change to the native direct transport.
+     * iroh cannot watch Android's network stack from native code
+     * (docs/15), so the shell must relay `ConnectivityManager`
+     * callbacks. Run off the main thread: rebinding sockets and
+     * re-probing paths can take a moment. Logged so scripted trials can
+     * prove the callback fired and how many endpoints were notified.
+     */
+    private fun forwardNetworkChange(what: String, network: Network) {
+        android.util.Log.i("EasyTransfer", "network $what: $network")
+        Thread {
+            val started = System.currentTimeMillis()
+            try {
+                val count = notifyNetworkChange()
+                android.util.Log.i(
+                    "EasyTransfer",
+                    "network $what: notify done count=$count " +
+                        "elapsedMs=${System.currentTimeMillis() - started}"
+                )
+            } catch (t: Throwable) {
+                android.util.Log.e("EasyTransfer", "network $what: notify failed", t)
+            }
+        }.apply { isDaemon = true }.start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -297,7 +345,7 @@ class TransferService : Service() {
                                     "Direct receive listening… pairing room $roomHex",
                                 receivedStatus = "Direct received transfer into $dir",
                                 interruptedPrefix = "Direct receive interrupted",
-                                retryDelayMs = 250,
+                                retryDelayMs = 2000,
                                 verb = "Direct receiving",
                                 createHandle = {
                                     startServeDirectOnceGated(
@@ -766,6 +814,12 @@ class TransferService : Service() {
         wanServeJob?.cancel()
         serveJob?.cancel()
         stopDiscovery()
+        networkCallback?.let {
+            runCatching {
+                getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+            }
+        }
+        networkCallback = null
         scope.cancel()
         serving = false
         wanServing.value = false

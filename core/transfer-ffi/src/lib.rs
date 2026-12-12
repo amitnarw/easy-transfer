@@ -205,6 +205,21 @@ pub fn init_identity(data_dir: String) -> Result<(), FfiError> {
     Ok(())
 }
 
+/// Notify live direct (iroh) endpoints that the network changed.
+/// Android shells call this from `ConnectivityManager` callbacks:
+/// native code cannot observe default-network switches, and without
+/// the notification an endpoint bound on Wi-Fi stalls after a
+/// Wi-Fi→mobile switch (docs/15). Returns the number of live
+/// endpoints notified (0 = none was bound). Call from a background
+/// thread: endpoint re-probing may take a moment.
+#[uniffi::export]
+pub fn notify_network_change() -> u64 {
+    match runtime() {
+        Ok(rt) => rt.block_on(transfer_core::notify_network_change()) as u64,
+        Err(_) => 0,
+    }
+}
+
 /// Our TLS certificate fingerprint (hex), or "" if uninitialized.
 #[uniffi::export]
 pub fn device_fingerprint() -> String {

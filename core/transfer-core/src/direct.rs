@@ -10,47 +10,132 @@ use crate::crypto::Identity;
 use crate::signaling::wan_debug;
 use anyhow::Context;
 use futures_util::StreamExt;
-use iroh::endpoint::presets;
+use iroh::endpoint::{default_relay_mode, presets};
 use iroh::{Endpoint, EndpointId};
 use std::io;
 use std::pin::Pin;
+use std::sync::Mutex;
 use std::task::{Context as TaskContext, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+/// Live direct endpoints (strong clones, deregistered on close), for
+/// network-change notification. Android native code cannot observe
+/// default-network switches, so shells must call
+/// [`notify_network_change`] from their connectivity callbacks;
+/// without it an endpoint bound on Wi-Fi keeps probing the dead
+/// interface after a Wi-Fi→mobile switch and stalls (observed in
+/// mobile trials, docs/15).
+static DIRECT_ENDPOINTS: Mutex<Vec<Endpoint>> = Mutex::new(Vec::new());
+
+/// Tell every live direct endpoint that the network may have changed
+/// (re-probe paths, reconnect relay). Safe to call redundantly.
+/// Returns how many endpoints were notified (diagnostics: 0 means no
+/// transfer had a bound endpoint at the time of the switch).
+pub async fn notify_network_change() -> usize {
+    let endpoints: Vec<Endpoint> = DIRECT_ENDPOINTS
+        .lock()
+        .expect("endpoint registry poisoned")
+        .clone();
+    let count = endpoints.len();
+    for endpoint in endpoints {
+        endpoint.network_change().await;
+    }
+    count
+}
+
+/// Remove an endpoint from the live registry (call when closing it).
+pub(crate) fn deregister_direct_endpoint(endpoint: &Endpoint) {
+    let id = endpoint.id();
+    DIRECT_ENDPOINTS
+        .lock()
+        .expect("endpoint registry poisoned")
+        .retain(|e| e.id() != id);
+}
+
 pub(crate) const DIRECT_ALPN: &[u8] = b"et-p2p/1";
 
-/// Bind an iroh endpoint for this device identity (`presets::N0`:
-/// public relays + DNS discovery, no account/VPS) and wait until it
+/// Bind an iroh endpoint for this device identity and wait until it
 /// is online (registered with its home relay). Bind-on-demand: callers
 /// create one per transfer and `close()` it afterwards (docs/15
 /// lifecycle rule — never run 24/7 on mobile data).
+///
+/// Deliberately **no address discovery** (`presets::Minimal`, not
+/// `presets::N0`): the N0 preset adds pkarr publish/resolve plus DNS
+/// TXT lookup through `dns.iroh.link`, and `Endpoint::connect`
+/// triggers that lookup even when the caller supplies explicit
+/// addresses. On networks where `dns.iroh.link` does not resolve
+/// (observed on JioFiber, docs/15 M2h) the dial then hangs before
+/// sending a single packet. Peers exchange live addresses over the
+/// authenticated signaling tunnel instead (docs/14 M2 protocol), so
+/// discovery is unnecessary; public N0 relays are kept for NAT
+/// traversal.
 pub(crate) async fn bind_direct_endpoint(identity: &Identity) -> anyhow::Result<Endpoint> {
     let secret = identity
         .iroh_secret_key()
         .context("deriving iroh secret key from identity")?;
-    let endpoint = Endpoint::builder(presets::N0)
+    let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(secret)
         .alpns(vec![DIRECT_ALPN.to_vec()])
+        .relay_mode(default_relay_mode())
         .bind()
         .await
         .context("binding iroh endpoint")?;
-    endpoint.online().await;
+    DIRECT_ENDPOINTS
+        .lock()
+        .expect("endpoint registry poisoned")
+        .push(endpoint.clone());
+    // `online()` waits for a home relay. On mobile networks it can
+    // hang (relay blocked/unreachable); the endpoint is still usable
+    // over IP candidates exchanged via signaling, so bound the wait
+    // and proceed (docs/15 M2g).
+    if tokio::time::timeout(std::time::Duration::from_secs(DIRECT_ONLINE_TIMEOUT_SECS), endpoint.online())
+        .await
+        .is_err()
+    {
+        eprintln!(
+            "[direct] endpoint online() timed out after {DIRECT_ONLINE_TIMEOUT_SECS}s (relay may be unreachable)"
+        );
+    }
     Ok(endpoint)
 }
 
-/// The `EndpointId` a peer pubkey (raw Ed25519, as carried by signaling
-/// register/lookup) dials to. iroh identifies endpoints by pubkey, so
-/// this is the same keypair as the pinned TLS certificate identity.
-pub(crate) fn peer_endpoint_id(pubkey: [u8; 32]) -> anyhow::Result<EndpointId> {
-    iroh::PublicKey::from_bytes(&pubkey)
-        .map(EndpointId::from)
-        .context("peer pubkey is not a valid iroh public key")
+/// How long [`bind_direct_endpoint`] waits for a home relay before
+/// returning the endpoint anyway (direct IP paths may still work).
+pub(crate) const DIRECT_ONLINE_TIMEOUT_SECS: u64 = 10;
+
+/// `device_id` (b64url sha256 of the Ed25519 pubkey) for an iroh
+/// endpoint id. The endpoint key is derived from the device identity,
+/// so this must equal the peer device_id learned via PAKE/signaling.
+pub(crate) fn endpoint_device_id(endpoint_id: EndpointId) -> String {
+    crate::signaling::device_id_for_pubkey(endpoint_id.as_bytes())
 }
 
-/// Log selected-path changes (always) and open/close events (under
-/// `ET_DEBUG_WAN=1`). The selected path line is the Phase 3 trial
-/// measurement artifact: direct address vs relay URL.
+/// One-line address summary for logs: the IP candidates and relay.
+/// The relay presence is the key diagnostic for mobile NATs; the IP
+/// list distinguishes loopback/LAN/global candidates during trials.
+pub(crate) fn addr_summary(addr: &iroh::EndpointAddr) -> String {
+    let relay = addr
+        .relay_urls()
+        .next()
+        .map(|u| u.to_string())
+        .unwrap_or_else(|| "none".to_string());
+    let ips: Vec<String> = addr.ip_addrs().map(|a| a.to_string()).collect();
+    format!(
+        "relay={relay} ip_addrs={} [{}] id={}",
+        ips.len(),
+        ips.join(", "),
+        addr.id
+    )
+}
+
+/// Log the current path snapshot and selected-path changes (always);
+/// open/close events only under `ET_DEBUG_WAN=1`. The snapshot is
+/// taken immediately because selection usually happens during the
+/// handshake, before the event stream is subscribed (observed on LAN,
+/// docs/15 M2h); `Selected` events cover later path switches (relay
+/// failover, network change).
 pub(crate) fn spawn_path_log(conn: iroh::endpoint::Connection) {
+    eprintln!("[direct] paths: {:?}", conn.paths());
     tokio::spawn(async move {
         let mut events = conn.path_events();
         while let Some(event) = events.next().await {

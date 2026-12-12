@@ -20,4 +20,6 @@ pub use protocol::{FileEntry, Manifest, CHUNK_SIZE, DEFAULT_PORT};
 pub use store::Bitmap;
 pub use transfer::{new_room_secret, room_id_hex, send_files_wan, serve_wan_once};
 #[cfg(feature = "direct-iroh")]
+pub use direct::notify_network_change;
+#[cfg(feature = "direct-iroh")]
 pub use transfer::{send_files_direct, serve_direct_once};
