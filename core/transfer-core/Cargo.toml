@@ -35,6 +35,14 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 # pulls no aws-lc. "connect" covers plaintext ws:// (loopback tests).
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 futures-util = "0.3"
+# P3 Phase 3 direct transport spike (docs/15): iroh pinned exactly,
+# ring-only TLS (never aws-lc-rs — audit `cargo tree -i aws-lc-sys`).
+# Feature-gated so default engine builds (FFI/GUI) stay iroh-free
+# until the shells opt in.
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"], optional = true }
+
+[features]
+direct-iroh = ["dep:iroh"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }

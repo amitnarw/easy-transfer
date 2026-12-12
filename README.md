@@ -164,8 +164,12 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     start; Android arm64 tls-ring build clean, aws-lc absent (stripped
     spike binary 10.1 MB incl. tokio vs current .so 5.2 MB). Raw quinn =
     ceiling benchmark only; WebRTC+TURN = preserved fallback and
-    P4-forced for browser. Next: engine integration spike, then phone
-    LAN + mobile trials; Phase 4 (free hosting TBD) completes the gate.
+    P4-forced for browser. Engine integration spike DONE 2026-12-12:
+    `direct-iroh` feature (seed bridge, pubkey-verified signaling
+    lookup, inner mTLS overlay, tunnel fallthrough), CLI `--direct`
+    verified PC<->PC incl. fallthrough (37 core tests, hash-identical).
+    Next: FFI/Android + phone LAN/mobile trials; Phase 4 (free hosting
+    TBD) completes the gate.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

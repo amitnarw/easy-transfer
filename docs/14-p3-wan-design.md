@@ -33,8 +33,9 @@ phone mobile IPv6 probe is decision-critical); raw quinn = benchmark
 only; WebRTC+TURN preserved fallback and forced for P4 browser. Phase 4
 not started. Spike gates 1-2 passed 2026-12-12 (PC<->PC 512 MB @ 87 MB/s
 hash-identical via direct path after 0.2 s relay start; Android arm64
-tls-ring build clean, aws-lc absent — `docs/15` execution log). Next:
-engine integration, then phone LAN + mobile trials. Synthesized
+tls-ring build clean, aws-lc absent — `docs/15` execution log). Engine integration spike done 2026-12-12 (feature `direct-iroh`, CLI
+`--direct` PC<->PC incl. tunnel fallthrough, 37 core tests). Next:
+FFI/Android, then phone LAN + mobile trials. Synthesized
 from three parallel read-only spike reports (transport/NAT, pairing/crypto,
 signaling/engine) grounded in the current code and `docs/04`, `docs/06`,
 `docs/protocol.md`, `docs/13`. Where the spikes disagreed, the adopted

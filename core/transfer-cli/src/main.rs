@@ -1,7 +1,9 @@
 //! Headless EasyTransfer CLI — the P0 gate vehicle (docs/12-roadmap.md).
 //!
 //!   easy-transfer serve [--dir DIR] [--port N] [--ip IP] [--signaling URL [--wan-room HEX32] [--wan-secret HEX32]]
-//!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP] [--signaling URL --wan-room HEX32 --wan-secret HEX32]
+//!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP] [--signaling URL --wan-room HEX32 --wan-secret HEX32] [--direct]
+//!   --direct (serve/send with --signaling): after PAKE pairing, try a direct
+//!   P2P (iroh) connection between the devices; fall back to the tunnel.
 //!   easy-transfer hash <FILE>
 
 use std::path::PathBuf;
@@ -175,8 +177,24 @@ async fn main() -> anyhow::Result<()> {
                 let progress: Option<transfer_core::transfer::ProgressCallback> = None;
                 // `None` prepare = auto-accept, same as LAN serve.
                 let prepare_auto_accept: Option<transfer_core::transfer::PrepareCallback> = None;
+                let direct = args.iter().any(|a| a == "--direct");
                 loop {
-                    match transfer_core::transfer::serve_wan_once(
+                    let attempt = if direct {
+                        transfer_core::transfer::serve_direct_once(
+                            dir.clone(),
+                            &signaling_url,
+                            &room,
+                            &secret,
+                            &identity,
+                            "desktop",
+                            &alias,
+                            &cancel,
+                            &progress,
+                            &prepare_auto_accept,
+                        )
+                        .await
+                    } else {
+                        transfer_core::transfer::serve_wan_once(
                         dir.clone(),
                         &signaling_url,
                         &room,
@@ -187,9 +205,10 @@ async fn main() -> anyhow::Result<()> {
                         &cancel,
                         &progress,
                         &prepare_auto_accept,
-                    )
-                    .await
-                    {
+                        )
+                        .await
+                    };
+                    match attempt {
                         Ok(()) => eprintln!("[easy-transfer] transfer complete"),
                         Err(e) => {
                             eprintln!(
@@ -304,6 +323,7 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or(CHUNK_SIZE);
             let mut files: Vec<PathBuf> = Vec::new();
             let mut sweep = false;
+            let mut direct = false;
             let mut i = 1;
             while i < args.len() {
                 let a = &args[i];
@@ -319,6 +339,11 @@ async fn main() -> anyhow::Result<()> {
                 }
                 if a == "--sweep" {
                     sweep = true;
+                    i += 1;
+                    continue;
+                }
+                if a == "--direct" {
+                    direct = true;
                     i += 1;
                     continue;
                 }
@@ -437,7 +462,23 @@ async fn main() -> anyhow::Result<()> {
                 .or_else(|_| std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_| "desktop".to_string());
             let stats = if let Some((signaling_url, room, secret, expect_fp)) = wan {
-                transfer_core::transfer::send_files_wan(
+                if direct {
+                    transfer_core::transfer::send_files_direct(
+                        &files,
+                        &signaling_url,
+                        &room,
+                        &secret,
+                        &identity,
+                        "desktop",
+                        &alias,
+                        Some(&expect_fp),
+                        chunk_size,
+                        &transfer_core::transfer::new_cancel_token(),
+                        &None,
+                    )
+                    .await?
+                } else {
+                    transfer_core::transfer::send_files_wan(
                     &files,
                     &signaling_url,
                     &room,
@@ -451,6 +492,7 @@ async fn main() -> anyhow::Result<()> {
                     &None,
                 )
                 .await?
+                }
             } else {
                 transfer_core::transfer::send_files_with(
                     &files,

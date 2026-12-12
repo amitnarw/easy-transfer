@@ -362,6 +362,21 @@ impl Identity {
         Ok(sig.to_bytes())
     }
 
+    /// Derive the iroh `SecretKey` for this identity (P3 Phase 3
+    /// direct transport, docs/15): iroh's key format is exactly our
+    /// 32-byte Ed25519 seed, so the endpoint id *is* our public key.
+    /// The seed never leaves `transfer-core`; the returned key is
+    /// handed straight to the endpoint builder by `crate::direct`.
+    #[cfg(feature = "direct-iroh")]
+    pub(crate) fn iroh_secret_key(&self) -> anyhow::Result<iroh::SecretKey> {
+        use ed25519_dalek::pkcs8::DecodePrivateKey;
+        let signing = ed25519_dalek::SigningKey::from_pkcs8_der(&self.inner.key_der)
+            .context("decoding identity signing key for iroh")?;
+        let secret = iroh::SecretKey::from_bytes(&signing.to_bytes());
+        debug_assert_eq!(secret.public().as_bytes(), &self.inner.public_key);
+        Ok(secret)
+    }
+
     /// Certificate DER bytes presented during the TLS handshake.
     pub fn cert_der(&self) -> &[u8] {
         &self.inner.cert_der

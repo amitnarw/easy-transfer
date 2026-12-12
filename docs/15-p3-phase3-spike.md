@@ -199,5 +199,33 @@ a direct v6 path is expected and CGNAT is bypassed; remaining unknown is
 home-router inbound-IPv6 filtering (iroh simultaneous probing mitigates),
 answered by the phone trials.
 
-Gates 1-2 PASS. Next: engine integration spike (Step 3), then phone LAN
-trials, then mobile trials (gates 3-5).
+Gates 1-2 PASS.
+
+Engine integration spike (2026-12-12, same day): feature `direct-iroh`
+in transfer-core (default OFF; CLI enables it), `Identity::iroh_secret_key()`
+seed bridge, new `direct.rs` (on-demand `presets::N0` endpoint, duplex
+adapter, Selected-path logging), and `serve_direct_once` /
+`send_files_direct` in `transfer.rs` reusing register/room/`run_pake`
+unchanged. Peer pubkey comes from signaling `lookup`, client-verified
+(`device_id == b64url(sha256(pubkey))`); iroh connects by that pubkey's
+EndpointId and verifies `remote_id` matches. Inner mTLS overlay reuses the
+existing pinning configs into unchanged `serve_stream`/`send_over_stream`
+(`via="wan-p2p"`; path-type is log-only for now — `SendStats` field
+deferred). Fallthrough: sender connect timeout 20 s / receiver accept
+window 30 s, then the existing tunnel flow; `ET_DIRECT_DISABLE=1` forces
+tunnel on both sides. Register caps advertise `wan-p2p` under the feature.
+
+Tests: 37 passed with feature / 36 without (release profile — GNU ld hits
+its export-ordinal limit linking iroh *debug* symbols; release links fine).
+
+CLI rehearsal (local signaling `127.0.0.1:18787`, two `ET_DATA_DIR`
+identities, 64 MiB file):
+- `--direct` both sides: PAKE → `[direct] selected path: Ip(…)` logged on
+  both ends, pinned fingerprint verified, SHA-256 identical, 20.8 MB/s CLI
+  wire average (3.3 s wall incl. endpoint online + discovery).
+- Fallthrough (`ET_DIRECT_DISABLE=1` both sides): tunnel completes at
+  58.2 MB/s, hash-identical, no direct lines.
+CLI exe with iroh: 14.95 MB. FFI/Android/GUI untouched (feature off there).
+
+Next: FFI surface + Android JNI-context install + endpoint lifecycle,
+phone LAN trials (gate 3), then mobile trials (gates 4-5).

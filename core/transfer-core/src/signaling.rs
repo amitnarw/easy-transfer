@@ -57,6 +57,25 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
+/// Capabilities advertised in `register` (the server ignores the
+/// list today; clients gate features off it later).
+fn register_caps() -> Vec<&'static str> {
+    let mut caps = vec!["wan-tunnel"];
+    if cfg!(feature = "direct-iroh") {
+        caps.push("wan-p2p");
+    }
+    caps
+}
+
+/// `device_id` derivation (must match `crypto::Identity` and the
+/// server): base64url-no-pad of SHA-256 over the raw Ed25519 pubkey.
+#[cfg(feature = "direct-iroh")]
+pub(crate) fn device_id_for_pubkey(pubkey: &[u8; 32]) -> String {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use sha2::Digest;
+    URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(pubkey))
+}
+
 /// Build the `register` message (pure, so tests can verify the sig).
 pub(crate) fn register_message(
     identity: &Identity,
@@ -76,7 +95,7 @@ pub(crate) fn register_message(
         "alias": alias,
         "device_type": device_type,
         "version": "1.0",
-        "caps": ["wan-tunnel"],
+        "caps": register_caps(),
         "ts": ts,
         "sig": sig,
     }))
@@ -202,6 +221,40 @@ impl SignalingClient {
         self.send_json(&msg, cancel).await?;
         self.wait_for_type("room-peer-joined", cancel).await?;
         Ok(())
+    }
+
+    /// Look up a peer's raw Ed25519 pubkey by `device_id` via
+    /// signaling presence (`lookup` → `presence`). Returns `None`
+    /// when the peer is unknown/offline (no pubkey published).
+    /// The pubkey is *verified* against the device_id
+    /// (`device_id == b64url(sha256(pubkey))`), binding it to the
+    /// PAKE-authenticated routing identity the direct transport
+    /// dials by (docs/15); a server substituting a pubkey therefore
+    /// cannot silently redirect the direct connection.
+    #[cfg(feature = "direct-iroh")]
+    pub(crate) async fn lookup_pubkey(
+        &mut self,
+        device_id: &str,
+        cancel: &CancelToken,
+    ) -> anyhow::Result<Option<[u8; 32]>> {
+        let msg = json!({ "type": "lookup", "device_id": device_id });
+        self.send_json(&msg, cancel).await?;
+        let v = self.wait_for_type("presence", cancel).await?;
+        let Some(s) = v.get("pubkey").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let bytes = STANDARD
+            .decode(s)
+            .context("presence pubkey is not standard base64")?;
+        let pubkey: [u8; 32] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("presence pubkey is not 32 bytes"))?;
+        anyhow::ensure!(
+            device_id_for_pubkey(&pubkey) == device_id,
+            "presence pubkey does not match peer device_id"
+        );
+        Ok(Some(pubkey))
     }
 
     /// Send one opaque relay payload to the room peer.
@@ -461,6 +514,20 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
+    #[cfg(feature = "direct-iroh")]
+    #[test]
+    fn device_id_for_pubkey_matches_identity() {
+        let dir = std::env::temp_dir().join(format!("et-signaling-did-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let identity = Identity::load_or_create(&dir).unwrap();
+        assert_eq!(
+            device_id_for_pubkey(&identity.public_key_bytes()),
+            identity.device_id()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn register_message_signature_verifies() {
         let dir = std::env::temp_dir().join(format!("et-signaling-{}", std::process::id()));
@@ -475,7 +542,12 @@ mod tests {
         assert_eq!(msg["alias"], "Tester");
         assert_eq!(msg["device_type"], "desktop");
         assert_eq!(msg["version"], "1.0");
-        assert_eq!(msg["caps"], json!(["wan-tunnel"]));
+        let expected_caps: Vec<&str> = if cfg!(feature = "direct-iroh") {
+            vec!["wan-tunnel", "wan-p2p"]
+        } else {
+            vec!["wan-tunnel"]
+        };
+        assert_eq!(msg["caps"], json!(expected_caps));
         assert_eq!(msg["ts"], 1_700_000_000);
 
         let pubkey_b64 = msg["pubkey"].as_str().unwrap();
