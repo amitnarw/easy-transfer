@@ -801,6 +801,26 @@ private fun EasyTransferScreen() {
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.fillMaxWidth()
         )
+        Spacer(Modifier.height(16.dp))
+        Text("Connection methods", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "• Hotspot direct (fastest, same room): Join the laptop's mobile-hotspot " +
+                "Wi-Fi first (laptop: Windows Mobile hotspot ON, 5 GHz band if offered), " +
+                "then discover and send as usual. No router in the path.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "• Same Wi-Fi (default): Phone and PC on the same Wi-Fi/LAN — discovery is automatic.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "• Anywhere / mobile data: Set the signaling URL and pair by room + secret " +
+                "(or scan QR) — works across networks incl. mobile data.",
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 
     // Receive confirmation prompt (engine blocks on the bridge latch).

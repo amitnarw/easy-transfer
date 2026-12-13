@@ -1105,6 +1105,25 @@ export default function App() {
       </section>
 
       <section className="card">
+        <h2>Connection methods</h2>
+        <p className="hint">
+          <strong>Hotspot direct (fastest, same room):</strong> Turn on Windows
+          Mobile hotspot on this PC (Settings → Network &amp; Internet → Mobile
+          hotspot; choose the 5 GHz band if offered), connect the phone to that
+          hotspot Wi-Fi, then discover and send as usual. No router in the path.
+        </p>
+        <p className="hint">
+          <strong>Same Wi-Fi (default):</strong> Both devices on the same
+          Wi-Fi/LAN — discovery is automatic, nothing to configure.
+        </p>
+        <p className="hint">
+          <strong>Anywhere / mobile data:</strong> Set a signaling URL and pair
+          with room + secret (or scan QR): works across networks including phone
+          mobile data, direct P2P preferred with tunnel fallback.
+        </p>
+      </section>
+
+      <section className="card">
         <h2>Send</h2>
         <div className="row">
           <label htmlFor="peer">Peer</label>
