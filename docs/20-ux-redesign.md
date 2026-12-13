@@ -270,6 +270,57 @@ no Send-now step. Test copies cleaned from both Downloads folders.
 Still owed: the user's own cold test — child-usability is now
 plausible, not proven.
 
+## Sample-matched visual redesign (2026-12-13, awaiting owner approval)
+
+After v0.1.4 the owner said — repeatedly, by their count — to make a
+better design and that the result looked bad. Side-by-side gap
+analysis (owner samples in `C:\Users\Narwal\Desktop\file transfer`
+vs the v0.1.4 screenshots): samples use vivid gradient/glowing
+tinted cards (orange file-send sample; blue/purple/pink dark bento
+dashboards), elevated 24–32px-radius cards, inset field-style
+device/file rows with colored tiles, one strong colored action bar,
+big bold type and layered shadows. v0.1.4 was monochrome
+black/grey/white, Send/Receive as bare text on Android, flat slabs
+on desktop, three equal giant white pills, and no focal artwork.
+Root cause admitted in-thread: samples were treated as vague
+inspiration and each simplification stripped visual richness;
+builder automation checked function, never compared screenshots.
+
+Visual-layer-only rebuild (one-screen structure and all flows
+unchanged; Advanced inherits the same components):
+
+- Light (file-send sample): warm beige ground (#F3EDE6), white
+  cards, peach-orange Send tint gradient, pale-blue Receive tint,
+  orange (#F97316) action accent, blue (#2563EB) receive accent,
+  warm borders and soft warm shadows.
+- Dark (bento/glass samples): near-black ground (#08080D), Send
+  card orange radial glow into dark warm gradient, Receive card
+  blue radial glow into dark blue gradient, lighter field surfaces.
+- Components both apps: 28px-radius elevated cards; device rows as
+  inset fields (surface + 1px border + shadow, colored icon tile,
+  right chevron, orange 2px ring + green check when selected);
+  picked files as inset rows with colored type tiles; green Ready
+  pill; one orange-gradient CTA style with tonal secondaries
+  (Scan/Join/Stop-waiting demoted from giant primary pills);
+  orange progress bar/ring (green reserved for done); appearance
+  selection orange. Android: matching Material schemes, gradient
+  Surface cards, per-kind icon-tile tints; fixed device-row chevron
+  to point right (new et_chevron_right vector).
+
+Verified 2026-12-13: desktop `npm run build` + `tauri build` PASS,
+NSIS installed; CDP smoke still green (Send before Receive, ready
+text, device card, no floating nav/Send now). Android
+`assembleDebug --offline` PASS, installed over ADB. Light+Dark
+screenshots reviewed on both apps against the samples (tinted
+cards, field rows, colored tiles, ready pill present; desktop
+Receive heading visible without scrolling). Live phone→laptop
+transfer on the new design: device tap opened the picker, 2 MiB
+arrived in Downloads\EasyTransfer, SHA-256 `28267743…203`
+identical; test copies cleaned; both apps left on System look.
+**Release deliberately held**: v0.1.5 publishes only after the
+owner approves the screenshots/live look; iterate on their visual
+feedback first (the new approval gate).
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

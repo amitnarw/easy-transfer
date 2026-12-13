@@ -1623,7 +1623,7 @@ export default function App() {
       )}
 
       {!advanced && simpleView === "home" && (
-        <section className="card plain-card anim-in" aria-label="Send">
+        <section className="card plain-card anim-in send-card" aria-label="Send">
           <h2>Send</h2>
           <p className="plain-text">Tap a device below, then pick a file. That’s it.</p>
 
@@ -1722,7 +1722,7 @@ export default function App() {
       )}
 
       {!advanced && simpleView === "home" && (
-        <section className="card plain-card anim-in" aria-label="Receive">
+        <section className="card plain-card anim-in receive-card" aria-label="Receive">
           <h2>Receive</h2>
           <p className={`ready-pill${serveId ? " ready" : ""}`}>
             {serveId ? "● Ready. Waiting for files." : "○ Not ready yet"}
@@ -1732,7 +1732,11 @@ export default function App() {
               ? "Files come here on their own. Nothing to tap."
               : "Tap the button. Then send from your phone."}
           </p>
-          <button type="button" className="big-button" onClick={() => void toggleReady()}>
+          <button
+            type="button"
+            className={serveId ? "big-button secondary" : "big-button"}
+            onClick={() => void toggleReady()}
+          >
             {serveId ? "Stop waiting for files" : "Be ready to receive"}
           </button>
           <p className="plain-text">
@@ -1759,7 +1763,7 @@ export default function App() {
       )}
 
       {!advanced && simpleView === "home" && (
-        <section className="card plain-card anim-in">
+        <section className="card plain-card anim-in far-card">
           <button
             type="button"
             className="device-card"

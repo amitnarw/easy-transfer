@@ -27,6 +27,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -137,32 +138,40 @@ class MainActivity : ComponentActivity() {
                 "light" -> false
                 else -> isSystemInDarkTheme()
             }
+            // Sample-matched schemes: warm beige + white cards + orange
+            // accent in Light; near-black + vivid tinted cards in Dark.
             val scheme = if (dark) {
                 darkColorScheme(
-                    primary = Color(0xFFF4F4F1),
-                    onPrimary = Color(0xFF111110),
-                    primaryContainer = Color(0xFF262622),
-                    onPrimaryContainer = Color(0xFFF4F4F1),
-                    background = Color(0xFF060606),
-                    onBackground = Color(0xFFF4F4F1),
-                    surface = Color(0xFF151515),
-                    onSurface = Color(0xFFF4F4F1),
-                    surfaceVariant = Color(0xFF1F1F1D),
-                    onSurfaceVariant = Color(0xFFA4A49D),
+                    primary = Color(0xFFFB923C),
+                    onPrimary = Color(0xFF431407),
+                    primaryContainer = Color(0xFF3A2413),
+                    onPrimaryContainer = Color(0xFFFFEDD5),
+                    secondary = Color(0xFF60A5FA),
+                    onSecondary = Color(0xFF0B1E3A),
+                    background = Color(0xFF08080D),
+                    onBackground = Color(0xFFF6F1EA),
+                    surface = Color(0xFF16161F),
+                    onSurface = Color(0xFFF6F1EA),
+                    surfaceVariant = Color(0xFF232331),
+                    onSurfaceVariant = Color(0xFFA89C90),
+                    outline = Color(0xFF3A3A4A),
                     error = Color(0xFFFF6B6B),
                 )
             } else {
                 lightColorScheme(
-                    primary = Color(0xFF141412),
+                    primary = Color(0xFFF97316),
                     onPrimary = Color.White,
-                    primaryContainer = Color(0xFFEDEDE8),
-                    onPrimaryContainer = Color(0xFF141412),
-                    background = Color(0xFFF6F6F3),
-                    onBackground = Color(0xFF141412),
+                    primaryContainer = Color(0xFFFFEAD9),
+                    onPrimaryContainer = Color(0xFF7C2D12),
+                    secondary = Color(0xFF2563EB),
+                    onSecondary = Color.White,
+                    background = Color(0xFFF3EDE6),
+                    onBackground = Color(0xFF211A15),
                     surface = Color.White,
-                    onSurface = Color(0xFF141412),
-                    surfaceVariant = Color(0xFFEFEFEA),
-                    onSurfaceVariant = Color(0xFF6F6F68),
+                    onSurface = Color(0xFF211A15),
+                    surfaceVariant = Color(0xFFFBF4EC),
+                    onSurfaceVariant = Color(0xFF8A7A6D),
+                    outline = Color(0xFFE9DCCF),
                     error = Color(0xFFDC2626),
                 )
             }
@@ -298,6 +307,7 @@ private fun iconRes(kind: String): Int = when (kind) {
     "globe" -> R.drawable.et_globe
     "home" -> R.drawable.et_home
     "chevron" -> R.drawable.et_chevron
+    "chevron-right" -> R.drawable.et_chevron_right
     "x" -> R.drawable.et_x
     "file" -> R.drawable.et_file
     else -> R.drawable.et_laptop
@@ -326,19 +336,29 @@ private fun EtIcon(
     )
 }
 
-/** Soft rounded tile behind an icon (device cards, widgets, hero). */
+/** Soft rounded tile behind an icon (device cards, widgets, hero).
+ *  Sample-style: each kind gets its own saturated tint (orange send,
+ *  blue receive, amber Wi-Fi/hotspot, green shield/check, violet globe). */
 @Composable
 private fun IconTile(kind: String, size: Int = 26, tile: Int = 54) {
+    val tint = when (kind) {
+        "send", "radar", "phone", "laptop", "tv" -> Color(0xFFF97316)
+        "receive", "folder" -> Color(0xFF3B82F6)
+        "wifi", "hotspot" -> Color(0xFFF59E0B)
+        "shield", "check" -> Color(0xFF22C55E)
+        "globe" -> Color(0xFFA855F7)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Box(
         modifier = Modifier
             .size(tile.dp)
             .background(
-                MaterialTheme.colorScheme.surfaceVariant,
+                tint.copy(alpha = 0.16f),
                 RoundedCornerShape(17.dp),
             ),
         contentAlignment = Alignment.Center,
     ) {
-        EtIcon(kind, size = size, tint = MaterialTheme.colorScheme.primary)
+        EtIcon(kind, size = size, tint = tint)
     }
 }
 
@@ -445,12 +465,17 @@ private fun DeviceCardRow(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = 3.dp,
+        border = BorderStroke(
+            if (selected) 2.dp else 1.dp,
+            if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline
+            },
+        ),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -463,9 +488,15 @@ private fun DeviceCardRow(
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 Text(sub, style = MaterialTheme.typography.bodyMedium)
             }
-            if (selected) {
-                EtIcon("check", size = 24, tint = MaterialTheme.colorScheme.primary)
-            }
+            EtIcon(
+                if (selected) "check" else "chevron-right",
+                size = 24,
+                tint = if (selected) {
+                    Color(0xFF22C55E)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
         }
     }
 }
@@ -641,11 +672,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             val otherName = other?.label?.substringBefore(" (")?.ifBlank { other.label }
                 ?: "Other device"
             val otherIcon = deviceKind(other?.label ?: "")
-            val accent = if (MaterialTheme.colorScheme.background == Color(0xFF060606)) {
-                Color(0xFF2ECC71)
-            } else {
-                Color(0xFF16A34A)
-            }
+            val isDarkScheme = MaterialTheme.colorScheme.background == Color(0xFF08080D)
+            val accent = if (isDarkScheme) Color(0xFFFB923C) else Color(0xFFEA580C)
+            val doneColor = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(
@@ -692,7 +721,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 )
                 if (transferProgress >= 1f) {
                     Box(Modifier.align(Alignment.Center)) {
-                        EtIcon("check", size = 44, tint = accent)
+                        EtIcon("check", size = 44, tint = doneColor)
                     }
                 } else {
                     Text(
@@ -1150,6 +1179,30 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 // One-screen Simple: Send and Receive live together in
                 // this branch; "far" is the only separate simple task.
                 "home" -> {
+                    // Sample-style tinted gradient cards: warm Send,
+                    // cool Receive, on the themed background.
+                    val isDarkScheme =
+                        MaterialTheme.colorScheme.background == Color(0xFF08080D)
+                    val sendCardColors = if (isDarkScheme) {
+                        listOf(Color(0xFF2B1A10), Color(0xFF17141C))
+                    } else {
+                        listOf(Color(0xFFFFF6EC), Color(0xFFFFEAD6))
+                    }
+                    val recvCardColors = if (isDarkScheme) {
+                        listOf(Color(0xFF101C2E), Color(0xFF14141C))
+                    } else {
+                        listOf(Color(0xFFF2F6FF), Color(0xFFE2ECFD))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                    Column(
+                        Modifier
+                            .background(Brush.linearGradient(sendCardColors))
+                            .padding(20.dp),
+                    ) {
                     Text("Send", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -1206,12 +1259,22 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     Button(
                         onClick = { startQrScan() },
                         modifier = Modifier.fillMaxWidth().height(56.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                     ) { Text("Scan a code") }
                     if (hotspotSsid.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = { requestJoinHotspot() },
                             modifier = Modifier.fillMaxWidth().height(56.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
                         ) { Text("Join laptop hotspot") }
                         Text(
                             "Fastest when your laptop is right here. No router in between.",
@@ -1219,14 +1282,41 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         )
                     }
                     simpleProgress()
-                    Spacer(Modifier.height(24.dp))
+                    }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                    Column(
+                        Modifier
+                            .background(Brush.linearGradient(recvCardColors))
+                            .padding(20.dp),
+                    ) {
                     Text("Receive", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(12.dp))
-                    Text(
-                        if (lanReceiving) "● Ready. Waiting for files."
-                        else "○ Not ready yet",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (lanReceiving) {
+                            Color(0xFF22C55E).copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    ) {
+                        Text(
+                            if (lanReceiving) "● Ready. Waiting for files."
+                            else "○ Not ready yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (lanReceiving) {
+                                Color(0xFF22C55E)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         if (lanReceiving) "Files come here on their own. Nothing to tap."
@@ -1247,6 +1337,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 log("ready to receive")
                             },
                             modifier = Modifier.fillMaxWidth().height(64.dp),
+                            shape = RoundedCornerShape(18.dp),
                         ) { Text("Be ready to receive", style = MaterialTheme.typography.titleMedium) }
                     } else {
                         Button(
@@ -1258,11 +1349,18 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 log("stopped waiting for files")
                             },
                             modifier = Modifier.fillMaxWidth().height(64.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
                         ) { Text("Stop waiting for files", style = MaterialTheme.typography.titleMedium) }
                     }
                     Spacer(Modifier.height(12.dp))
                     Text("Files go to: $receiveFolder", style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(24.dp))
+                    }
+                    }
+                    Spacer(Modifier.height(16.dp))
                     DeviceCardRow(
                         kind = "globe",
                         name = "Far away?",
