@@ -157,9 +157,14 @@ Sources: `core/transfer-core/src/crypto/pake.rs`, `tunnel.rs`,
      credit frames invented — honest limit: browser socket buffers
      remain underneath); observed high-water 5 frames in loopback
      runs, cap not driven to limit. QR: payload fields verified
-     equal to DOM/identity (`pk`/`fp` recomputed independently);
-     optical decode NOT performed (no `BarcodeDetector` headless).
-     Stop-during-prompt implemented, not separately E2E-exercised.
+     equal to DOM/identity (`pk`/`fp` recomputed independently) and
+     OPTICALLY DECODED PASS 2026-12-13 (jsQR/pngjs outside the page;
+     decoded text == `dataset.payload` exactly, both generations,
+     main-agent re-run). Stop-during-prompt PASS 2026-12-13
+     (main-agent re-run: prompt hides, Start re-enabled, OPFS
+     empty, sender exits 1 `early eof` in ~0.5 s — note the Stop
+     path closes the socket before the in-band `accept=false`
+     write lands, unlike the Decline button's clean rejection).
    - Remaining P4 work: native-picker smoke by a human (1-min
      click-through, e.g. on the Vercel page) and the 1→N swarm
      production integration (2-receiver logic spike PASS 2026-12-13
