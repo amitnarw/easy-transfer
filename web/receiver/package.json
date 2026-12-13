@@ -12,7 +12,8 @@
   "dependencies": {
     "@noble/ciphers": "2.5.0",
     "@noble/curves": "2.5.0",
-    "@noble/hashes": "2.5.0"
+    "@noble/hashes": "2.5.0",
+    "qrcode": "1.5.4"
   },
   "devDependencies": {
     "vite": "6.4.6"

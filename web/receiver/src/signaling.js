@@ -4,6 +4,19 @@
 // capture, register), TunnelReader/TunnelWriter (strict counters,
 // length-prefixed JSON framing, readExact), runPakeRoleA (0x00 hello
 // fallback). Only the logger and cancellation hook are added for the UI.
+//
+// Bounded inflow (receiver-side only; wire protocol unchanged): decoded
+// relay payloads waiting in the FIFO handed to TunnelReader are capped
+// at RELAY_QUEUE_CAP frames, mirroring the Rust pump's
+// RELAY_CHANNEL_CAPACITY=64 (core tunnel.rs). Once the cap is hit, raw
+// WebSocket message events are PARKED unparsed and only drained (in
+// arrival order) as the consumer pops frames below the cap, so the
+// number of *decoded* frames held in JS memory stays bounded. Honest
+// limits: the browser WebSocket implementation has already allocated
+// each delivered message, parked raw strings still occupy that memory,
+// and bytes can additionally buffer in the browser/OS socket. True
+// end-to-end flow control (sender credits) would need a protocol
+// change; none is invented here — no credit frames exist on the wire.
 
 import { concatBytes } from '@noble/hashes/utils.js';
 import {
@@ -26,6 +39,11 @@ import {
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
+
+/** Max decoded relay frames buffered between the socket handler and the
+ *  tunnel consumer (mirrors Rust RELAY_CHANNEL_CAPACITY). Raw socket
+ *  events beyond this are parked unparsed — see header comment. */
+export const RELAY_QUEUE_CAP = 64;
 
 // ===========================================================================
 // Async FIFO queue with overall-deadline waits (signaling buffering).
@@ -107,6 +125,45 @@ export class SignalingClient {
     this.relayQueue = new AsyncQueue('relay payload');
     this.controlQueue = new AsyncQueue('signaling control message');
     this.closedError = null;
+    // Bounded inflow: raw socket events parked (unparsed) while the
+    // decoded relay backlog is at cap; relayHighWaterFrames records the
+    // peak decoded backlog actually observed (logged at transfer end).
+    this.relayCap = RELAY_QUEUE_CAP;
+    this.parkedEvents = [];
+    this.relayHighWaterFrames = 0;
+  }
+
+  _noteRelayBacklog() {
+    const n = this.relayQueue.items.length;
+    if (n > this.relayHighWaterFrames) this.relayHighWaterFrames = n;
+  }
+
+  /** Socket entry point: process immediately while under the decoded-
+   *  frame cap, otherwise park the RAW event (no JSON parse / base64
+   *  decode) until recvRelayPayload drains below the cap. FIFO order is
+   *  preserved across both queues because parked events always drain
+   *  before newer socket events are processed. */
+  onSocketMessage(data) {
+    if (this.parkedEvents.length > 0 || this.relayQueue.items.length >= this.relayCap) {
+      this.parkedEvents.push(data);
+      return;
+    }
+    this.onMessage(data);
+  }
+
+  _drainParked() {
+    if (this.relayQueue.closed) {
+      this.parkedEvents.length = 0;
+      return;
+    }
+    while (this.parkedEvents.length > 0 && this.relayQueue.items.length < this.relayCap) {
+      const data = this.parkedEvents.shift();
+      try {
+        this.onMessage(data);
+      } catch (e) {
+        this.log('signaling message handling error:', e.message);
+      }
+    }
   }
 
   static async connect(signalingUrl, { deviceId, pubkeyBytes, alias, signMessage }, deadlineAt, log) {
@@ -124,7 +181,7 @@ export class SignalingClient {
 
     ws.addEventListener('message', (event) => {
       try {
-        client.onMessage(event.data);
+        client.onSocketMessage(event.data);
       } catch (e) {
         log('signaling message handling error:', e.message);
       }
@@ -191,6 +248,10 @@ export class SignalingClient {
     return client;
   }
 
+  /** Process one signaling message NOW (parse + route). Direct callers
+   *  keep the original semantics; the socket handler goes through
+   *  onSocketMessage for the capped/parked path. Small control and
+   *  handshake messages are unaffected (backlog is 0 there). */
   onMessage(data) {
     let text;
     if (typeof data === 'string') {
@@ -223,6 +284,7 @@ export class SignalingClient {
         throw new Error(`signaling relay data is not standard base64: ${e.message}`);
       }
       this.relayQueue.push(payload);
+      this._noteRelayBacklog();
       return;
     }
     if (type === 'room-peer-left') {
@@ -292,7 +354,11 @@ export class SignalingClient {
   }
 
   async recvRelayPayload(deadlineAt, label) {
-    return this.relayQueue.pop(deadlineAt, label ?? 'relay payload');
+    const payload = await this.relayQueue.pop(deadlineAt, label ?? 'relay payload');
+    // A slot freed up: resume processing parked raw socket events
+    // (bounded work: stops as soon as the cap is reached again).
+    this._drainParked();
+    return payload;
   }
 
   close() {
@@ -301,6 +367,7 @@ export class SignalingClient {
     } catch {
       /* already closing */
     }
+    this.parkedEvents.length = 0;
     const err = this.closedError ?? new Error('signaling connection closed');
     this.relayQueue.close(err);
     this.controlQueue.close(err);
@@ -316,11 +383,25 @@ export class TunnelReader {
     this.client = client;
     this.recvKey = recvKey;
     this.deadlineAt = deadlineAt;
+    // Plaintext frames are pulled one at a time by readExact (fillOne is
+    // only called with buffered===0), so this array holds at most one
+    // frame. The multi-frame inflow queue is the client's relay FIFO,
+    // capped at RELAY_QUEUE_CAP decoded frames (see header comment);
+    // highWaterFrames tracks the peak observed backlog (client relay
+    // queue + this reader's chunks), sampled at each fill.
     this.chunks = []; // plaintext Uint8Arrays, FIFO
     this.headOffset = 0; // consumed bytes in chunks[0]
     this.buffered = 0;
     this.eof = false;
     this.recvExpected = 0n;
+    this.highWaterFrames = 0;
+  }
+
+  _sampleHighWater() {
+    const relayQueued = this.client?.relayQueue?.items?.length ?? 0;
+    const total = relayQueued + this.chunks.length;
+    const clientPeak = this.client?.relayHighWaterFrames ?? 0;
+    this.highWaterFrames = Math.max(this.highWaterFrames, total, clientPeak);
   }
 
   async fillOne() {
@@ -345,6 +426,7 @@ export class TunnelReader {
       this.chunks.push(plaintext);
       this.buffered += plaintext.length;
     }
+    this._sampleHighWater();
     return true;
   }
 

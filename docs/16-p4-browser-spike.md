@@ -123,9 +123,15 @@ Sources: `core/transfer-core/src/crypto/pake.rs`, `tunnel.rs`,
      noble pinned): pairing generation by the browser (hex +
      typed digits/EFF-short phrase, wordlist order-identical to
      Rust), signaling URL (localStorage), destination picker,
-     Start/Stop, prepare display (auto-accept labelled), progress,
-     log. Crypto port byte-identical to the proven spike (fixed-
-     input cross-check).
+     Start/Stop, prepare prompt (Accept/Decline before any file is
+     written; decline replies `accept=false` so the sender errors
+     `receiver rejected transfer`), pairing QR (native WAN QR v2
+     payload mirrored `{v,name,room,secret,pk,fp,sig_url}`; `fp` is
+     the SHA-256(pubkey) analogue — browsers have no cert), bounded
+     inflow (64 decoded-relay-frame cap mirroring Rust; raw socket
+     events parked unparsed beyond the cap; high-water logged),
+     progress, log. Crypto port byte-identical to the proven spike
+     (fixed-input cross-check; crypto.js untouched by polish).
    - FS-Access sink: directory handle from a button gesture,
      `<stem>.et-partial` truncate-to-size, seek-writes after
      BLAKE3 verify, sidecar persisted per chunk, streamed
@@ -142,12 +148,22 @@ Sources: `core/transfer-core/src/crypto/pake.rs`, `tunnel.rs`,
      19.5 MB/s wire, browser-downloaded file SHA-256 `e5b844cc…` =
      source. Known Blob limitation: downloads use basename only, so
      nested manifest paths flatten (FS sink preserves directories).
-   - Remaining P4 work: native-picker smoke by a human, bounded
-     inflow/backpressure in the web receiver,
-     QR display (needs a QR encoder dep), prepare prompt UX
-     (currently auto-accept), and the 1→N swarm production
-     integration (2-receiver logic spike PASS 2026-12-13 in
-     `experiments/browser-probe/swarm/` — source sent each byte
+   - Polish landed 2026-12-13 (main-agent re-verified): prepare
+     prompt — CDP DECLINE case left OPFS empty, sender exit 1
+     `receiver rejected transfer`; ACCEPT cases hash-identical
+     (10 MiB `e5b844cc…`, 200 MiB `0a271bb6…` @ 21.4 MB/s wire).
+     Bounded inflow: cap enforced by construction (raw events
+     parked unparsed past 64 decoded frames; wire unchanged, no
+     credit frames invented — honest limit: browser socket buffers
+     remain underneath); observed high-water 5 frames in loopback
+     runs, cap not driven to limit. QR: payload fields verified
+     equal to DOM/identity (`pk`/`fp` recomputed independently);
+     optical decode NOT performed (no `BarcodeDetector` headless).
+     Stop-during-prompt implemented, not separately E2E-exercised.
+   - Remaining P4 work: native-picker smoke by a human (1-min
+     click-through, e.g. on the Vercel page) and the 1→N swarm
+     production integration (2-receiver logic spike PASS 2026-12-13
+     in `experiments/browser-probe/swarm/` — source sent each byte
      once, peers fetched missing chunks from each other, both
      hash-identical; transport/auth/scheduling undecided, formal
      1→3 gate needs TV hardware).

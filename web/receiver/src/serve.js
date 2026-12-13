@@ -1,7 +1,11 @@
 // File protocol over the tunnel plaintext (mirror transfer.rs serve_stream
-// lines 271-491 exactly, as in receiver.mjs): manifest -> PrepareResponse ->
-// chunk loop -> __FINISH__ -> whole-file verify -> finalize -> Ack.
-// The spike's auto-accept is kept (labelled as such in the UI/log).
+// lines 271-491 exactly, as in receiver.mjs): manifest -> prepare gate ->
+// PrepareResponse -> chunk loop -> __FINISH__ -> whole-file verify ->
+// finalize -> Ack. The prepare gate mirrors the Rust receiver: the embedder
+// decides BEFORE any partial/sink file is created; a decline is answered
+// in-band with PrepareResponse accept=false (transfer.rs:308-315) and this
+// promise rejects with TransferDeclinedError. With no onPrepare hook the
+// transfer is auto-accepted (backcompat with callers that pass none).
 // Sink-agnostic: bytes land via the sink chosen in the UI (FS Access disk
 // streaming, or in-memory Blob fallback).
 
@@ -12,6 +16,15 @@ import { chunkLen } from './sinks.js';
 const textDecoder = new TextDecoder();
 
 const FINISH_ID = '__FINISH__';
+
+/** Distinguishable decline outcome: the user (or Stop during the prompt)
+ *  rejected the transfer before any sink file was created. */
+export class TransferDeclinedError extends Error {
+  constructor() {
+    super('transfer declined by user');
+    this.name = 'TransferDeclinedError';
+  }
+}
 
 function requireSafeNonNegativeInt(value, label) {
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -41,8 +54,12 @@ function validateManifest(manifest) {
 
 /**
  * @param reader TunnelReader, writer TunnelWriter, sink FileSystemSink|BlobSink
- * @param hooks { log(msg), isCancelled(), onPrepare(manifest, totalBytes),
+ * @param hooks { log(msg), isCancelled(),
+ *                onPrepare(manifest, totalBytes, sinkKind) -> Promise<boolean>,
  *                onProgress(bytesDone, totalBytes) }
+ * onPrepare defaults to async () => true (auto-accept) when not supplied.
+ * It is awaited after manifest parse and BEFORE any sink file is created;
+ * resolving false declines the transfer (see TransferDeclinedError).
  */
 export async function serveStream(reader, writer, sink, hooks) {
   const log = hooks.log ?? (() => {});
@@ -72,11 +89,32 @@ export async function serveStream(reader, writer, sink, hooks) {
   for (const f of manifest.files) {
     log(`  incoming file path=${f.path} size=${f.size} chunks=${f.chunk_hashes.length}`);
   }
-  // Auto-accept (spike): the Rust prepare gate default (None callback).
-  log('auto-accepting transfer (spike)');
-
   const totalBytes = manifest.files.reduce((sum, f) => sum + f.size, 0);
-  hooks.onPrepare?.(manifest, totalBytes, sink.kind);
+
+  // Prepare gate (mirror transfer.rs:283-316): decide BEFORE creating any
+  // partial/sink file. A decline is answered in-band with
+  // PrepareResponse accept=false so the sender fails cleanly with
+  // "receiver rejected transfer" instead of hanging; the caller then
+  // closes the tunnel. No chunks have been consumed for writing at this
+  // point (the sender waits for PrepareResponse before sending chunks).
+  const onPrepare = hooks.onPrepare ?? (async () => true);
+  if (hooks.onPrepare) {
+    log('awaiting user decision on incoming transfer (prepare prompt)…');
+  } else {
+    log('auto-accepting transfer (no onPrepare callback)');
+  }
+  const accepted = await onPrepare(manifest, totalBytes, sink.kind);
+  if (!accepted) {
+    try {
+      await writer.writeMsg({ session_id: '', bitmaps: {}, accept: false });
+      log('sent PrepareResponse accept=false (transfer declined)');
+    } catch {
+      // Tunnel already gone (e.g. Stop closed the socket) — the decline
+      // still stands; the sender sees the clean close from the caller.
+    }
+    throw new TransferDeclinedError();
+  }
+  log('transfer accepted by user');
 
   const partials = new Map(); // file_id -> sink state
   const bitmaps = {};
@@ -106,6 +144,11 @@ export async function serveStream(reader, writer, sink, hooks) {
     });
     log('sent PrepareResponse accept=true');
 
+    // Bounded inflow, serve side (strictly one chunk at a time): the next
+    // chunk header/payload is never read until the current chunk is
+    // verified AND its sink write (+bitmap persist) has been awaited.
+    // Reader-side queueing between frames is capped in signaling.js
+    // (RELAY_QUEUE_CAP); this loop is the consumer that drains it.
     let chunksDone = 0;
     for (;;) {
       throwIfCancelled();
@@ -168,4 +211,10 @@ export async function serveStream(reader, writer, sink, hooks) {
 
   await writer.writeMsg({ ok: true, message: 'complete' });
   log('sent Ack ok=true message=complete');
+  const hw = reader.highWaterFrames ?? reader.client?.relayHighWaterFrames ?? 0;
+  log(
+    `tunnel inflow high-water mark: max queued frames=${hw} ` +
+      `(cap ${reader.client?.relayCap ?? 64} decoded relay frames; ` +
+      'browser socket may still buffer raw bytes underneath)',
+  );
 }

@@ -11,9 +11,9 @@
     This page is the receiving (host) side. Generate a pairing, give the
     sender the signaling URL below plus the room + secret (or the typed
     digits + phrase), choose where files land, then start receiving.
-    The sender connects, PAKE runs, and files stream in. Manifests are
-    <strong>auto-accepted</strong> in this spike build — there is no
-    per-transfer prompt yet.
+    The sender connects, PAKE runs, and you are prompted to
+    <strong>accept or decline</strong> each incoming transfer before any
+    file is written.
   </p>
   <p class="hint">
     SPIKE identity: an Ed25519 seed is generated once and stored in this
@@ -52,6 +52,11 @@
     </div>
 
     <p id="active-pairing" class="active-pairing">Active pairing: hex</p>
+    <div id="pairing-qr-wrap" class="pairing-qr" hidden>
+      <img id="pairing-qr" alt="WAN pairing QR code" width="220" height="220" />
+      <p class="hint">Scan with the sender app (WAN QR v2 — room, secret, host key/fingerprint, signaling URL).</p>
+    </div>
+    <p id="pairing-qr-placeholder" class="hint">Generate a pairing to show its QR code here.</p>
     <p class="hint">
       Hex: the sender joins room <code>&lt;hex room&gt;</code> with secret
       bytes from <code>&lt;hex secret&gt;</code>. Typed: the sender's room is
@@ -77,7 +82,16 @@
     </div>
     <p id="status" class="status" role="status">Idle</p>
     <div id="error" class="error" hidden></div>
-    <div id="prepare" class="prepare" hidden></div>
+    <div id="prepare" class="prepare" hidden>
+      <div><strong>Incoming transfer — accept?</strong></div>
+      <div id="prepare-meta" class="hint"></div>
+      <div id="prepare-files"></div>
+      <div id="prepare-warn" class="warn" hidden></div>
+      <div class="row">
+        <button id="prepare-accept" class="primary" type="button">Accept</button>
+        <button id="prepare-decline" type="button">Decline</button>
+      </div>
+    </div>
     <progress id="progress" max="100" value="0"></progress>
     <div id="progress-text" class="hint">0 / 0 bytes</div>
     <h2>Log</h2>

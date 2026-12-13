@@ -2,7 +2,8 @@
 //
 // Port of the proven Node spike experiments/browser-probe/ts/receiver.mjs:
 // register (Ed25519) -> create-room -> PAKE role A -> tunnel -> manifest ->
-// auto-accept -> verified chunks -> whole-file verify -> finalize -> Ack.
+// prepare prompt (accept/decline before any file is written) ->
+// verified chunks -> whole-file verify -> finalize -> Ack.
 // Browser seams replacing the spike's fs/path/argv:
 //   identity  — Ed25519 seed persisted in localStorage (generated once via
 //               crypto.getRandomValues; SPIKE, not exported anywhere)
@@ -15,9 +16,10 @@ import './style.css';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
-import { b64EncodeUrlNoPad } from './crypto.js';
+import { toDataURL } from 'qrcode';
+import { b64EncodeStd, b64EncodeUrlNoPad } from './crypto.js';
 import { BLOB_WARN_BYTES, generateHexPairing, generateTypedPairing, randomBytes } from './pairing.js';
-import { serveStream } from './serve.js';
+import { serveStream, TransferDeclinedError } from './serve.js';
 import { createSink } from './sinks.js';
 import { SignalingClient, TunnelReader, TunnelWriter, runPakeRoleA } from './signaling.js';
 
@@ -30,6 +32,9 @@ const els = {
   typedDigits: $('typed-digits'),
   typedPhrase: $('typed-phrase'),
   activePairing: $('active-pairing'),
+  pairingQr: $('pairing-qr'),
+  pairingQrWrap: $('pairing-qr-wrap'),
+  pairingQrPlaceholder: $('pairing-qr-placeholder'),
   generateHex: $('generate-hex'),
   generateTyped: $('generate-typed'),
   chooseDestination: $('choose-destination'),
@@ -40,6 +45,11 @@ const els = {
   status: $('status'),
   error: $('error'),
   prepare: $('prepare'),
+  prepareMeta: $('prepare-meta'),
+  prepareFiles: $('prepare-files'),
+  prepareWarn: $('prepare-warn'),
+  prepareAccept: $('prepare-accept'),
+  prepareDecline: $('prepare-decline'),
   progress: $('progress'),
   progressText: $('progress-text'),
   log: $('log'),
@@ -130,11 +140,72 @@ function getOrCreateSeed() {
   return seed;
 }
 
+// Cached identity derived from the persisted seed: device_id and pubkey
+// are the same values startReceiving has always registered with; fp is
+// the browser analogue of the native QR `fp` (native = hex SHA-256 of
+// the TLS certificate DER; browsers have no cert, so hex SHA-256 of the
+// raw pubkey — same 64-hex shape, bound to the same key).
+let cachedIdentity = null;
+function getIdentity() {
+  if (!cachedIdentity) {
+    const seed = getOrCreateSeed();
+    const pubkeyBytes = ed25519.getPublicKey(seed);
+    const pubkeyHash = sha256(pubkeyBytes);
+    cachedIdentity = {
+      seed,
+      pubkeyBytes,
+      deviceId: b64EncodeUrlNoPad(pubkeyHash),
+      fingerprintHex: bytesToHex(pubkeyHash),
+      pubkeyB64: b64EncodeStd(pubkeyBytes),
+    };
+  }
+  return cachedIdentity;
+}
+
 // ------------------------------------------------------------------- pairing
 
 let activePairing = null;
 let hexPairing = null;
 let typedPairing = null;
+
+// WAN QR v2 payload — mirrors the native desktop (apps/desktop/src/App.tsx)
+// and Android (MainActivity.kt) format field-for-field:
+//   {v:2, name, room:<hex>, secret:<hex>, pk:<b64 std raw pubkey>,
+//    fp:<64-hex fingerprint>, sig_url}
+// room/secret are the ACTIVE pairing's hex values (for a typed pairing
+// these are hex(ASCII digits) / hex(phrase bytes), exactly the native
+// typed_room_hex/typed_secret_hex, so a native scanner fills equivalent
+// hex fields). fp is the browser analogue noted in getIdentity.
+let qrRenderSeq = 0;
+async function renderQrCode() {
+  const seq = ++qrRenderSeq;
+  if (!activePairing) {
+    els.pairingQrWrap.hidden = true;
+    els.pairingQr.removeAttribute('src');
+    els.pairingQrPlaceholder.hidden = false;
+    return;
+  }
+  const identity = getIdentity();
+  const payload = JSON.stringify({
+    v: 2,
+    name: els.alias.value.trim() || 'BrowserReceiver',
+    room: activePairing.roomIdHex,
+    secret: bytesToHex(activePairing.secretBytes),
+    pk: identity.pubkeyB64,
+    fp: identity.fingerprintHex,
+    sig_url: els.signalingUrl.value.trim(),
+  });
+  try {
+    const dataUrl = await toDataURL(payload, { width: 256, margin: 2 });
+    if (seq !== qrRenderSeq) return; // superseded by a newer pairing/field change
+    els.pairingQr.src = dataUrl;
+    els.pairingQr.dataset.payload = payload;
+    els.pairingQrWrap.hidden = false;
+    els.pairingQrPlaceholder.hidden = true;
+  } catch (e) {
+    log(`pairing QR render failed: ${e?.message ?? e}`);
+  }
+}
 
 function renderPairings() {
   if (hexPairing) {
@@ -149,6 +220,7 @@ function renderPairings() {
     activePairing?.mode === 'typed'
       ? 'Active pairing: typed (sender uses the digits as its room and the phrase as its secret)'
       : 'Active pairing: hex';
+  void renderQrCode();
 }
 
 $('generate-hex').addEventListener('click', () => {
@@ -197,8 +269,14 @@ if (savedSignaling) {
 }
 const savedAlias = storageGet(ALIAS_KEY);
 if (savedAlias) els.alias.value = savedAlias;
-els.signalingUrl.addEventListener('change', () => storageSet(SIGNALING_KEY, els.signalingUrl.value.trim()));
-els.alias.addEventListener('change', () => storageSet(ALIAS_KEY, els.alias.value.trim()));
+els.signalingUrl.addEventListener('change', () => {
+  storageSet(SIGNALING_KEY, els.signalingUrl.value.trim());
+  void renderQrCode();
+});
+els.alias.addEventListener('change', () => {
+  storageSet(ALIAS_KEY, els.alias.value.trim());
+  void renderQrCode();
+});
 
 // ---------------------------------------------------------------- destination
 
@@ -242,6 +320,9 @@ function setRunningUI(isRunning) {
 }
 
 els.stop.addEventListener('click', () => {
+  // Stop during the prepare prompt resolves it as decline/cancel so
+  // serveStream can answer accept=false (best effort) instead of hanging.
+  resolvePendingPrepare(false);
   abortController?.abort();
   try {
     currentClient?.close();
@@ -252,22 +333,34 @@ els.stop.addEventListener('click', () => {
   log('cancelled by user (closing signaling connection)');
 });
 
-function showPrepareInfo(manifest, totalBytes, sinkKind) {
-  const senderAlias = typeof manifest.sender_alias === 'string' ? manifest.sender_alias : '';
-  els.prepare.hidden = false;
-  els.prepare.innerHTML = '';
-  const heading = document.createElement('div');
-  const strong = document.createElement('strong');
-  strong.textContent = 'Prepare — auto-accept (spike): accepting this transfer automatically.';
-  heading.appendChild(strong);
-  els.prepare.appendChild(heading);
+// Prepare prompt: shown after manifest parse and BEFORE any sink file is
+// created (serve.js awaits this). Resolves true on Accept, false on
+// Decline or Stop. Start stays disabled for the whole run (setRunningUI),
+// so it cannot be pressed while the prompt is pending.
+let pendingPrepareResolve = null;
+function resolvePendingPrepare(accepted) {
+  if (!pendingPrepareResolve) return;
+  const resolve = pendingPrepareResolve;
+  pendingPrepareResolve = null;
+  els.prepare.hidden = true;
+  resolve(accepted);
+}
+els.prepareAccept.addEventListener('click', () => {
+  log('prepare prompt: user clicked Accept');
+  resolvePendingPrepare(true);
+});
+els.prepareDecline.addEventListener('click', () => {
+  log('prepare prompt: user clicked Decline');
+  resolvePendingPrepare(false);
+});
 
-  const meta = document.createElement('div');
-  meta.textContent =
+function promptPrepare(manifest, totalBytes, sinkKind) {
+  const senderAlias = typeof manifest.sender_alias === 'string' ? manifest.sender_alias : '';
+  els.prepareMeta.textContent =
     `From: ${senderAlias || '(no alias)'} · transfer_id=${manifest.transfer_id} · ` +
     `${manifest.files.length} file(s), ${formatBytes(totalBytes)} total`;
-  els.prepare.appendChild(meta);
 
+  els.prepareFiles.innerHTML = '';
   const table = document.createElement('table');
   const thead = document.createElement('tr');
   for (const h of ['Path', 'Size', 'Chunks']) {
@@ -285,17 +378,28 @@ function showPrepareInfo(manifest, totalBytes, sinkKind) {
     }
     table.appendChild(tr);
   }
-  els.prepare.appendChild(table);
+  els.prepareFiles.appendChild(table);
 
   if (sinkKind === 'blob' && totalBytes > BLOB_WARN_BYTES) {
-    const warn = document.createElement('div');
-    warn.className = 'warn';
-    warn.textContent =
+    els.prepareWarn.hidden = false;
+    els.prepareWarn.textContent =
       `Warning: this transfer is ${formatBytes(totalBytes)} (> 256 MiB) but memory/blob mode is capped — ` +
       'the whole file must fit in RAM. Use Chromium/Edge with File System Access for large transfers.';
-    els.prepare.appendChild(warn);
     log(`warning: total ${totalBytes} bytes exceeds the 256 MiB memory-mode cap (blob sink)`);
+  } else {
+    els.prepareWarn.hidden = true;
+    els.prepareWarn.textContent = '';
   }
+
+  els.prepare.hidden = false;
+  setStatus('Incoming transfer — accept or decline to continue…');
+  log(
+    `prepare prompt: ${manifest.files.length} file(s), ${formatBytes(totalBytes)} total ` +
+      `(${manifest.files.map((f) => f.path).join(', ')}) — awaiting user decision`,
+  );
+  return new Promise((resolve) => {
+    pendingPrepareResolve = resolve;
+  });
 }
 
 els.start.addEventListener('click', () => {
@@ -306,7 +410,6 @@ async function startReceiving() {
   if (running) return;
   clearError();
   els.prepare.hidden = true;
-  els.prepare.innerHTML = '';
   setProgress(0, 0);
 
   const signalingUrl = els.signalingUrl.value.trim();
@@ -334,10 +437,8 @@ async function startReceiving() {
   setRunningUI(true);
   setStatus('Connecting to signaling…');
 
-  // Identity (SPIKE persistence — see getOrCreateSeed).
-  const seed = getOrCreateSeed();
-  const pubkeyBytes = ed25519.getPublicKey(seed);
-  const deviceId = b64EncodeUrlNoPad(sha256(pubkeyBytes));
+  // Identity (SPIKE persistence — see getOrCreateSeed/getIdentity).
+  const { seed, pubkeyBytes, deviceId } = getIdentity();
   log(`identity device_id=${deviceId} alias=${alias} pubkey=${bytesToHex(pubkeyBytes)}`);
 
   let client = null;
@@ -383,17 +484,17 @@ async function startReceiving() {
     await serveStream(reader, writer, sink, {
       log,
       isCancelled,
-      onPrepare: (manifest, totalBytes, sinkKind) => {
-        showPrepareInfo(manifest, totalBytes, sinkKind);
-        setStatus('Manifest received — auto-accepting (spike)…');
-      },
+      onPrepare: (manifest, totalBytes, sinkKind) => promptPrepare(manifest, totalBytes, sinkKind),
       onProgress: (done, total) => setProgress(done, total),
     });
 
     setStatus('Transfer complete');
     log('transfer complete');
   } catch (err) {
-    if (isCancelled() || err?.name === 'AbortError') {
+    if (err instanceof TransferDeclinedError || err?.name === 'TransferDeclinedError') {
+      setStatus('Transfer declined by user');
+      log('transfer declined by user (no files written)');
+    } else if (isCancelled() || err?.name === 'AbortError') {
       setStatus('Cancelled by user');
       log('cancelled by user');
     } else {
@@ -401,6 +502,8 @@ async function startReceiving() {
       showError(err);
     }
   } finally {
+    resolvePendingPrepare(false);
+    els.prepare.hidden = true;
     try {
       client?.close();
     } catch {
