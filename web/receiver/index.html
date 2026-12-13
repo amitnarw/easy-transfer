@@ -4,14 +4,87 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>EasyTransfer — receive in your browser (P4)</title>
-  <style>body{font-family:system-ui;margin:2rem;line-height:1.5}code{background:#eee;padding:.1em .3em}</style>
 </head>
 <body>
   <h1>EasyTransfer browser receiver</h1>
-  <p>Placeholder (P4). Design: WebRTC data channel + File System Access API
-     (<code>showSaveFilePicker</code>) streams straight to disk on Chromium —
-     any file size. Safari/Firefox: honest ~2 GB cap, no streaming-to-disk.
-     See <code>docs/07-platform-constraints.md</code>.</p>
-  <p>Pairing: enter the 6-character code (or scan the QR) from the sender.</p>
+  <p>
+    This page is the receiving (host) side. Generate a pairing, give the
+    sender the signaling URL below plus the room + secret (or the typed
+    digits + phrase), choose where files land, then start receiving.
+    The sender connects, PAKE runs, and files stream in. Manifests are
+    <strong>auto-accepted</strong> in this spike build — there is no
+    per-transfer prompt yet.
+  </p>
+  <p class="hint">
+    SPIKE identity: an Ed25519 seed is generated once and stored in this
+    browser's <code>localStorage</code> (not exported anywhere). HTTPS
+    pages need a <code>wss://</code> signaling endpoint; plain
+    <code>ws://</code> works on local/LAN pages.
+  </p>
+
+  <section aria-labelledby="signaling-heading">
+    <h2 id="signaling-heading">1. Signaling</h2>
+    <label for="signaling-url">Signaling URL</label>
+    <input id="signaling-url" type="url" value="ws://127.0.0.1:18787/v1/ws" spellcheck="false" />
+    <label for="alias">This device's alias (sent on register)</label>
+    <input id="alias" type="text" value="BrowserReceiver" spellcheck="false" />
+  </section>
+
+  <section aria-labelledby="pairing-heading">
+    <h2 id="pairing-heading">2. Pairing (show this to the sender)</h2>
+    <div class="row">
+      <button id="generate-hex" type="button">Generate hex pairing</button>
+      <button id="generate-typed" type="button">Generate typed pairing (digits + phrase)</button>
+    </div>
+
+    <div class="pairing-grid">
+      <span class="label">Hex room</span>
+      <span><code id="hex-room">—</code> <button type="button" data-copy="hex-room">Copy</button></span>
+      <span class="label">Hex secret</span>
+      <span><code id="hex-secret">—</code> <button type="button" data-copy="hex-secret">Copy</button></span>
+    </div>
+
+    <div class="pairing-grid">
+      <span class="label">Typed digits (room)</span>
+      <span><code id="typed-digits">—</code> <button type="button" data-copy="typed-digits">Copy</button></span>
+      <span class="label">Typed phrase (secret)</span>
+      <span><code id="typed-phrase">—</code> <button type="button" data-copy="typed-phrase">Copy</button></span>
+    </div>
+
+    <p id="active-pairing" class="active-pairing">Active pairing: hex</p>
+    <p class="hint">
+      Hex: the sender joins room <code>&lt;hex room&gt;</code> with secret
+      bytes from <code>&lt;hex secret&gt;</code>. Typed: the sender's room is
+      the hex of the ASCII digits and its PAKE password is the normalized
+      phrase shown. Generating a new pairing replaces the active one.
+    </p>
+  </section>
+
+  <section aria-labelledby="destination-heading">
+    <h2 id="destination-heading">3. Destination</h2>
+    <div class="row">
+      <button id="choose-destination" type="button">Choose destination folder…</button>
+      <span id="destination-label">No folder chosen yet.</span>
+    </div>
+    <p id="destination-mode" class="hint"></p>
+  </section>
+
+  <section aria-labelledby="receive-heading">
+    <h2 id="receive-heading">4. Receive</h2>
+    <div class="row">
+      <button id="start-receiving" class="primary" type="button">Start receiving</button>
+      <button id="stop-receiving" type="button" disabled>Stop</button>
+    </div>
+    <p id="status" class="status" role="status">Idle</p>
+    <div id="error" class="error" hidden></div>
+    <div id="prepare" class="prepare" hidden></div>
+    <progress id="progress" max="100" value="0"></progress>
+    <div id="progress-text" class="hint">0 / 0 bytes</div>
+    <h2>Log</h2>
+    <div id="log" class="log" tabindex="0" aria-label="Receiver log"></div>
+  </section>
+
+  <noscript><p>This page needs JavaScript (and WebSocket + crypto) to receive files.</p></noscript>
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>

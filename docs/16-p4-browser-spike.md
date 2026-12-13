@@ -1,7 +1,7 @@
 # 16 — P4 browser receiver spike (started 2026-12-13)
 
-Status: **Spike 0 (register) + Spike 1 (crypto) + Spike 2
-(no-mTLS E2E) PASS** — a from-scratch TypeScript
+Status: **Spikes 0–3 PASS** (register, crypto, no-mTLS E2E,
+streaming/resume + web UI) — a from-scratch TypeScript
 SPAKE2 + AEAD-tunnel implementation (`experiments/browser-probe/ts/`)
 completes PAKE + confirmation + tunnel framing byte-identically
 against the real Rust engine `PakeState` (role A) in a live
@@ -110,22 +110,37 @@ Sources: `core/transfer-core/src/crypto/pake.rs`, `tunnel.rs`,
    SHA-256 `e5b844cc…` = source; wrong `--expect-device` pin is
    rejected before PAKE (exit 1, nothing received). Resume and
    multi-file manifests were additionally exercised against a fake
-   JS sender (partial→resume-skip→complete; 2-file manifest) —
-   real-Rust interrupted-resume is still to confirm (Spike 3).
+   JS sender (partial→resume-skip→complete; 2-file manifest).
    Backpressure note: receiver inflow is unbounded in-memory in the
-   spike (Rust pump bounds at 64 frames); FS-Access streaming/port
-   to `web/receiver/` remains Spike 3/UI work.
-3. **Spike 3 — streaming + resume:** directory handle chosen upfront
-   (picker needs a user gesture), `<name>.et-partial` seek-writes,
-   bitmap sidecar/IndexedDB keyed by the deterministic
-   `transfer_id`, kill/reload → re-pair → resume, backpressure,
-   JS-crypto throughput over the relay tunnel at 4 MiB chunks.
-4. **Then `web/receiver/` UI:** pairing generation/display by the
-   browser (typed digits+phrase primary; QR v2 needs a no-cert
-   `pk`/`fp` story — `device_id` pin replaces the fingerprint pin),
-   signaling URL input, prepare prompt, progress/cancel. The current
-   placeholder's "enter the 6-character code" text is stale (shipped
-   flow is 6 digits + word phrase, shown by the receiver).
+   spike (Rust pump bounds at 64 frames) — carried into the web port.
+3. **Spike 3 — streaming + resume + web UI: DONE (2026-12-13).**
+   - Real-Rust interrupted resume (Node receiver): receiver killed
+     after chunk 0 of 200 MB persisted (valid sidecar, sender
+     `early eof`); restarted receiver + resent — sender reported
+     `1 chunks skipped via resume`, final SHA-256 `0a271bb6…` =
+     source, sidecars cleaned.
+   - `web/receiver/` is now a real Vite app (vanilla JS modules,
+     noble pinned): pairing generation by the browser (hex +
+     typed digits/EFF-short phrase, wordlist order-identical to
+     Rust), signaling URL (localStorage), destination picker,
+     Start/Stop, prepare display (auto-accept labelled), progress,
+     log. Crypto port byte-identical to the proven spike (fixed-
+     input cross-check).
+   - FS-Access sink: directory handle from a button gesture,
+     `<stem>.et-partial` truncate-to-size, seek-writes after
+     BLAKE3 verify, sidecar persisted per chunk, streamed
+     whole-file verify, move/copy finalize. Verified live in
+     headless Chrome via CDP with the picker faked by an OPFS
+     directory handle (same FileSystemDirectoryHandle surface):
+     10 MiB file received from the Rust `--browser` sender at
+     21.0 MB/s wire, OPFS read-back SHA-256 `e5b844cc…` = source,
+     sidecars cleaned. The native picker dialog itself and the
+     Blob/memory fallback path were NOT exercised live (Blob mode
+     is code-complete with a 256 MiB warn threshold).
+   - Remaining P4 work: native-picker smoke by a human, Blob-mode
+     live test, bounded inflow/backpressure in the web receiver,
+     QR display (needs a QR encoder dep), prepare prompt UX
+     (currently auto-accept), and the 1→N swarm gate.
 
 Deployment note: an HTTPS-hosted page needs `wss://` signaling (the
 axum binary is plain TCP, needs a terminator) — parked with the

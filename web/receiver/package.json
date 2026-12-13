@@ -1,0 +1,20 @@
+{
+  "name": "easy-transfer-browser-receiver",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "EasyTransfer browser receiver (P4): PAKE role-A host/receiver over the signaling tunnel, no-mTLS browser profile",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0"
+  },
+  "devDependencies": {
+    "vite": "6.4.6"
+  }
+}
