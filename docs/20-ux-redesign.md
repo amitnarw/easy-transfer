@@ -121,6 +121,50 @@ Same staging and words as desktop:
   through the rewired UI, GUI auto-accepted (trusted), BLAKE3 of
   received file (`10eda199…758b02`) identical to phone-side hash.
 
+## Sample-kit Inc 3+4 (2026-12-13, user-picked references)
+
+User supplied 13 reference designs and asked for both Light and
+Dark with the samples' exact theme/fields/structure where needed
+(style kit, not literal screens). Extracted kit, applied to both
+apps with the flow/words unchanged:
+
+- Color sets: Light off-white/white/black; Dark true-black/
+  near-black/white. Mono pill primary (black on light, white on
+  dark), one green accent for progress/done/selected, red only
+  danger. Same layout in both modes; only colors flip.
+- Cards 24–28px radius, pill buttons (999px), fields 16px soft
+  fill, floating/segmented pill appearance control.
+- File rows: colored type tiles (PDF/ZIP/IMG/DOC/XLS/VID/MP3)
+  + name + size + status/remove (desktop simple list; Android
+  picker flow unchanged).
+- Progress: device-to-device header (phone ··· Wi-Fi ··· laptop,
+  names beneath), big % ring on desktop Home + Android simple
+  progress, details card rows (Done/Files/Size/Left), Cancel/Stop
+  pills — structure from the Smart WiFi Transfer reference.
+- Appearance: System/Light/Dark picker (`et.theme_mode` desktop
+  localStorage, Android `theme_mode` prefs), resolved against OS
+  setting in System mode, remembered per device.
+- Mapping: bento/hero cards (bank/activity refs), upload field +
+  file rows (CreateUI/Send File refs), settings groups +
+  appearance tiles (Settings ref), black/white contrast tabs
+  (Timeblok ref). No sample artwork/names copied.
+
+Bugs found by screenshots: (1) Android dark text stayed black on
+black — plain Text did not pick up the dark scheme's content
+color; fixed by rooting the screen in a themed Surface (re-shot
+verified). (2) A swipe-gesture keyboard typed garbage into the
+Advanced peer field during one automation attempt — not app
+code; recovered by restart and retest via the simple flow.
+
+Verified 2026-12-13: desktop `npm run build` + `tauri build`
+PASS, installed via NSIS, CDP theme flips (System→Dark→Light
+stored + applied), screenshots both modes reviewed; Android
+`assembleDebug --offline` PASS, installed over ADB, screenshots
+both modes reviewed (Light tap→apply, Dark readable after fix);
+live simple-flow transfer phone→GUI (device card → system picker
+→ f-auto.bin 2 MiB): SHA-256 `A8009AAA…45F863` identical both
+sides. Both apps left on System look.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

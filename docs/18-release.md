@@ -1,7 +1,7 @@
-# 18 — Release artifacts (v0.1.0 published 2026-12-13; v0.1.1 UX rebuild same evening)
+# 18 — Release artifacts (v0.1.0 + v0.1.1 published 2026-12-13; v0.1.2 sample-kit rebuild same evening)
 
-Fresh builds at the UX Inc-2 commit (2026-12-13 ~20:45;
-GUI bundles + APK rebuilt then with the simple-flow redesign,
+Fresh builds at the sample-kit Inc-4 commit (2026-12-13 ~21:02;
+GUI bundles + APK rebuilt then with Light/Dark theme kit,
 docs/20; CLI/signaling/.so unchanged since the v0.1.0 builds
 below) (all gitignored `target/` outputs;
 copies also under `%TEMP%\opencode\release-artifacts\` on the build
@@ -21,13 +21,13 @@ https://github.com/amitnarw/easy-transfer/releases/tag/v0.1.1
 
 | Artifact | Bytes | SHA-256 | Built |
 |---|---|---|---|
-| NSIS `EasyTransfer_0.1.0_x64-setup.exe` | 6,025,772 | `0E9438E9C966FBBC936B1DA7D3A6861152937066592FA721881EBB2943978431` | 2026-12-13 20:45 |
-| MSI `EasyTransfer_0.1.0_x64_en-US.msi` | 8,945,664 | `53F7FA012CB5532446ECAB196E2F3C9F11B6DDF7DEE4EA9371DD41D1FDDE8CE9` | 2026-12-13 20:45 |
-| GUI `easy-transfer-desktop.exe` | 24,828,416 | `FBA8996EE190857BFC32D6E74DDD4B4B163E837A9D324E4F1D62B968D5017AFC` | 2026-12-13 20:45 |
+| NSIS `EasyTransfer_0.1.0_x64-setup.exe` | 6,027,379 | `B1C551237194B0BBBEA48F86547D47C88E80CA14A434DF290DF10AE1720E6F63` | 2026-12-13 20:59 |
+| MSI `EasyTransfer_0.1.0_x64_en-US.msi` | 8,945,664 | `CB20FBFD0B1798933D5D590E51FA8EC8FCB04187BA29B5A8185567B01146EF58` | 2026-12-13 20:59 |
+| GUI `easy-transfer-desktop.exe` | 24,828,416 | `ADF6083708310881C7F9D5DBCCA37483A1449F5B0324B436631883D91F3ABCB7` | 2026-12-13 20:59 |
 | CLI `easy-transfer.exe` | 15,733,471 | `86C530066402E9266EAC580488637380CB9CC8C0CCD787AE0FDB1378863E9B87` | 2026-12-13 15:35 |
 | Signaling `easy-transfer-signaling.exe` | 4,986,783 | `394288261e17fe9f2502a30b2721824498d15c85a76b8f15d758c4d72131b376` | 2026-12-13 16:04 |
 | Android `.so` (arm64-v8a) | 17,469,768 | `95370D901949CA88159B6A559712E1BAB0D2D192B09FF1F5469C10375B1C57B6` | 2026-12-13 15:59 |
-| Android APK (debug) `app-debug.apk` | 28,748,997 | `F0D808AE098E9B623BCD3864B0AE78D4389D2BFAE1734BB45CB8F5C9A271729A` | 2026-12-13 20:42 |
+| Android APK (debug) `app-debug.apk` | 28,760,881 | `AF731BBEED001BD974BCA8FED33E4E3ED35DFDE2ACBAE2950383E0C27E2F56D6` | 2026-12-13 21:02 |
 
 Paths: GUI/installers under
 `apps/desktop/src-tauri/target/release/` (`bundle/nsis|msi/`),

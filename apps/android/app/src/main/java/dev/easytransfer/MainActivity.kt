@@ -22,6 +22,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,11 +37,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -102,23 +108,61 @@ class MainActivity : ComponentActivity() {
         // makes the cert fingerprint available before the service starts.
         TransferService.ensureIdentity(this)
         setContent {
-            // Warm light theme, same feel as the desktop app.
-            MaterialTheme(
-                colorScheme = lightColorScheme(
-                    primary = Color(0xFF0F766E),
+            // Sample-kit theme: same layout in Light and Dark; the
+            // choice (System/Light/Dark) is remembered on this device.
+            var themeMode by remember {
+                mutableStateOf(
+                    getSharedPreferences(TransferService.PREFS, MODE_PRIVATE)
+                        .getString("theme_mode", "system")
+                        ?.takeIf { it == "light" || it == "dark" || it == "system" }
+                        ?: "system",
+                )
+            }
+            val dark = when (themeMode) {
+                "dark" -> true
+                "light" -> false
+                else -> isSystemInDarkTheme()
+            }
+            val scheme = if (dark) {
+                darkColorScheme(
+                    primary = Color(0xFFF4F4F1),
+                    onPrimary = Color(0xFF111110),
+                    primaryContainer = Color(0xFF262622),
+                    onPrimaryContainer = Color(0xFFF4F4F1),
+                    background = Color(0xFF060606),
+                    onBackground = Color(0xFFF4F4F1),
+                    surface = Color(0xFF151515),
+                    onSurface = Color(0xFFF4F4F1),
+                    surfaceVariant = Color(0xFF1F1F1D),
+                    onSurfaceVariant = Color(0xFFA4A49D),
+                    error = Color(0xFFFF6B6B),
+                )
+            } else {
+                lightColorScheme(
+                    primary = Color(0xFF141412),
                     onPrimary = Color.White,
-                    primaryContainer = Color(0xFFD7F2EA),
-                    onPrimaryContainer = Color(0xFF07332F),
-                    background = Color(0xFFF6F3EC),
-                    onBackground = Color(0xFF1C2521),
+                    primaryContainer = Color(0xFFEDEDE8),
+                    onPrimaryContainer = Color(0xFF141412),
+                    background = Color(0xFFF6F6F3),
+                    onBackground = Color(0xFF141412),
                     surface = Color.White,
-                    onSurface = Color(0xFF1C2521),
-                    surfaceVariant = Color(0xFFFBFAF6),
-                    onSurfaceVariant = Color(0xFF68756E),
-                    error = Color(0xFFB91C1C),
-                ),
-            ) {
-                EasyTransferScreen()
+                    onSurface = Color(0xFF141412),
+                    surfaceVariant = Color(0xFFEFEFEA),
+                    onSurfaceVariant = Color(0xFF6F6F68),
+                    error = Color(0xFFDC2626),
+                )
+            }
+            MaterialTheme(colorScheme = scheme) {
+                EasyTransferScreen(
+                    themeMode = themeMode,
+                    onThemeModeChange = { mode ->
+                        themeMode = mode
+                        getSharedPreferences(TransferService.PREFS, MODE_PRIVATE)
+                            .edit()
+                            .putString("theme_mode", mode)
+                            .apply()
+                    },
+                )
             }
         }
     }
@@ -225,7 +269,7 @@ private fun expectedFp(context: Context): String? =
         ?.takeIf { it.isNotBlank() }
 
 @Composable
-private fun EasyTransferScreen() {
+private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val logLines = remember { mutableStateListOf<String>() }
@@ -309,20 +353,110 @@ private fun EasyTransferScreen() {
     val wanReceiving by TransferService.wanServing.collectAsState()
     val wanSending by TransferService.wanSending.collectAsState()
 
-    // Shared plain progress block for the simple screens.
+    // Shared plain progress block for the simple screens: device-to-device
+    // header, big % ring, one plain status line (sample-kit structure).
     val simpleProgress: @Composable () -> Unit = {
         if (transferProgress >= 0f) {
+            val other = discovered.firstOrNull { it.address == peer }
+            val otherName = other?.label?.substringBefore(" (")?.ifBlank { other.label }
+                ?: "Other device"
+            val otherIcon = if (other?.label?.contains("mobile", ignoreCase = true) == true) {
+                "📱"
+            } else {
+                "💻"
+            }
+            val accent = if (MaterialTheme.colorScheme.background == Color(0xFF060606)) {
+                Color(0xFF2ECC71)
+            } else {
+                Color(0xFF16A34A)
+            }
             Spacer(Modifier.height(16.dp))
-            Text(humanStatus(serviceStatus), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        if (lanReceiving) otherIcon else "📱",
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                    Text(
+                        if (lanReceiving) otherName else "This phone",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(
+                    "· · · 📶 · · ·",
+                    modifier = Modifier.padding(top = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        if (lanReceiving) "📱" else otherIcon,
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                    Text(
+                        if (lanReceiving) "This phone" else otherName,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+            Box(modifier = Modifier.size(150.dp)) {
+                CircularProgressIndicator(
+                    progress = { transferProgress },
+                    modifier = Modifier.fillMaxSize(),
+                    strokeWidth = 10.dp,
+                    color = accent,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+                Text(
+                    if (transferProgress >= 1f) "✓"
+                    else "${(transferProgress * 100).toInt()}%",
+                    modifier = Modifier.align(Alignment.Center),
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+            }
+            }
             Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { transferProgress },
-                modifier = Modifier.fillMaxWidth().height(12.dp),
-            )
+            Text(humanStatus(serviceStatus), style = MaterialTheme.typography.titleMedium)
             Text(
-                "${(transferProgress * 100).toInt()}%",
+                "You can close this and come back.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
+    }
+
+    // Appearance picker (System / Light / Dark), same row in both apps.
+    val appearancePicker: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth()) {
+            listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
+                val selected = themeMode == value
+                Button(
+                    onClick = { onThemeModeChange(value) },
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).height(52.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        contentColor = if (selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    ),
+                ) { Text(if (selected) "✓ $label" else label) }
+                Spacer(Modifier.height(4.dp))
+            }
         }
     }
     LaunchedEffect(serviceStatus) {
@@ -622,6 +756,12 @@ private fun EasyTransferScreen() {
         }
     }
 
+    // Surface paints the theme background AND sets the content color,
+    // so plain Text follows Light/Dark (dark text on black otherwise).
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -785,11 +925,23 @@ private fun EasyTransferScreen() {
                         "Nearby? Hotspot is fastest. Open Send files to join it.",
                         style = MaterialTheme.typography.bodyLarge,
                     )
+                    Spacer(Modifier.height(20.dp))
+                    Text("Look", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Same screens either way.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    appearancePicker()
                     simpleProgress()
                 }
             }
         } else {
         TextButton(onClick = { advanced = false }) { Text("‹ Back to simple") }
+        Text("Look", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        appearancePicker()
+        Spacer(Modifier.height(16.dp))
         Text("EasyTransfer", style = MaterialTheme.typography.headlineMedium)
         Text(
             "Advanced tools — every setting, in one place.",
@@ -1184,6 +1336,7 @@ private fun EasyTransferScreen() {
             style = MaterialTheme.typography.bodySmall
         )
         }
+    }
     }
 
     // Receive confirmation prompt (engine blocks on the bridge latch).

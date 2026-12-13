@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, ask } from "@tauri-apps/plugin-dialog";
@@ -11,6 +11,7 @@ import "./App.css";
 
 const ALIAS_KEY = "easy-transfer.alias";
 const SIGNALING_KEY = "et.signaling_url";
+const THEME_KEY = "et.theme_mode";
 const LOG_CAP = 200;
 
 interface TransferProgress {
@@ -213,6 +214,21 @@ function deviceIcon(deviceType: string): string {
   return "💻";
 }
 
+// Colored type square for file rows (PDF/ZIP/IMG/...), from the samples.
+function fileTile(name: string): { label: string; cls: string } {
+  const ext = name.split(".").pop()?.toLowerCase() || "";
+  if (ext === "pdf") return { label: "PDF", cls: "tile-pdf" };
+  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return { label: "ZIP", cls: "tile-zip" };
+  if (["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "svg"].includes(ext)) {
+    return { label: "IMG", cls: "tile-img" };
+  }
+  if (["doc", "docx", "txt", "md", "rtf", "odt"].includes(ext)) return { label: "DOC", cls: "tile-doc" };
+  if (["xls", "xlsx", "csv", "ods"].includes(ext)) return { label: "XLS", cls: "tile-sheet" };
+  if (["mp4", "mov", "mkv", "avi", "webm"].includes(ext)) return { label: "VID", cls: "tile-video" };
+  if (["mp3", "wav", "flac", "m4a", "ogg"].includes(ext)) return { label: "MP3", cls: "tile-music" };
+  return { label: "FILE", cls: "tile-file" };
+}
+
 // One plain sentence about a transfer in progress / finished.
 function humanProgressText(p: TransferProgress | undefined, verb: string): string {
   if (!p) return "";
@@ -308,6 +324,36 @@ export default function App() {
   // The full console below stays available under "Advanced tools".
   const [simpleView, setSimpleView] = useState<"home" | "send" | "receive">("home");
   const [advanced, setAdvanced] = useState<boolean>(false);
+
+  // Look: System / Light / Dark, remembered. Same layout in both modes.
+  const [themeMode, setThemeMode] = useState<"system" | "light" | "dark">(() => {
+    try {
+      const v = localStorage.getItem(THEME_KEY);
+      return v === "light" || v === "dark" ? v : "system";
+    } catch {
+      return "system";
+    }
+  });
+  const [systemDark, setSystemDark] = useState<boolean>(
+    () =>
+      typeof window !== "undefined" &&
+      !!window.matchMedia?.("(prefers-color-scheme: dark)").matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+  useEffect(() => {
+    const dark = themeMode === "dark" || (themeMode === "system" && systemDark);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    try {
+      localStorage.setItem(THEME_KEY, themeMode);
+    } catch {
+      // storage unavailable; keep in-memory choice
+    }
+  }, [themeMode, systemDark]);
 
   const sendIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1341,6 +1387,72 @@ export default function App() {
     </>
   );
 
+  const appearanceRow = (
+    <div className="appearance-row">
+      {(["system", "light", "dark"] as const).map((m) => (
+        <button
+          key={m}
+          type="button"
+          className={`appearance-pill${themeMode === m ? " selected" : ""}`}
+          onClick={() => setThemeMode(m)}
+        >
+          {themeMode === m ? "✓ " : ""}
+          {m === "system" ? "System" : m === "light" ? "Light" : "Dark"}
+        </button>
+      ))}
+    </div>
+  );
+
+  const renderProgressHead = (
+    fromIcon: string,
+    fromName: string,
+    toIcon: string,
+    toName: string,
+  ) => (
+    <div className="progress-head">
+      <div className="ph-side">
+        <div className="ph-icon" aria-hidden="true">{fromIcon}</div>
+        <div className="ph-name">{fromName}</div>
+      </div>
+      <div className="ph-mid" aria-hidden="true">· · · 📶 · · ·</div>
+      <div className="ph-side">
+        <div className="ph-icon" aria-hidden="true">{toIcon}</div>
+        <div className="ph-name">{toName}</div>
+      </div>
+    </div>
+  );
+
+  const renderProgressDetails = (p: TransferProgress) => (
+    <div className="details-card">
+      <div className="details-row">
+        <span className="dk">Done</span>
+        <span className="dv">{Math.round(progressPercent(p))}%</span>
+      </div>
+      {p.files_total > 0 && (
+        <div className="details-row">
+          <span className="dk">Files</span>
+          <span className="dv">{p.files_done} of {p.files_total}</span>
+        </div>
+      )}
+      {p.bytes_total > 0 && (
+        <>
+          <div className="details-row">
+            <span className="dk">Size</span>
+            <span className="dv">
+              {formatBytes(p.bytes_done)} of {formatBytes(p.bytes_total)}
+            </span>
+          </div>
+          {!p.done && (
+            <div className="details-row">
+              <span className="dk">Left</span>
+              <span className="dv">{formatBytes(Math.max(0, p.bytes_total - p.bytes_done))}</span>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+
   return (
     <main className={advanced ? "app advanced-on" : "app"}>
       <header className="header">
@@ -1392,11 +1504,16 @@ export default function App() {
           {simpleActiveEntry && (
             <section className="card plain-card" aria-label="Transfer status">
               <h2>{simpleActiveEntry.p.done ? "✓ Done" : `${simpleActiveEntry.verb}…`}</h2>
-              <div className="progress-track" aria-hidden="true">
-                <div
-                  className="progress-fill"
-                  style={{ width: `${progressPercent(simpleActiveEntry.p).toFixed(1)}%` }}
-                />
+              <div
+                className="ring-progress"
+                aria-hidden="true"
+                style={{ "--pct": `${progressPercent(simpleActiveEntry.p)}` } as CSSProperties}
+              >
+                <span>
+                  {simpleActiveEntry.p.done
+                    ? "✓"
+                    : `${Math.round(progressPercent(simpleActiveEntry.p))}%`}
+                </span>
               </div>
               <p className="plain-text">
                 {humanProgressText(simpleActiveEntry.p, simpleActiveEntry.verb)}
@@ -1446,6 +1563,12 @@ export default function App() {
               </button>
             )}
           </section>
+
+          <section className="card plain-card">
+            <h2>Look</h2>
+            <p className="plain-text">Same screens either way. Pick light, dark, or follow this computer.</p>
+            {appearanceRow}
+          </section>
         </>
       )}
 
@@ -1464,6 +1587,9 @@ export default function App() {
               <ul className="file-list plain-files">
                 {files.map((f) => (
                   <li key={f}>
+                    <span className={`file-tile ${fileTile(baseName(f)).cls}`} aria-hidden="true">
+                      {fileTile(baseName(f)).label}
+                    </span>
                     <span className="file-name" title={f}>{baseName(f)}</span>
                     <button
                       type="button"
@@ -1509,10 +1635,17 @@ export default function App() {
 
           {sendProgress && (
             <div className="simple-progress">
+              {renderProgressHead(
+                "💻",
+                "This laptop",
+                deviceIcon(selectedPeerFound?.device_type || ""),
+                selectedPeerName || "Other device",
+              )}
               <div className="progress-track" aria-hidden="true">
                 <div className="progress-fill" style={{ width: `${sendPercent.toFixed(1)}%` }} />
               </div>
               <p className="plain-text">{humanProgressText(sendProgress, "Sending")}</p>
+              {renderProgressDetails(sendProgress)}
             </div>
           )}
           <p className="hint plain-note">
@@ -1548,10 +1681,12 @@ export default function App() {
 
           {receiveProgress && (
             <div className="simple-progress">
+              {renderProgressHead("📱", "Other device", "💻", "This laptop")}
               <div className="progress-track" aria-hidden="true">
                 <div className="progress-fill" style={{ width: `${receivePercent.toFixed(1)}%` }} />
               </div>
               <p className="plain-text">{humanProgressText(receiveProgress, "Receiving")}</p>
+              {renderProgressDetails(receiveProgress)}
               {receiveProgress.done && receiveProgress.ok && (
                 <button type="button" className="big-button secondary" onClick={() => void openReceiveFolder()}>
                   Open the folder
@@ -1564,6 +1699,12 @@ export default function App() {
 
       {advanced && (
         <>
+      <section className="card plain-card">
+        <h2>Look</h2>
+        <p className="plain-text">Same screens either way. Pick light, dark, or follow this computer.</p>
+        {appearanceRow}
+      </section>
+
       <section className="identity card">
         <h2>Identity</h2>
         <div className="row">
