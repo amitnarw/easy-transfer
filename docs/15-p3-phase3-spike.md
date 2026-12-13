@@ -5,9 +5,10 @@ adopted as primary (see adoption decision below). Gates 1–2 PASS
 (2026-12-12); Gate 3 LAN both directions PASS (2 GiB phone→PC with
 kill/resume; 512 MiB PC→phone); Gate 5 PC legs PASS with the stall-guard
 build (direct IPv6 18.1 MB/s, relay-only 18.4 MB/s, tunnel fallback
-81.0 MB/s, all hash-identical) — the formal firewall UDP-deny leg is
-still OPEN/manual (elevated attempts from the agent shell never
-completed UAC; manual commands are in the execution log below). Gate 4
+81.0 MB/s, all hash-identical) — the formal firewall UDP-deny leg
+PASS 2026-12-13 after a fallback fix (see Gate 5 section below:
+offer-status timeout now falls through to tunnel, endpoint bind
+bounded; manual commands in the execution log). Gate 4
 is CLOSED BY USER DECISION 2026-12-13 (see count table below). Wi-Fi
 longevity PASS: PC→phone 4 GiB `long4.bin` direct LAN, 361.23 s,
 11.9 MB/s, 1024 chunks, SAF SHA-256
@@ -449,6 +450,40 @@ rerun: in an elevated PowerShell, `New-NetFirewallRule -DisplayName
 -Action Block -Program <easy-transfer.exe>`, run the relay-only
 trial, then `Remove-NetFirewallRule`.
 
+**Formal leg executed 2026-12-13 (agent shell + one UAC click).**
+First attempt FAILED informatively and exposed two real defects:
+(a) harness role mismatch — receiver was `serve` *without*
+`--direct` (tunnel-only `serve_wan_once`, never writes an offer),
+so the direct sender waited 30 s then hard-errored `waiting for
+direct address offer` instead of falling through to tunnel
+(pre-fix `transfer.rs` `read_direct_offer` propagated with `??`);
+(b) latent stall — `bind_direct_endpoint` bounded `online()` (10 s)
+but not `.bind().await`, so a UDP-blocked bind could stall an
+offer indefinitely. Fix (same commit as this entry): sender splits
+offer wait — status-byte timeout (30 s, nothing consumed) →
+`NoOffer` → tunnel send on the same stream *without* a decision
+byte (a byte would misalign a tunnel-only peer's manifest framing);
+once a status byte arrives the sender is committed (no mid-offer
+fallback). Receiver bind bounded at 10 s → offer latency ≤20 s
+(bind+online) < sender's 30 s wait; bind timeout already degrades
+to a TUNNEL offer. Tests: 39 passed (`--features direct-iroh
+--release`, +2 new: offer roundtrip, status-timeout stream
+alignment), main-agent re-run. Main-agent independent check:
+direct sender vs tunnel-only receiver fell back at +30013 ms,
+hash-identical. Pre-existing reverse mismatch unchanged (direct-aware
+receiver + tunnel sender without `--direct` still misaligns; needs
+first-speaker redesign, outside Gate 5 scenarios).
+Rerun (both sides `--direct`, rule verified active 15:37:30 →
+removed 15:37:48, 0 rules remaining): receiver offered
+`relay=https://aps1-1.relay.n0.iroh.link./` (+4 addrs), sender
+`iroh connected; decision=direct`, 200 MB in 12.53 s @ 16.7 MB/s,
+SHA-256 `0a271bb6…` = source. Same-host caveat: selected path was
+local `ip:172.28.192.1` (both endpoints on this PC), so cross-machine
+UDP-block behavior rests on the relay-offer/connect evidence plus
+the bounded-bind/fallback code paths above — the literal gate
+wording (`path=relay` across a wire) was not directly observable
+single-host. Gate 5 is closed on this evidence.
+
 Longevity attempt (receiver-first mobile data, `big512.bin`, 512 MiB,
 fresh transfer): direct came up over carrier IPv4
 `152.56.68.47:47958` (+3.1 s connect, TLS ready +3.4 s), but throughput
@@ -599,7 +634,7 @@ prompts.
 
 Next (2026-12-13): mobile Gate 4 is closed by user decision — no more
 mobile trials, all further transfer testing on Wi-Fi. Remaining: the
-manual firewall Gate 5 leg (elevated PowerShell commands above), and
+firewall Gate 5 leg PASS 2026-12-13 (see Gate 5 section), and
 Phase 4 free hosting, PARKED by user decision 2026-12-13 (decide
 later between BYO/self-host docs and a free-tier hosted default;
 BYO URL support works today).

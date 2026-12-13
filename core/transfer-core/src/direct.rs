@@ -71,13 +71,32 @@ pub(crate) async fn bind_direct_endpoint(identity: &Identity) -> anyhow::Result<
     let secret = identity
         .iroh_secret_key()
         .context("deriving iroh secret key from identity")?;
-    let endpoint = Endpoint::builder(presets::Minimal)
-        .secret_key(secret)
-        .alpns(vec![DIRECT_ALPN.to_vec()])
-        .relay_mode(default_relay_mode())
-        .bind()
-        .await
-        .context("binding iroh endpoint")?;
+    // Bound the bind itself, not only `online()` below. Endpoint
+    // creation can stall before any socket is usable when outbound
+    // UDP is blocked (the Gate-5 firewall leg) or discovery hangs;
+    // that `Err` is exactly what both callers turn into the tunnel
+    // fallback (receiver offers `TUNNEL`, sender writes a tunnel
+    // decision), whereas an unbounded hang stalls the whole transfer
+    // with the receiver never sending its offer. A local bind is
+    // fast, so 10s is ample; timeout here also bounds a peer's total
+    // offer latency to bind (<=10s) + online (<=10s) = 20s, inside the
+    // sender's 30s offer-status wait (`DIRECT_OFFER_TIMEOUT_SECS`).
+    let endpoint = match tokio::time::timeout(
+        std::time::Duration::from_secs(DIRECT_BIND_TIMEOUT_SECS),
+        Endpoint::builder(presets::Minimal)
+            .secret_key(secret)
+            .alpns(vec![DIRECT_ALPN.to_vec()])
+            .relay_mode(default_relay_mode())
+            .bind(),
+    )
+    .await
+    {
+        Ok(res) => res.context("binding iroh endpoint")?,
+        Err(_) => anyhow::bail!(
+            "binding iroh endpoint timed out after {DIRECT_BIND_TIMEOUT_SECS}s \
+             (UDP/firewall may be blocking the direct transport)"
+        ),
+    };
     DIRECT_ENDPOINTS
         .lock()
         .expect("endpoint registry poisoned")
@@ -100,6 +119,12 @@ pub(crate) async fn bind_direct_endpoint(identity: &Identity) -> anyhow::Result<
 /// How long [`bind_direct_endpoint`] waits for a home relay before
 /// returning the endpoint anyway (direct IP paths may still work).
 pub(crate) const DIRECT_ONLINE_TIMEOUT_SECS: u64 = 10;
+
+/// How long [`bind_direct_endpoint`] waits for the endpoint bind
+/// itself before failing (callers fall back to the tunnel on `Err`).
+/// With the online wait above, a direct-aware receiver therefore
+/// always answers — offer or tunnel-only — within ~20s.
+pub(crate) const DIRECT_BIND_TIMEOUT_SECS: u64 = 10;
 
 /// `device_id` (b64url sha256 of the Ed25519 pubkey) for an iroh
 /// endpoint id. The endpoint key is derived from the device identity,

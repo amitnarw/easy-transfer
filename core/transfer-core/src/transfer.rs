@@ -1191,19 +1191,28 @@ pub async fn send_files_wan_browser(
 /// receiver offered its live address over the authenticated tunnel.
 #[cfg(feature = "direct-iroh")]
 const DIRECT_CONNECT_TIMEOUT_SECS: u64 = 30;
-/// How long the sender waits for the receiver's address offer (the
-/// receiver binds its endpoint and waits for a home relay first).
+/// How long the sender waits for the receiver's offer *status byte*
+/// (the receiver binds its endpoint and waits for a home relay first,
+/// bounded by `DIRECT_BIND_TIMEOUT_SECS` + `DIRECT_ONLINE_TIMEOUT_SECS`
+/// = 20s in `direct.rs`, so 30s covers a direct-aware receiver with
+/// margin). A tunnel-only receiver (`serve_wan_once`, e.g. an older
+/// APK/GUI tunnel serve) never writes a status byte: on this
+/// timeout the sender falls back to the tunnel *without* writing a
+/// decision byte — that peer is already reading manifest framing
+/// (`serve_stream`/`read_msg`), so any decision byte would corrupt it.
+/// See [`wait_for_direct_offer`].
 #[cfg(feature = "direct-iroh")]
 const DIRECT_OFFER_TIMEOUT_SECS: u64 = 30;
 /// How long the receiver waits for the sender's direct/tunnel
-/// decision. Covers the sender's bind + connect timeouts plus margin.
+/// decision. Covers the sender's bind (<=20s) + connect (30s) timeouts
+/// plus margin.
 #[cfg(feature = "direct-iroh")]
 const DIRECT_DECISION_TIMEOUT_SECS: u64 = 60;
 /// How long the receiver's concurrent accept waits for the direct
-/// connection. Must cover the sender's bind + connect timeouts (the
-/// accept races the dial, not the decision) plus margin.
+/// connection. Must cover the sender's bind (<=20s) + connect (30s)
+/// timeouts (the accept races the dial, not the decision) plus margin.
 #[cfg(feature = "direct-iroh")]
-const DIRECT_ACCEPT_TIMEOUT_SECS: u64 = 45;
+const DIRECT_ACCEPT_TIMEOUT_SECS: u64 = 65;
 
 /// Control bytes exchanged inside the authenticated tunnel TLS stream
 /// before any transfer data (docs/15 M2g): the receiver offers its
@@ -1237,24 +1246,35 @@ async fn write_direct_offer<S: AsyncWrite + Unpin>(
     Ok(())
 }
 
-/// Read the receiver's offer: `None` = use the tunnel, `Some(json)` =
-/// dial the encoded `EndpointAddr`.
+/// Read only the receiver's offer status byte. Split from the rest of
+/// the offer so the sender can bound *only* this byte with the
+/// tunnel-fallback timeout (see [`wait_for_direct_offer`]): once a
+/// status byte has arrived the sender is committed to the direct
+/// protocol and must not fall back mid-offer.
 #[cfg(feature = "direct-iroh")]
-async fn read_direct_offer<S: AsyncRead + Unpin>(
-    stream: &mut S,
-) -> anyhow::Result<Option<Vec<u8>>> {
+async fn read_direct_offer_status<S: AsyncRead + Unpin>(stream: &mut S) -> anyhow::Result<u8> {
     let mut status = [0u8; 1];
     stream
         .read_exact(&mut status)
         .await
         .context("reading direct offer status")?;
-    if status[0] == DIRECT_CTRL_TUNNEL {
+    Ok(status[0])
+}
+
+/// Read the rest of the receiver's offer after its status byte:
+/// `None` = use the tunnel, `Some(json)` = dial the encoded
+/// `EndpointAddr`.
+#[cfg(feature = "direct-iroh")]
+async fn read_direct_offer_rest<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    status: u8,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    if status == DIRECT_CTRL_TUNNEL {
         return Ok(None);
     }
     anyhow::ensure!(
-        status[0] == DIRECT_CTRL_OFFER,
-        "unexpected direct offer status 0x{:02x}",
-        status[0]
+        status == DIRECT_CTRL_OFFER,
+        "unexpected direct offer status 0x{status:02x}"
     );
     let mut len = [0u8; 4];
     stream
@@ -1269,6 +1289,54 @@ async fn read_direct_offer<S: AsyncRead + Unpin>(
         .await
         .context("reading direct offer payload")?;
     Ok(Some(buf))
+}
+
+/// Outcome of waiting for the receiver's offer status byte.
+#[cfg(feature = "direct-iroh")]
+enum DirectOfferWait {
+    /// A status byte arrived: `Some(json)` = dial that address,
+    /// `None` = the receiver explicitly offered tunnel-only.
+    Offered(Option<Vec<u8>>),
+    /// No status byte arrived within the timeout.
+    NoOffer,
+}
+
+/// Wait for the receiver's direct offer, falling back to
+/// [`DirectOfferWait::NoOffer`] if no status byte arrives in time.
+///
+/// Protocol safety of the fallback: a tunnel-only receiver
+/// (`serve_wan_once` — e.g. `serve --signaling …` without `--direct`,
+/// or the tunnel serve in the Android/GUI shells) writes nothing after
+/// the tunnel TLS handshake; it is blocked in `serve_stream` reading
+/// the length-prefixed manifest. The status read below polls for
+/// exactly 1 byte, so on timeout it has consumed nothing (any TLS
+/// plaintext the stream buffered internally stays in the stream, not
+/// in the dropped future). The sender can therefore start the manifest
+/// on the same stream with byte alignment intact on both sides — and
+/// must *not* write a decision byte first, unlike the offer-present
+/// fallback path (`write_direct_decision(false)`), because that byte
+/// would be read as the first manifest length-prefix byte. Conversely, a
+/// direct-aware receiver always answers within its bounded bind
+/// (bind <=10s + online <=10s, `direct.rs`), well inside the caller's
+/// 30s status timeout, so the timeout does not fire against it in
+/// practice; and once a status byte *has* arrived the sender is
+/// committed — a stalled rest-of-offer is a hard error, never a
+/// fallback that would race a late offer/decision exchange.
+#[cfg(feature = "direct-iroh")]
+async fn wait_for_direct_offer<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    timeout_dur: std::time::Duration,
+) -> anyhow::Result<DirectOfferWait> {
+    match tokio::time::timeout(timeout_dur, read_direct_offer_status(stream)).await {
+        Err(_) => Ok(DirectOfferWait::NoOffer),
+        Ok(Err(e)) => Err(e.context("waiting for direct address offer")),
+        Ok(Ok(status)) => {
+            let offer = tokio::time::timeout(timeout_dur, read_direct_offer_rest(stream, status))
+                .await
+                .context("reading direct address offer")??;
+            Ok(DirectOfferWait::Offered(offer))
+        }
+    }
 }
 
 #[cfg(feature = "direct-iroh")]
@@ -1318,7 +1386,11 @@ fn direct_disabled() -> bool {
 /// iroh's DNS publication timing: a receiver that just bound its
 /// endpoint has no published record yet, and dial-by-id fails until one
 /// appears (observed in M2g, docs/15). `ET_DIRECT_DISABLE=1` offers
-/// `TUNNEL` so both sides use the tunneling path immediately.
+/// `TUNNEL` so both sides use the tunneling path immediately. The
+/// endpoint bind is bounded (bind + home-relay waits, `direct.rs`), so
+/// this side always answers — address offer or `TUNNEL` — promptly; a
+/// sender that is itself tunnel-only never reads the offer, which is
+/// a caller flag mismatch outside this function's contract.
 #[cfg(feature = "direct-iroh")]
 #[allow(clippy::too_many_arguments)]
 pub async fn serve_direct_once(
@@ -1396,6 +1468,10 @@ pub async fn serve_direct_once(
                 }
             }
         } else {
+            log_direct(&format!(
+                "[direct-recv +{}ms] offering tunnel-only (direct disabled or peer unknown)",
+                t0.elapsed().as_millis()
+            ));
             write_direct_offer(&mut tls_stream, None).await?;
         }
 
@@ -1585,13 +1661,30 @@ pub async fn send_files_direct(
 
         // The receiver offers its live iroh address on the
         // authenticated control stream, so the dial does not depend on
-        // DNS publication timing (docs/15 M2g).
-        let offer = tokio::time::timeout(
+        // DNS publication timing (docs/15 M2g). A tunnel-only receiver
+        // never sends an offer (it is waiting for the manifest): wait
+        // boundedly for the status byte, then fall through to the
+        // tunnel with no decision byte written — see
+        // `wait_for_direct_offer` for why the stream stays aligned.
+        // This is the Gate-5 firewall case's other half: UDP-blocked
+        // direct transport must degrade to the tunnel, not hard-error.
+        let offer = match wait_for_direct_offer(
+            &mut tls_stream,
             std::time::Duration::from_secs(DIRECT_OFFER_TIMEOUT_SECS),
-            read_direct_offer(&mut tls_stream),
         )
-        .await
-        .context("waiting for direct address offer")??;
+        .await?
+        {
+            DirectOfferWait::Offered(offer) => offer,
+            DirectOfferWait::NoOffer => {
+                log_direct(&format!(
+                    "[direct +{}ms] no direct offer within {DIRECT_OFFER_TIMEOUT_SECS}s; \
+                     peer is tunnel-only or direct unavailable — falling back to the WAN tunnel \
+                     (no decision byte; peer expects manifest framing)",
+                    t0.elapsed().as_millis()
+                ));
+                None
+            }
+        };
         log_direct(&format!(
             "[direct +{}ms] offer received: {}",
             t0.elapsed().as_millis(),
@@ -2366,5 +2459,62 @@ mod tests {
         assert!(room_id_hex(&room1)
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    /// Direct-aware receiver offers survive the split status/rest read:
+    /// an address offer yields its JSON payload, a tunnel-only offer
+    /// yields `None`.
+    #[cfg(feature = "direct-iroh")]
+    #[tokio::test]
+    async fn direct_offer_roundtrip_address_and_tunnel() {
+        let (mut peer, mut us) = tokio::io::duplex(4096);
+        write_direct_offer(&mut peer, Some(b"addr-json"))
+            .await
+            .unwrap();
+        let wait = wait_for_direct_offer(&mut us, std::time::Duration::from_secs(5))
+            .await
+            .unwrap();
+        match wait {
+            DirectOfferWait::Offered(Some(bytes)) => assert_eq!(bytes, b"addr-json"),
+            _ => panic!("expected Offered(Some(addr-json))"),
+        }
+
+        let (mut peer, mut us) = tokio::io::duplex(4096);
+        write_direct_offer(&mut peer, None).await.unwrap();
+        let wait = wait_for_direct_offer(&mut us, std::time::Duration::from_secs(5))
+            .await
+            .unwrap();
+        match wait {
+            DirectOfferWait::Offered(None) => {}
+            _ => panic!("expected Offered(None) for a tunnel-only offer"),
+        }
+    }
+
+    /// Regression for the Gate-5/firewall failure (direct sender vs
+    /// tunnel-only receiver): the tunnel-only peer writes nothing and
+    /// is blocked reading the manifest, so the bounded status wait
+    /// times out having consumed no byte, and the sender's manifest
+    /// framing still arrives byte-aligned at the peer.
+    #[cfg(feature = "direct-iroh")]
+    #[tokio::test]
+    async fn direct_offer_timeout_leaves_stream_aligned_for_manifest() {
+        let (mut peer, mut us) = tokio::io::duplex(4096);
+        // Peer is silent, exactly like `serve_wan_once` in `serve_stream`.
+        let wait = wait_for_direct_offer(&mut us, std::time::Duration::from_millis(100))
+            .await
+            .unwrap();
+        assert!(
+            matches!(wait, DirectOfferWait::NoOffer),
+            "silent peer must take the NoOffer (tunnel fallback) path"
+        );
+        // Fallback begins manifest framing on the same stream: the peer
+        // reading via `read_msg` must see it intact (no byte consumed
+        // by the timed-out status read, no decision byte written).
+        write_msg(&mut us, &serde_json::json!({"transfer_id": "t-1"}))
+            .await
+            .unwrap();
+        let bytes = read_msg(&mut peer).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["transfer_id"], "t-1");
     }
 }
