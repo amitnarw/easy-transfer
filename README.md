@@ -172,8 +172,18 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     `startServeDirectOnceGated`; JNI fallback resolver verified on
     device): LAN gate-3 trials PASS both directions hash-identical
     (2 GiB phone->PC + kill/resume, 512 MiB PC->phone; receiver-close
-    race found and fixed). Next: mobile-data trials (gates 4-5);
-    Phase 4 (free hosting TBD) completes the gate.
+    race found and fixed).
+  - P3 Phase 3 M2 PASSED (2026-12-13): phone receiver-first on mobile
+    data (Wi-Fi off), PC dialed the offered carrier-IPv4 candidate and
+    ran direct TLS+mTLS. The first run moved 172 MiB (43/50 chunks)
+    before the carrier path went silent; the sender now has a 120 s
+    stalled-path guard, and the second run resumed the missing chunks
+    in a fresh session (28 MiB in 20.4 s, ~1.4 MB/s). The 200 MB SAF
+    copy matched SHA-256 `0a271bb6...`. Step tracing: sender stderr
+    with millisecond offsets, receiver steps in logcat tag
+    `EasyTransfer`. Next: gates 4-5 (direction/session alternation,
+    UDP-blocked relay leg) + >=5 min longevity; Phase 4 (free hosting
+    TBD) completes the roadmapped gate.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

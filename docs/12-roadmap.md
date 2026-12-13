@@ -19,7 +19,12 @@
 | P3 | Phases 0-2 code done (2026-12-12); 5G gate attempted twice, evidence accepted to proceed | Phase 0 identity/mTLS/trait; Phase 1 signaling+SPAKE2 tunnel+CLI (2 GB hash-verified, kill/resume); Phase 2 Android/GUI WAN shells (room+typed pairing, QR v2). Gate attempts: phone on mobile data completed register/PAKE/tunnel/mTLS/manifest/auto-accept to the GUI both times, but bulk 2 GB aborted — free Cloudflare quick tunnel byte-throttles ~1 MB/s (PC-side measured 0.3-0.4 MB/s relay; phone leg 0.2 MB/s attempt #1, collapsing to ~0.03 MB/s attempt #2 with 240 KiB frames; wake-lock/doze ruled out in code). Decision 2026-12-12: proceed to Phase 3 on gathered evidence (bulk completion already proven locally at 39 MB/s); 2 GB-over-mobile completion deferred to Phase 4 VPS relay, non-blocking. Phase 3 spike synthesized 2026-12-12 (`docs/15`): iroh-first gated prototype (Android `tls-ring` build + PC↔PC + phone-mobile trials; PC has global IPv6), WebRTC+TURN fallback preserved; engine integration spike done
 2026-12-12 (CLI `--direct` PC<->PC incl. tunnel fallthrough);
 FFI/Android + LAN gate-3 trials done (both directions hash-identical
-over direct). Design: `docs/14-p3-wan-design.md`. |
+over direct). M2 mobile-data direct gate PASSED 2026-12-13: phone
+receiver-first (Wi-Fi off), direct carrier-IPv4 path, 200 MB
+hash-identical after resuming 43/50 chunks (28 MiB in 20.4 s); stall
+guard + step tracing added. Next: gates 4-5 (direction/session
+alternation, UDP-blocked relay leg) + >=5 min longevity. Design:
+`docs/14-p3-wan-design.md`. |
 | P4-P5 | Not started | Browser receiver is a static placeholder; iOS untouched. |
 
 Living checklist: root `README.md` Status section (updated per increment).

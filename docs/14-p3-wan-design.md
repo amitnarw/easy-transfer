@@ -44,6 +44,17 @@ decision is stated and the alternative recorded. This doc supersedes the
 WAN parts of `protocol.md` §4 and `06-transfer-protocol.md` Crypto as the
 current plan; those remain the historical design targets.
 
+Phase 3 status (2026-12-13): **M2 mobile-data direct gate PASSED.**
+Phone receiver-first (Wi-Fi off, mobile data), PC sender dialed the
+offered carrier-IPv4 candidate, direct TLS+mTLS came up, and the
+transfer completed 200 MB hash-identical after resuming 43/50 chunks
+from the previous stalled run (28 MiB in 20.4 s, ~1.4 MB/s). Endpoint
+binding uses `presets::Minimal` + `default_relay_mode()` (no
+pkarr/DNS discovery; live addresses travel over the authenticated
+tunnel, public N0 relays retained for NAT traversal). Gates 4-5
+(direction/session alternation, UDP-blocked relay leg) and the >=5 min
+longevity leg are next.
+
 P3 gate (unchanged, `12-roadmap.md`): **phone on 5G → laptop on home
 Wi-Fi, 2 GB, end-to-end, works with UDP blocked.**
 

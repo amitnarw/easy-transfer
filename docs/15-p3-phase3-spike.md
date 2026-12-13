@@ -351,6 +351,28 @@ mobile path handover); the safety invariants are now enforced:
   restoring Wi-Fi mid-transfer fires the network-change callback and
   tears down the direct endpoint.
 
-Next: rerun the same 200 MB trial to resume the missing 7 chunks,
-then gates 4-5 (direction/session alternation, UDP-blocked relay leg)
+### M2h mobile-data run #2 (2026-12-13): PASS via resume
+
+Reran the same receiver-first trial with the rebuilt APK (stall guard +
+step tracing) and the same 200 MB file. The receiver loaded its
+`.et-bitmap` (43/50 chunks), the sender skipped those and sent only the
+missing 7 chunks (28 MiB) in 20.4 s (~1.4 MB/s wire). Timeline (logcat
+`EasyTransfer` tag + sender stderr):
+
+- +357 ms tunnel TLS+mTLS; +2.2 s offer received; +3.5 s iroh connected;
+- +3.8 s direct TLS+mTLS ready; selected `Ip(152.59.83.216:37709)`;
+- 86% -> 100% in ~15 s, `serve done (transfer complete)` at +78.5 s
+  after the receiver started listening;
+- `Received med200.bin -> saved to receive folder`; mobile data stayed
+  up until the SAF copy landed (trigger restored Wi-Fi at 13:10:14).
+- Phone SAF SHA-256
+  `0a271bb6d074a98241d8e1008df38dcb7b77082a873bcfc6705cee972a7167ac`
+  equals the source.
+
+This also validates cross-session resume over a *different* carried
+network mapping (the public IPv4/port changed between runs) and the
+receiver-first mobile flow end-to-end (offer over the authenticated
+tunnel, concurrent accept, direct TLS+mTLS, SAF finalize).
+
+Next: gates 4-5 (direction/session alternation, UDP-blocked relay leg)
 and the >=5 min longevity leg.
