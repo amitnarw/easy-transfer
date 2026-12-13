@@ -234,6 +234,11 @@ export default function App() {
     sendIdRef.current = sendId;
   }, [sendId]);
 
+  // True only while the hotspot was turned on by our button (not
+  // pre-existing from Windows Settings). The next successful GUI
+  // transfer turning `done` then auto-stops it (Inc 2 auto-off).
+  const hotspotOwnedRef = useRef<boolean>(false);
+
   // Mirror of `files` for the mount-time Explorer-args handler, so it can
   // dedupe against the current selection without a stale closure.
   const filesRef = useRef<string[]>([]);
@@ -355,6 +360,27 @@ export default function App() {
           if (disposed || !p || typeof p.id !== "string") return;
           setProgressById((prev) => ({ ...prev, [p.id]: p }));
           if (p.id !== sendIdRef.current) setLastProgress(p);
+          if (p.done) {
+            appendLogRef.current(
+              `transfer done: files=${p.files_total} ok=${p.ok} hotspotOwned=${hotspotOwnedRef.current}`,
+            );
+          }
+          // Auto-off: a hotspot we turned on stops itself after the
+          // next successful transfer (send or receive) completes.
+          // files_total > 0 excludes probe-only serve cycles.
+          if (p.done && p.ok && p.files_total > 0 && hotspotOwnedRef.current) {
+            hotspotOwnedRef.current = false;
+            appendLogRef.current(
+              "Transfer complete — turning hotspot off (auto-off)",
+            );
+            void invoke<HotspotStatus>("hotspot_stop")
+              .then((s) => {
+                if (!disposed) setHotspotStatus(s);
+              })
+              .catch(() => {
+                // Poll will reconcile the card state.
+              });
+          }
           // Progress messages are shown in the progress line, not the log
           // (they fire repeatedly and would flood the log panel).
         });
@@ -990,6 +1016,9 @@ export default function App() {
     try {
       const s = await invoke<HotspotStatus>("hotspot_status");
       setHotspotStatus(s);
+      // NOTE: never reset hotspotOwnedRef here — a transient
+      // unknown/transition poll reading must not disarm auto-off.
+      // Only manual off / auto-off clear it.
     } catch {
       // Hotspot control unavailable (non-Windows / no profile): the card
       // shows the manual fallback; poll retries stay silent.
@@ -1015,6 +1044,9 @@ export default function App() {
     try {
       const s = await invoke<HotspotStatus>("hotspot_start");
       setHotspotStatus(s);
+      // A successful start invoke means tethering is on/already-on even
+      // if the immediate status read caught the InTransition window.
+      hotspotOwnedRef.current = true;
       appendLog(`Hotspot on: ${s.ssid} (${s.band})`);
       // The phone will appear via LAN discovery once it joins.
       if (discoveryId === null) void startDiscovery();
@@ -1032,6 +1064,7 @@ export default function App() {
     try {
       const s = await invoke<HotspotStatus>("hotspot_stop");
       setHotspotStatus(s);
+      hotspotOwnedRef.current = false;
       appendLog("Hotspot off");
     } catch (e) {
       fail("hotspot_stop failed", e);
@@ -1207,7 +1240,8 @@ export default function App() {
           <strong>Hotspot direct (fastest, same room):</strong> one click starts
           this PC&apos;s mobile hotspot (5 GHz when supported); the other device
           joins it directly — no router in the path, usually 2–4× faster than
-          same-router Wi-Fi.
+          same-router Wi-Fi. A hotspot started here turns itself off after the
+          next successful transfer completes.
         </p>
         <div className="row">
           <button

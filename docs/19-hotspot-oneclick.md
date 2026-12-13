@@ -78,18 +78,35 @@ Android (`MainActivity.kt` + manifest):
   connection's source IP logged as the PC's router IP (peer-field
   default reached via the hotspot gateway/local delivery) — the
   air path was still the single phone→PC hotspot hop.
+- **In-app join exercised on-device 2026-12-13 (driven over ADB):**
+  `WifiNetworkSpecifier` flow end-to-end — runtime permission
+  dialog (Allow) → system "Connect to device" dialog (Connect tap)
+  → joined, `bindProcessToNetwork`, auto-discovery found the PC.
+  Two real bugs found+fixed by this exercise: (1) Android 17
+  requires `CHANGE_NETWORK_STATE` for the specifier call (manifest
+  had only `CHANGE_WIFI_STATE`) — added; (2) a later re-join
+  happened via saved-network auto-join (phone fell back to the
+  known hotspot SSID by itself; new DHCP lease .107).
+  `med200.bin` phone→GUI over the hotspot at 19:08: window 2.75 s
+  (≈72 MiB/s, direct hotspot-IP peer, single hop; hash verified).
+- **Auto-off Inc 2 PASS 2026-12-13:** GUI turns its hotspot off
+  after the next successful GUI transfer (`files_total > 0` guard
+  excludes probe-only serve cycles), only when started by its own
+  button (`hotspotOwnedRef`). Log evidence: `transfer done:
+  files=1 ok=true hotspotOwned=true` → `Transfer complete —
+  turning hotspot off (auto-off)` → `hotspot off` (2 s), spike
+  re-read state=Off/clients=0, phone fell back to router Wi-Fi.
+  Two trigger bugs found+fixed: a 5 s status poll resetting
+  `owned` on any non-`on` reading (removed — only manual/auto off
+  clear it), and the Turn-on button being disabled when the
+  hotspot is already on OS-wide (by design — `owned` only set by
+  a real start invoke from this instance).
 
 ## Limits / not yet verified
 
-- Live phone-system-dialog join was done by the user manually
-  (joined the hotspot SSID in Android Wi-Fi UI); driving the in-app
-  **Join laptop hotspot** `WifiNetworkSpecifier` dialog itself
-  end-to-end on-device is still unexercised (build + code path
-  verified, dialog flow pending a dedicated run).
 - Discovery over the hotspot subnet (192.168.137.x) relies on the
   existing multicast/sweep path; if multicast is filtered there, the
-  manual peer field (`192.168.137.1:53317`) still works.
-- Auto-stop of the hotspot after a transfer is Inc 2 (Inc 1 keeps a
-  manual Turn off; avoids stopping mid-queue/resume).
+  manual peer field (`192.168.137.1:53317`) still works. (In
+  practice mDNS carried discovery in all live runs above.)
 - Phone-as-host direction stays semi-guided (Android apps cannot
   toggle their own hotspot; documented manual path in the card).

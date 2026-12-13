@@ -20,6 +20,10 @@
         android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- Android 17 specifier check: requestNetwork with a
+         WifiNetworkSpecifier requires CHANGE_NETWORK_STATE (or
+         WRITE_SETTINGS); without it the call throws SecurityException. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
 
     <!-- Leanback/TV: both activities in one APK (phone + TV flavors in P1) -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
