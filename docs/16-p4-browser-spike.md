@@ -140,7 +140,12 @@ Sources: `core/transfer-core/src/crypto/pake.rs`, `tunnel.rs`,
    - Remaining P4 work: native-picker smoke by a human, Blob-mode
      live test, bounded inflow/backpressure in the web receiver,
      QR display (needs a QR encoder dep), prepare prompt UX
-     (currently auto-accept), and the 1→N swarm gate.
+     (currently auto-accept), and the 1→N swarm production
+     integration (2-receiver logic spike PASS 2026-12-13 in
+     `experiments/browser-probe/swarm/` — source sent each byte
+     once, peers fetched missing chunks from each other, both
+     hash-identical; transport/auth/scheduling undecided, formal
+     1→3 gate needs TV hardware).
 
 Deployment note: an HTTPS-hosted page needs `wss://` signaling (the
 axum binary is plain TCP, needs a terminator). Static hosting is

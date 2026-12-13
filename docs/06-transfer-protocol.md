@@ -187,6 +187,13 @@ no fsync per chunk.
 chunk/bitmap layer; no BitTorrent wire protocol (see
 `10-torrent-analysis.md`).
 
-> **Status (2026-12-13):** still design only — P4 (browser + swarm)
-> has not started. The 1→1 chunk/bitmap reuse is proven (incl.
-> Wi-Fi longevity PASS, 4 GiB/361 s); 1→N has not started.
+> **Status (2026-12-13):** 2-receiver logic spike PASS
+> (`experiments/browser-probe/swarm/`: source sends each chunk
+> exactly once — evens→A, odds→B over loopback TCP — A↔B exchange
+> bitmaps and fetch missing chunks peer-to-peer, per-chunk BLAKE3
+> verify-before-mark including a corrupted-chunk retry drill, both
+> outputs hash-identical). Production integration NOT started:
+> receiver↔receiver transport (signaling relay vs direct), room
+> membership/auth, rarest-first scheduling all undecided; the
+> formal 1→3 gate needs TV hardware. The 1→1 chunk/bitmap reuse is
+> proven (incl. Wi-Fi longevity PASS, 4 GiB/361 s).
