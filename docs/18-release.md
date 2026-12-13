@@ -1,13 +1,17 @@
-# 18 — Local release artifacts (built 2026-12-13, not yet uploaded)
+# 18 — Release artifacts (built 2026-12-13, PUBLISHED same day)
 
 Fresh builds at the hotspot Inc-2 commit (2026-12-13 ~19:16;
 GUI bundles + APK (manifest fix) rebuilt then; CLI/signaling/.so
 from the same-day earlier builds below, sources unchanged since) (all gitignored `target/` outputs;
 copies also under `%TEMP%\opencode\release-artifacts\` on the build
-PC). GitHub Release upload is blocked: the `gh` CLI is not installed
-on the build machine (`winget install GitHub.cli` + `gh auth login`
-are user-side steps). Installers ship **unsigned** (code-signing
-decided against 2026-12-13 — expect SmartScreen).
+PC). **Published 2026-12-13** as GitHub Release `v0.1.0`
+(https://github.com/amitnarw/easy-transfer/releases/tag/v0.1.0) —
+all 7 assets uploaded and size-verified against this table (gh
+used from a portable copy under `%TEMP%\opencode\gh-portable\`;
+the MSI installer needs elevation and winget is absent on the
+build machine; user ran one-time `gh auth login`). Installers
+ship **unsigned** (code-signing decided against 2026-12-13 —
+expect SmartScreen).
 
 | Artifact | Bytes | SHA-256 | Built |
 |---|---|---|---|
@@ -33,5 +37,6 @@ Dec 11 — `direct-iroh` now linked into GUI); APK via
 stray iroh libs). Signaling binary was refreshed 16:04 after
 stopping the stale 18787 instance that locked the old exe
 (Windows file lock); the restarted instance (swarm-capable build)
-serves `127.0.0.1:18787` (`/v1/info` 200 verified). To publish:
-install/auth `gh`, tag `v0.1.0`, upload the table above.
+serves `127.0.0.1:18787` (`/v1/info` 200 verified). Published
+2026-12-13: tag `v0.1.0` pushed, release created with the table
+above as assets, sizes re-verified via `gh release view`.
