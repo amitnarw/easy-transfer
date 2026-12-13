@@ -4,6 +4,9 @@
 //!   easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP] [--signaling URL --wan-room HEX32 --wan-secret HEX32] [--direct]
 //!   --direct (serve/send with --signaling): after PAKE pairing, try a direct
 //!   P2P (iroh) connection between the devices; fall back to the tunnel.
+//!   --browser (send with --signaling): browser-peer mode — no inner mTLS
+//!   after PAKE (browsers cannot terminate TLS); conflicts with --direct
+//!   and --expect-fp; pin the browser peer with --expect-device instead.
 //!   easy-transfer hash <FILE>
 
 use std::path::PathBuf;
@@ -15,13 +18,26 @@ fn usage() -> ! {
         "EasyTransfer CLI (P0)\n\n\
          USAGE:\n  \
          easy-transfer serve [--dir DIR] [--port N] [--ip IP] [--signaling URL [--wan-room HEX32] [--wan-secret HEX32]]\n  \
-         easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP] [--signaling URL --wan-room HEX32 --wan-secret HEX32]\n  \
+         easy-transfer send <FILE>... --to IP:PORT [--chunk-size BYTES] [--sweep] [--expect-fp FP] [--signaling URL --wan-room HEX32 --wan-secret HEX32 [--direct | --browser [--expect-device DEVICE_ID]]]\n  \
          easy-transfer hash <FILE>\n\n\
          --sweep (send only, no value): if --to is absent, sweep the local\n\
          subnet for a receiver and send to the first peer found.\n\
          --expect-fp FP (send only): pin the peer's TLS certificate\n\
          fingerprint; the transfer is rejected if it differs. Default is\n\
-         TOFU (accept any peer certificate). Required for WAN send.\n\
+         TOFU (accept any peer certificate). Required for WAN send\n\
+         (except with --browser; see --expect-device). Conflicts with\n\
+         --browser.\n\
+         --browser (send only, no value): browser-peer mode for a JS\n\
+         browser receiver — after PAKE confirmation, send directly over\n\
+         the AEAD tunnel plaintext with no inner mTLS/TLS handshake\n\
+         (browsers cannot terminate TLS). Requires --signaling (with\n\
+         --wan-room/--wan-secret as for WAN send); conflicts with\n\
+         --direct and with --expect-fp.\n\
+         --expect-device DEVICE_ID (send only, requires --browser): pin\n\
+         the browser peer's device_id (the PAKE/server-asserted identity\n\
+         replacing cert-fingerprint pinning); the send is rejected before\n\
+         PAKE if it differs. Default is TOFU (accept the\n\
+         PAKE-authenticated peer).\n\
          --signaling URL (serve/send): WAN mode instead of LAN — relay\n\
          via the signaling server at URL (e.g. ws://127.0.0.1:8787/v1/ws).\n\
          --wan-room HEX32 / --wan-secret HEX32 (serve/send): 32-hex-char\n\
@@ -351,12 +367,14 @@ async fn main() -> anyhow::Result<()> {
             let mut files: Vec<PathBuf> = Vec::new();
             let mut sweep = false;
             let mut direct = false;
+            let mut browser = false;
             let mut i = 1;
             while i < args.len() {
                 let a = &args[i];
                 if a == "--to"
                     || a == "--chunk-size"
                     || a == "--expect-fp"
+                    || a == "--expect-device"
                     || a == "--signaling"
                     || a == "--wan-room"
                     || a == "--wan-secret"
@@ -374,6 +392,11 @@ async fn main() -> anyhow::Result<()> {
                     i += 1;
                     continue;
                 }
+                if a == "--browser" {
+                    browser = true;
+                    i += 1;
+                    continue;
+                }
                 if a.starts_with("--") {
                     eprintln!("unknown flag {a}");
                     usage();
@@ -385,23 +408,58 @@ async fn main() -> anyhow::Result<()> {
                 eprintln!("error: at least one FILE is required\n");
                 usage();
             }
+            // Browser-peer mode (`--browser`, send only): no inner TLS
+            // after PAKE, so it is a WAN-signaling mode only and cannot
+            // combine with the direct transport or cert-fingerprint
+            // pinning (device_id pinning via --expect-device replaces
+            // --expect-fp there).
+            let expect_device = opt(&args, "--expect-device");
+            if browser && direct {
+                eprintln!("error: --browser conflicts with --direct\n");
+                usage();
+            }
+            if browser && opt(&args, "--expect-fp").is_some() {
+                eprintln!(
+                    "error: --browser conflicts with --expect-fp \
+                     (use --expect-device <device_id> to pin the browser peer)\n"
+                );
+                usage();
+            }
+            if browser && opt(&args, "--signaling").is_none() {
+                eprintln!(
+                    "error: --browser requires --signaling <URL> \
+                     (with --wan-room and --wan-secret, as for WAN send)\n"
+                );
+                usage();
+            }
+            if !browser && expect_device.is_some() {
+                eprintln!("error: --expect-device requires --browser\n");
+                usage();
+            }
             // Device identity (TLS cert) persisted in the data dir;
             // created on first run. Also our discovery/sweep fingerprint.
             let identity = load_identity()?;
             let expected_fingerprint = opt(&args, "--expect-fp");
             // WAN send (`--signaling URL`) replaces the LAN dial/sweep:
-            // join the room on the signaling server instead. Room,
-            // secret, and the expected host fingerprint are all
-            // required (no LAN-style TOFU over WAN).
-            let wan: Option<(String, [u8; 16], [u8; 16], String)> =
+            // join the room on the signaling server instead. Room and
+            // secret are required. For non-browser WAN the expected
+            // host fingerprint is required too (no LAN-style TOFU over
+            // WAN); with `--browser` there is no certificate, so
+            // `--expect-device` (validated above) is the optional pin
+            // and `--expect-fp` is absent.
+            let wan: Option<(String, [u8; 16], [u8; 16], Option<String>)> =
                 opt(&args, "--signaling").map(|signaling_url| {
-                    let expect_fp = match expected_fingerprint.clone() {
-                        Some(fp) => fp,
-                        None => {
-                            eprintln!(
-                                "error: WAN send requires --expect-fp <host fingerprint>\n"
-                            );
-                            usage();
+                    let expect_fp = if browser {
+                        None
+                    } else {
+                        match expected_fingerprint.clone() {
+                            Some(fp) => Some(fp),
+                            None => {
+                                eprintln!(
+                                    "error: WAN send requires --expect-fp <host fingerprint>\n"
+                                );
+                                usage();
+                            }
                         }
                     };
                     let room = match opt_hex_16(&args, "--wan-room") {
@@ -489,7 +547,24 @@ async fn main() -> anyhow::Result<()> {
                 .or_else(|_| std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_| "desktop".to_string());
             let stats = if let Some((signaling_url, room, secret, expect_fp)) = wan {
-                if direct {
+                if browser {
+                    // No inner TLS: --expect-device (if given) pins the
+                    // browser peer before PAKE; absent = TOFU.
+                    transfer_core::transfer::send_files_wan_browser(
+                        &files,
+                        &signaling_url,
+                        &room,
+                        &secret,
+                        &identity,
+                        "desktop",
+                        &alias,
+                        expect_device.as_deref(),
+                        chunk_size,
+                        &transfer_core::transfer::new_cancel_token(),
+                        &None,
+                    )
+                    .await?
+                } else if direct {
                     transfer_core::transfer::send_files_direct(
                         &files,
                         &signaling_url,
@@ -498,7 +573,7 @@ async fn main() -> anyhow::Result<()> {
                         &identity,
                         "desktop",
                         &alias,
-                        Some(&expect_fp),
+                        expect_fp.as_deref(),
                         chunk_size,
                         &transfer_core::transfer::new_cancel_token(),
                         &None,
@@ -513,7 +588,7 @@ async fn main() -> anyhow::Result<()> {
                     &identity,
                     "desktop",
                     &alias,
-                    Some(&expect_fp),
+                    expect_fp.as_deref(),
                     chunk_size,
                     &transfer_core::transfer::new_cancel_token(),
                     &None,
@@ -533,10 +608,19 @@ async fn main() -> anyhow::Result<()> {
                 )
                 .await?
             };
-            eprintln!(
-                "[easy-transfer] peer fingerprint {}",
-                stats.peer_fingerprint
-            );
+            if browser {
+                // Browser mode has no certificate:
+                // `peer_fingerprint` carries the peer device_id.
+                eprintln!(
+                    "[easy-transfer] peer device_id {}",
+                    stats.peer_fingerprint
+                );
+            } else {
+                eprintln!(
+                    "[easy-transfer] peer fingerprint {}",
+                    stats.peer_fingerprint
+                );
+            }
             let secs = t0.elapsed().as_secs_f64();
             let mbps = if secs > 0.0 {
                 stats.bytes_sent as f64 / secs / 1_000_000.0

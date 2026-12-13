@@ -1085,6 +1085,106 @@ pub async fn send_files_wan(
     result
 }
 
+/// Send files over WAN to a *browser* peer: register, join the host's
+/// room, complete SPAKE2 pairing as joiner (role B), then run the
+/// existing manifest/chunk protocol ([`send_over_stream`]) DIRECTLY
+/// over the AEAD tunnel plaintext — no inner TLS client handshake,
+/// no certificate.
+///
+/// Browser mode exists because a browser receiver cannot terminate
+/// the inner mTLS layer every native WAN path runs inside the tunnel
+/// (there is no TLS-terminating API in JS; docs/16). Authentication
+/// here is instead the PAKE confirmation itself plus the
+/// server-asserted `peer_device_id`, which is bound as the SPAKE2
+/// identity for the peer side of the exchange. `expected_device_id`
+/// pinning replaces cert-fingerprint pinning: `Some(id)` fails
+/// *before* `run_pake` unless the server-asserted peer device_id
+/// equals `id` exactly; `None` accepts the PAKE-authenticated peer
+/// (TOFU). A missing/empty peer device_id after `join_room` is a
+/// hard error — browser mode requires PAKE identities.
+///
+/// Sender-side stats semantics differ from [`send_files_wan`] in one
+/// field: `send_over_stream` has no `ConnMeta` parameter on the
+/// sender side (that is the receiver's `serve_stream` boundary);
+/// its peer-identity slot is the TLS fingerprint recorder. Browser
+/// mode pre-fills that recorder with the peer `device_id`, so
+/// `SendStats::peer_fingerprint` reports the peer device_id (the
+/// PAKE/server-asserted identity) instead of a certificate
+/// fingerprint. Conceptually this is `peer_label:
+/// "wan-browser:<peer_device_id>"`, `via: "wan-browser"`,
+/// `sender_fingerprint: <peer_device_id>` — there is no certificate
+/// in this mode. The 120 s stall guard inside `send_over_stream`
+/// framing applies exactly as on the other paths.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_files_wan_browser(
+    paths: &[PathBuf],
+    signaling_url: &str,
+    room_id: &[u8],
+    secret: &[u8],
+    identity: &Identity,
+    device_type: &str,
+    alias: &str,
+    expected_device_id: Option<&str>,
+    chunk_size: u64,
+    cancel: &CancelToken,
+    progress: &Option<ProgressCallback>,
+) -> anyhow::Result<SendStats> {
+    anyhow::ensure!(!paths.is_empty(), "nothing to send");
+    let room_hex = room_id_hex(room_id);
+    let mut client =
+        SignalingClient::connect_and_register(signaling_url, identity, alias, device_type, cancel)
+            .await?;
+    client.join_room(&room_hex, cancel).await?;
+    // Browser mode has no certificate to pin, so the peer identity
+    // must be known up front: the server-asserted device_id is the
+    // SPAKE2 identity bound in `run_pake` below. Check it (and the
+    // pin, if any) BEFORE PAKE so a mismatch never starts an exchange.
+    let peer_device_id = match client.peer_device_id() {
+        Some(id) if !id.is_empty() => id.to_string(),
+        _ => anyhow::bail!(
+            "browser mode requires PAKE identities: peer device_id unknown \
+             after join_room (signaling did not assert a peer device_id)"
+        ),
+    };
+    if let Some(expected) = expected_device_id {
+        anyhow::ensure!(
+            expected == peer_device_id,
+            "browser peer device_id pin mismatch: expected {expected} \
+             but peer announced {peer_device_id}"
+        );
+    }
+    let own_device_id = identity.device_id();
+    let keys = run_pake(&mut client, PakeRole::B, secret, &own_device_id, cancel).await?;
+    let (tunnel, pump) = client.into_tunnel(keys.send_key, keys.recv_key);
+
+    let result = async {
+        // Skip the TLS client connect entirely: a browser peer
+        // speaks the length-prefixed manifest framing directly on
+        // the tunnel plaintext. Pre-fill the peer-fingerprint
+        // recorder with the peer device_id so it is reported in
+        // `SendStats::peer_fingerprint` (see doc comment).
+        let recorder = Arc::new(Mutex::new(Some(peer_device_id.clone())));
+        eprintln!(
+            "[easy-transfer] browser-peer mode: sending to wan-browser:{peer_device_id} \
+             over the PAKE tunnel (no inner TLS)"
+        );
+        send_over_stream(
+            Box::pin(tunnel),
+            identity,
+            paths,
+            chunk_size,
+            cancel,
+            progress,
+            alias,
+            recorder,
+        )
+        .await
+    }
+    .await;
+    drain_pump(pump).await;
+    result
+}
+
 // ---------- P3 Phase 3 direct transport (docs/15, feature `direct-iroh`) ----------
 
 /// How long the sender waits for a direct iroh connection after the

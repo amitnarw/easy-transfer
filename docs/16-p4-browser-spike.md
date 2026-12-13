@@ -1,6 +1,7 @@
 # 16 — P4 browser receiver spike (started 2026-12-13)
 
-Status: **Spike 1 (crypto interop) PASS** — a from-scratch TypeScript
+Status: **Spike 0 (register) + Spike 1 (crypto) + Spike 2
+(no-mTLS E2E) PASS** — a from-scratch TypeScript
 SPAKE2 + AEAD-tunnel implementation (`experiments/browser-probe/ts/`)
 completes PAKE + confirmation + tunnel framing byte-identically
 against the real Rust engine `PakeState` (role A) in a live
@@ -26,7 +27,7 @@ exactly today's `serve_wan_once`/`send_files_wan` pairing geometry).
 WebRTC remains the documented fallback if relay-through-signaling
 throughput from JS proves unacceptable.
 
-Engine-side changes this implies (Spike 2, not yet implemented):
+Engine-side changes this implies (Spike 2, implemented 2026-12-13):
 sender gains a browser-peer mode in `send_files_wan` (after PAKE
 confirmation, skip the inner TLS client handshake and run
 `send_over_stream` directly on the tunnel; peer identity =
@@ -86,18 +87,34 @@ Sources: `core/transfer-core/src/crypto/pake.rs`, `tunnel.rs`,
 
 ## Known gaps / next spikes
 
-1. **Spike 0 — signaling register from JS:** Ed25519 keypair
-   (noble; WebCrypto Ed25519 is Chromium-newer-only), `device_id =
-   b64url-nopad(SHA256(pubkey))`, sign `"{nonce}|{device_id}|{alias}|{ts}"`,
-   challenge→register→create-room against a local server; confirm a
-   native peer sees `room-peer-joined`. Ephemeral-per-load identity
-   first; persistence (IndexedDB) decided later.
-2. **Spike 2 — no-mTLS profile end-to-end (≤16 MB):** native sender
-   browser-mode flag (above); browser completes
-   register→room(A)→PAKE(A)→tunnel→manifest→prepare prompt→chunks,
-   writing via File System Access (Chromium) with an honest Blob
-   fallback for the spike. Includes **BLAKE3 JS probe** (chunk +
-   whole-file verify must match Rust `blake3` crate).
+1. **Spike 0 — signaling register from JS: DONE (2026-12-13).**
+   `experiments/browser-probe/ts/receiver.mjs` registers with a
+   noble Ed25519 keypair (fixed spike seed env, default device_id
+   `MJfi3uLLSjS1OEDNtwWu1xBnw29o2w4PVZw_P6BDMV8`; persistence in the
+   browser build is still to decide), signs the canonical register
+   string, creates the room and prints a flushed `READY` line before
+   `room-peer-joined` so a launcher can start the native sender.
+   Verified live against the local signaling server.
+2. **Spike 2 — no-mTLS profile end-to-end: DONE (2026-12-13).**
+   Native sender: `send_files_wan_browser` in transfer-core
+   (PAKE role B, device_id pin checked before PAKE, then
+   `send_over_stream` directly on tunnel plaintext; CLI
+   `send --signaling … --browser [--expect-device ID]`, conflicts
+   with `--direct`/`--expect-fp`). JS receiver completes
+   register→room(A)→PAKE(A)→tunnel→manifest→auto-accept→chunks with
+   per-chunk + whole-file **BLAKE3 verify in JS** (noble blake3,
+   byte-compatible), store.rs-compatible `.et-partial`/`.et-bitmap`
+   sidecars (persist-after-verify, resume-validated), Ack, cleanup.
+   Live E2E (LAN signaling 127.0.0.1:18787): 10 MiB file, 3 chunks,
+   sender "done … 14.7 MB/s wire", receiver Ack + exit 0, output
+   SHA-256 `e5b844cc…` = source; wrong `--expect-device` pin is
+   rejected before PAKE (exit 1, nothing received). Resume and
+   multi-file manifests were additionally exercised against a fake
+   JS sender (partial→resume-skip→complete; 2-file manifest) —
+   real-Rust interrupted-resume is still to confirm (Spike 3).
+   Backpressure note: receiver inflow is unbounded in-memory in the
+   spike (Rust pump bounds at 64 frames); FS-Access streaming/port
+   to `web/receiver/` remains Spike 3/UI work.
 3. **Spike 3 — streaming + resume:** directory handle chosen upfront
    (picker needs a user gesture), `<name>.et-partial` seek-writes,
    bitmap sidecar/IndexedDB keyed by the deterministic

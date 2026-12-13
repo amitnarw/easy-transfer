@@ -215,7 +215,7 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     services/cards), and the manual Gate 5 firewall leg.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + iroh direct primary / signaling-tunnel fallback, SPAKE2 pairing) — Gates 1–3 + Gate 5 PC legs pass, Gate 4 closed by user decision 2026-12-13 (2 mobile completions + 1 incomplete, count waived), Wi-Fi 4 GiB longevity PASS (361.23 s); Phase 4 free hosting + manual Gate 5 firewall leg remaining
-- [ ] P4 — Browser receiver + 1→N swarm mode — spike started 2026-12-13: TS SPAKE2/tunnel crypto interop PASS vs Rust engine (`docs/16`); receiver build next
+- [ ] P4 — Browser receiver + 1→N swarm mode — spikes 0–2 PASS 2026-12-13: JS register + SPAKE2/tunnel interop + no-mTLS E2E vs Rust `--browser` sender (`docs/16`); web UI + FS streaming next
 - [ ] P5 — iOS (Compose Multiplatform)
 
 ## Prerequisites (P0)
