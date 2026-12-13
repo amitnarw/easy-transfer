@@ -10,7 +10,9 @@
 //! an identity, because that would silently change the fingerprint
 //! peers have pinned/trusted.
 
-use anyhow::{bail, ensure, Context};
+use anyhow::{bail, Context};
+#[cfg(windows)]
+use anyhow::ensure;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use serde::{Deserialize, Serialize};
