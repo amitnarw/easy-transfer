@@ -21,6 +21,10 @@
   --warn-bg: #fff6e0;
   --warn-border: #e5c26b;
   --warn-ink: #7a5a00;
+  --hero-1: #21211e;
+  --hero-2: #060605;
+  --on-hero: #ffffff;
+  --on-hero-muted: rgba(255, 255, 255, 0.72);
   color-scheme: light;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -45,6 +49,10 @@
   --warn-bg: #2b2108;
   --warn-border: #8a6d1f;
   --warn-ink: #ffd479;
+  --hero-1: #ffffff;
+  --hero-2: #d9d9cf;
+  --on-hero: #111110;
+  --on-hero-muted: rgba(17, 17, 16, 0.68);
   color-scheme: dark;
 }
 
@@ -183,7 +191,7 @@ input:focus-visible {
 
 button.secondary,
 .big-button.secondary {
-  background: #fff;
+  background: var(--card);
   color: var(--ink);
   border-color: var(--border);
 }
@@ -342,7 +350,7 @@ button.danger:hover:not(:disabled) {
 }
 
 .device-card:hover:not(:disabled) {
-  background: #fff;
+  background: var(--card);
   border-color: var(--primary);
 }
 
@@ -599,7 +607,7 @@ button.danger:hover:not(:disabled) {
 }
 
 .peer-row:hover:not(:disabled) {
-  background: #fff;
+  background: var(--card);
   border-color: var(--primary);
 }
 
@@ -803,13 +811,378 @@ button.danger:hover:not(:disabled) {
   text-align: right;
 }
 
+/* ---------- Premium pass: motion, hero, bento, radar, floating nav ---------- */
+
+@property --pct {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+body {
+  transition: background-color 0.35s ease, color 0.35s ease;
+}
+
+button {
+  transition: transform 0.12s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.anim-in {
+  animation: fadeUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.choice-card {
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.choice-card:hover:not(:disabled) {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 36px rgba(31, 45, 40, 0.13);
+}
+
+.choice-icon {
+  width: 58px;
+  height: 58px;
+  border-radius: 19px;
+  display: grid;
+  place-items: center;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.choice-card.receive .choice-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.icon-tile {
+  width: 54px;
+  height: 54px;
+  flex: 0 0 auto;
+  border-radius: 17px;
+  display: grid;
+  place-items: center;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.device-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 17px;
+  display: grid;
+  place-items: center;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--primary);
+}
+
+.device-card {
+  transition: transform 0.15s ease, border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.device-card:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.hero-card {
+  margin-top: 20px;
+  border-radius: 30px;
+  padding: 26px;
+  color: var(--on-hero);
+  background:
+    radial-gradient(420px 220px at 85% -10%, color-mix(in srgb, var(--on-hero) 16%, transparent), transparent 65%),
+    linear-gradient(135deg, var(--hero-1), var(--hero-2));
+  box-shadow: 0 20px 44px rgba(20, 25, 22, 0.22);
+  overflow: hidden;
+}
+
+.hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--on-hero-muted);
+  margin: 0 0 8px;
+}
+
+.hero-card h2 {
+  margin: 0;
+  font-size: 30px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.hero-card .plain-text {
+  color: var(--on-hero-muted);
+  max-width: 520px;
+}
+
+.hero-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.ready-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  animation: readyPulse 2s ease-out infinite;
+}
+
+@keyframes readyPulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent); }
+  70% { box-shadow: 0 0 0 9px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.bento-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.bento-widget {
+  text-align: left;
+  min-height: 118px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 26px;
+  box-shadow: 0 8px 24px rgba(31, 45, 40, 0.06);
+}
+
+.bento-widget:hover:not(:disabled) {
+  background: var(--card);
+  border-color: var(--primary);
+  transform: translateY(-2px);
+}
+
+.bento-widget strong {
+  font-size: 19px;
+}
+
+.bento-widget small {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.device-art {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  min-width: 230px;
+}
+
+.da-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.da-tile {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--on-hero) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--on-hero) 22%, transparent);
+  color: var(--on-hero);
+  backdrop-filter: blur(6px);
+}
+
+.da-label {
+  font-size: 12px;
+  color: var(--on-hero-muted);
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.da-link {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 22px;
+  color: var(--on-hero-muted);
+}
+
+.da-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: dotTravel 1.6s ease-in-out infinite;
+}
+
+.da-dot.d2 { animation-delay: 0.2s; }
+.da-dot.d3 { animation-delay: 0.4s; }
+.da-dot.d4 { animation-delay: 0.6s; }
+
+@keyframes dotTravel {
+  0%, 100% { opacity: 0.25; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-3px); }
+}
+
+.radar-wrap {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  margin: 14px auto 6px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+
+.radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  animation: radarPulse 2.2s ease-out infinite;
+}
+
+.radar-ring.r2 { animation-delay: 0.7s; }
+.radar-ring.r3 { animation-delay: 1.4s; }
+
+@keyframes radarPulse {
+  0% { transform: scale(0.35); opacity: 0.85; }
+  100% { transform: scale(1); opacity: 0; }
+}
+
+.ring-progress {
+  transition: --pct 0.45s linear;
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.draw-check {
+  color: var(--accent);
+}
+
+.draw-check path {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 32;
+  animation: checkDraw 0.55s ease-out 0.1s forwards;
+}
+
+@keyframes checkDraw {
+  to { stroke-dashoffset: 0; }
+}
+
+.floating-nav {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card) 82%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: 0 18px 44px rgba(20, 25, 22, 0.22);
+  backdrop-filter: blur(14px);
+}
+
+.floating-nav button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  min-height: 48px;
+  padding: 10px 18px;
+  background: transparent;
+  color: var(--muted);
+  border-color: transparent;
+  font-size: 15px;
+}
+
+.floating-nav button:hover:not(:disabled) {
+  background: var(--primary-soft);
+  color: var(--ink);
+}
+
+.floating-nav button.selected {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: var(--primary);
+}
+
+.app.with-nav {
+  padding-bottom: 124px;
+}
+
+.status-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.status-line .big-button {
+  width: auto;
+  margin-top: 0;
+  flex: 0 0 auto;
+}
+
+.recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.modal-overlay {
+  animation: fadeUp 0.25s ease both;
+}
+
 @media (max-width: 640px) {
   .app {
     padding: 20px 16px 40px;
   }
 
-  .choice-grid {
+  .choice-grid,
+  .bento-grid {
     grid-template-columns: 1fr;
+  }
+
+  .floating-nav button {
+    padding: 10px 13px;
+    font-size: 14px;
   }
 
   .choice-card {
@@ -822,7 +1195,27 @@ button.danger:hover:not(:disabled) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .progress-fill {
+  .progress-fill,
+  .ring-progress {
+    transition: none;
+  }
+
+  .anim-in,
+  .radar-ring,
+  .da-dot,
+  .ready-dot,
+  .draw-check path {
+    animation: none;
+  }
+
+  .draw-check path {
+    stroke-dashoffset: 0;
+  }
+
+  button,
+  .choice-card,
+  .device-card,
+  .bento-widget {
     transition: none;
   }
 }

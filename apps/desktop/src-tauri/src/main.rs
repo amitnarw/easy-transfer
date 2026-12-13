@@ -525,6 +525,19 @@ fn take_pending_files(state: State<'_, AppState>) -> Vec<String> {
     std::mem::take(&mut *lock(&state.shared().pending_files))
 }
 
+/// Default receive folder for press-only mode: `<Downloads>\EasyTransfer`,
+/// created on demand. The GUI starts receiving there on launch so a child
+/// never has to pick a folder first (changing it stays in Advanced tools).
+#[tauri::command]
+fn default_receive_dir() -> Result<String, String> {
+    let home = std::env::var_os("USERPROFILE")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "could not find your user folder".to_string())?;
+    let dir = home.join("Downloads").join("EasyTransfer");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
 /// Open a folder in the OS file manager (the GUI's "Done → Open" button).
 /// Windows-only build today; other platforms get a clear error.
 #[tauri::command]
@@ -2300,6 +2313,7 @@ fn main() {
             hash_file,
             file_sizes,
             take_pending_files,
+            default_receive_dir,
             open_folder,
             start_send,
             cancel_transfer,

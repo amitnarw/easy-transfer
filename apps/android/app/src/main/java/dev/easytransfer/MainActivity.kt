@@ -20,8 +20,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +42,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -59,8 +69,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -80,6 +93,7 @@ import dev.easytransfer.ffi.generateTypedPairing
 import dev.easytransfer.ffi.hashFile
 import dev.easytransfer.ffi.newRoomSecret
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -268,6 +282,194 @@ private fun expectedFp(context: Context): String? =
         .getString(TransferService.KEY_EXPECTED_FP, null)
         ?.takeIf { it.isNotBlank() }
 
+// ---------- Premium icon set (same shapes as desktop Icons.tsx) ----------
+
+private fun iconRes(kind: String): Int = when (kind) {
+    "phone" -> R.drawable.et_phone
+    "tv" -> R.drawable.et_tv
+    "wifi" -> R.drawable.et_wifi
+    "hotspot" -> R.drawable.et_hotspot
+    "shield" -> R.drawable.et_shield
+    "check" -> R.drawable.et_check
+    "send" -> R.drawable.et_send
+    "receive" -> R.drawable.et_receive
+    "folder" -> R.drawable.et_folder
+    "radar" -> R.drawable.et_radar
+    "globe" -> R.drawable.et_globe
+    "home" -> R.drawable.et_home
+    "chevron" -> R.drawable.et_chevron
+    "x" -> R.drawable.et_x
+    "file" -> R.drawable.et_file
+    else -> R.drawable.et_laptop
+}
+
+private fun deviceKind(label: String): String {
+    val t = label.lowercase(Locale.US)
+    return when {
+        t.contains("mobile") || t.contains("phone") || t.contains("android") -> "phone"
+        t.contains("tv") -> "tv"
+        else -> "laptop"
+    }
+}
+
+@Composable
+private fun EtIcon(
+    kind: String,
+    size: Int = 26,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Icon(
+        painter = painterResource(iconRes(kind)),
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier.size(size.dp),
+    )
+}
+
+/** Soft rounded tile behind an icon (device cards, widgets, hero). */
+@Composable
+private fun IconTile(kind: String, size: Int = 26, tile: Int = 54) {
+    Box(
+        modifier = Modifier
+            .size(tile.dp)
+            .background(
+                MaterialTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(17.dp),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        EtIcon(kind, size = size, tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** Phone ··· Wi-Fi ··· laptop line art for hero / progress. */
+@Composable
+private fun DeviceArt(left: String, right: String, leftLabel: String, rightLabel: String) {
+    val transition = rememberInfiniteTransition(label = "dots")
+    val pulse by transition.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "dot",
+    )
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.Top) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            IconTile(left, size = 30, tile = 60)
+            Spacer(Modifier.height(4.dp))
+            Text(leftLabel, style = MaterialTheme.typography.bodySmall)
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
+        ) {
+            Text("•", color = muted.copy(alpha = pulse), style = MaterialTheme.typography.titleLarge)
+            EtIcon("wifi", size = 22, tint = muted)
+            Text("•", color = muted.copy(alpha = pulse), style = MaterialTheme.typography.titleLarge)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            IconTile(right, size = 30, tile = 60)
+            Spacer(Modifier.height(4.dp))
+            Text(rightLabel, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Staggered screen entrance: fade + rise. Honors reduced motion. */
+@Composable
+private fun AnimIn(delayMs: Int = 0, content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val reduce = remember {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (t: Throwable) {
+            false
+        }
+    }
+    var entered by remember { mutableStateOf(reduce) }
+    LaunchedEffect(Unit) {
+        if (!reduce) {
+            delay(delayMs.toLong())
+            entered = true
+        }
+    }
+    val p by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(480, easing = FastOutSlowInEasing),
+        label = "enter",
+    )
+    Box(
+        modifier = Modifier.graphicsLayer {
+            alpha = p
+            translationY = (1f - p) * 44f
+        },
+    ) { content() }
+}
+
+/** Radar pulse shown while looking for devices. */
+@Composable
+private fun RadarPulse() {
+    val transition = rememberInfiniteTransition(label = "radar")
+    val scale by transition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(tween(1600), RepeatMode.Reverse),
+        label = "radarScale",
+    )
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .size((84 * scale).dp)
+                .background(
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.10f * (1f - scale + 0.4f)),
+                    RoundedCornerShape(50.dp),
+                ),
+        )
+        EtIcon("radar", size = 42, tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** One discovered/recent device as a tappable premium card row. */
+@Composable
+private fun DeviceCardRow(
+    kind: String,
+    name: String,
+    sub: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconTile(kind)
+            Spacer(Modifier.size(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium)
+                Text(sub, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (selected) {
+                EtIcon("check", size = 24, tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
 @Composable
 private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) -> Unit) {
     val context = LocalContext.current
@@ -310,6 +512,84 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     // Cache-copy local paths queued for a WAN send (populated by pick/share/
     // generated staging below, plus the WAN-only picker).
     val queuedFiles = remember { mutableStateListOf<File>() }
+
+    // Recent devices (Home one-tap repeat sends), remembered on device.
+    val recentPeers = remember {
+        mutableStateListOf<PeerUi>().apply {
+            try {
+                val arr = org.json.JSONArray(
+                    prefs.getString("recent_peers", "[]") ?: "[]",
+                )
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        PeerUi(
+                            label = o.optString("name"),
+                            address = o.optString("address"),
+                            fingerprint = o.optString("fp"),
+                        ),
+                    )
+                }
+            } catch (t: Throwable) {
+                // Corrupt prefs: start with no recents.
+            }
+        }
+    }
+
+    fun rememberPeer(p: PeerUi) {
+        val name = p.label.substringBefore(" (").ifBlank { p.label }
+        val entry = PeerUi(name, p.address, p.fingerprint)
+        val existing = recentPeers.firstOrNull { it.address == p.address }
+        if (existing != null) recentPeers.remove(existing)
+        recentPeers.add(0, entry)
+        while (recentPeers.size > 4) recentPeers.removeAt(recentPeers.lastIndex)
+        try {
+            val arr = org.json.JSONArray()
+            recentPeers.forEach { r ->
+                arr.put(
+                    JSONObject().apply {
+                        put("name", r.label)
+                        put("address", r.address)
+                        put("fp", r.fingerprint)
+                    },
+                )
+            }
+            prefs.edit().putString("recent_peers", arr.toString()).apply()
+        } catch (t: Throwable) {
+            // Recents last this session only.
+        }
+    }
+
+    fun pickPeer(p: PeerUi) {
+        peer = p.address
+        setExpectedFp(context, p.fingerprint.takeIf { it.isNotBlank() })
+        rememberPeer(p)
+        logLines.add("device picked: ${p.label}")
+    }
+
+    // Reduced motion (system animator scale 0) disables entrances.
+    val reduceMotion = remember {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (t: Throwable) {
+            false
+        }
+    }
+    var screenEntered by remember(screen, advanced) { mutableStateOf(reduceMotion) }
+    LaunchedEffect(screen, advanced) {
+        screenEntered = reduceMotion
+        delay(16)
+        screenEntered = true
+    }
+    val enterP by animateFloatAsState(
+        targetValue = if (screenEntered) 1f else 0f,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "screen",
+    )
 
     fun log(msg: String) {
         logLines.add(msg)
@@ -360,11 +640,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             val other = discovered.firstOrNull { it.address == peer }
             val otherName = other?.label?.substringBefore(" (")?.ifBlank { other.label }
                 ?: "Other device"
-            val otherIcon = if (other?.label?.contains("mobile", ignoreCase = true) == true) {
-                "📱"
-            } else {
-                "💻"
-            }
+            val otherIcon = deviceKind(other?.label ?: "")
             val accent = if (MaterialTheme.colorScheme.background == Color(0xFF060606)) {
                 Color(0xFF2ECC71)
             } else {
@@ -376,28 +652,25 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(
-                        if (lanReceiving) otherIcon else "📱",
-                        style = MaterialTheme.typography.headlineMedium,
-                    )
+                    EtIcon(if (lanReceiving) otherIcon else "phone", size = 38)
                     Text(
                         if (lanReceiving) otherName else "This phone",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Text(
-                    "· · · 📶 · · ·",
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(top = 12.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                ) {
+                    Text("• •", style = MaterialTheme.typography.bodyMedium)
+                    EtIcon("wifi", size = 22)
+                    Text("• •", style = MaterialTheme.typography.bodyMedium)
+                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(
-                        if (lanReceiving) "📱" else otherIcon,
-                        style = MaterialTheme.typography.headlineMedium,
-                    )
+                    EtIcon(if (lanReceiving) "phone" else otherIcon, size = 38)
                     Text(
                         if (lanReceiving) "This phone" else otherName,
                         style = MaterialTheme.typography.bodySmall,
@@ -417,12 +690,17 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     color = accent,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 )
-                Text(
-                    if (transferProgress >= 1f) "✓"
-                    else "${(transferProgress * 100).toInt()}%",
-                    modifier = Modifier.align(Alignment.Center),
-                    style = MaterialTheme.typography.headlineMedium,
-                )
+                if (transferProgress >= 1f) {
+                    Box(Modifier.align(Alignment.Center)) {
+                        EtIcon("check", size = 44, tint = accent)
+                    }
+                } else {
+                    Text(
+                        "${(transferProgress * 100).toInt()}%",
+                        modifier = Modifier.align(Alignment.Center),
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                }
             }
             }
             Spacer(Modifier.height(8.dp))
@@ -459,6 +737,62 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             }
         }
     }
+    // Floating pill menu (Home / Send / Receive / Far away).
+    val floatingNav: @Composable () -> Unit = {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 10.dp,
+        ) {
+            Row(modifier = Modifier.padding(6.dp)) {
+                listOf(
+                    Triple("home", "home", "Home"),
+                    Triple("send", "send", "Send"),
+                    Triple("receive", "receive", "Receive"),
+                    Triple("far", "globe", "Far away"),
+                ).forEach { (target, icon, label) ->
+                    val selected = screen == target
+                    Surface(
+                        onClick = { screen = target },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            Color.Transparent
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            EtIcon(
+                                icon,
+                                size = 20,
+                                tint = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                            Spacer(Modifier.size(4.dp))
+                            Text(
+                                label,
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(serviceStatus) {
         if (serviceStatus.isNotEmpty() && serviceStatus != lastServiceStatus) {
             lastServiceStatus = serviceStatus
@@ -483,6 +817,23 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         }
         log("engine $version")
         log("Ready when you are.")
+        // Press-only on open: look for devices right away and be ready
+        // to receive. Opening the app is the only step.
+        try {
+            val dir = File(context.filesDir, "incoming").apply { mkdirs() }
+            val serveIntent = Intent(context, TransferService::class.java).apply {
+                action = TransferService.ACTION_SERVE
+                putExtra(TransferService.EXTRA_DIR, dir.absolutePath)
+            }
+            ContextCompat.startForegroundService(context, serveIntent)
+            lanReceiving = true
+            val discoverIntent = Intent(context, TransferService::class.java).apply {
+                action = TransferService.ACTION_DISCOVER
+            }
+            ContextCompat.startForegroundService(context, discoverIntent)
+        } catch (t: Throwable) {
+            log("auto-ready failed: ${t.message}")
+        }
         // Needed so background receive prompts are visible in the shade.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -756,19 +1107,78 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         }
     }
 
+    // Far-away one-tap send: pick a file, it sends to the scanned code.
+    val farPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                sending = true
+                try {
+                    val file = withContext(Dispatchers.IO) { copyPicked(context, uri) }
+                    val hash = withContext(Dispatchers.IO) { hashFile(file.absolutePath) }
+                    log("picked far ${file.name} hash=$hash")
+                    startWanSendService(
+                        context, listOf(file.absolutePath),
+                        signalingUrl.trim(), wanRoomHex.trim(), wanSecretHex.trim(),
+                        expectedFp(context),
+                    )
+                    log("far send queued: ${file.name}")
+                } catch (t: Throwable) {
+                    log("far send failed: ${t.message}")
+                } finally {
+                    sending = false
+                }
+            }
+        }
+    }
+
+    /** Generate a far-away pairing + QR payload (shared by simple + advanced). */
+    fun generateWanQrPairing() {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val rs = newRoomSecret()
+                wanRoomHex = rs.roomHex
+                wanSecretHex = rs.secretHex
+                persistWanPrefs()
+                val payload = JSONObject().apply {
+                    put("v", 2)
+                    put("name", TransferService.deviceAlias(context))
+                    put("room", rs.roomHex)
+                    put("secret", rs.secretHex)
+                    put("pk", devicePublicKeyB64())
+                    put("fp", deviceFingerprint())
+                    put("sig_url", signalingUrl)
+                }.toString()
+                wanQrPayload = payload
+                log("WAN QR pairing generated: room ${rs.roomHex}")
+            } catch (t: Throwable) {
+                log("WAN QR pairing failed: ${t.message}")
+            }
+        }
+    }
+
     // Surface paints the theme background AND sets the content color,
     // so plain Text follows Light/Dark (dark text on black otherwise).
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp)
+            .graphicsLayer {
+                alpha = enterP
+                translationY = (1f - enterP) * 36f
+            }
+            .padding(
+                start = 24.dp,
+                end = 24.dp,
+                top = 24.dp,
+                bottom = if (advanced) 24.dp else 110.dp,
+            )
     ) {
         if (!advanced) {
             Row(Modifier.fillMaxWidth()) {
@@ -777,14 +1187,19 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             }
             when (screen) {
                 "send" -> {
-                    TextButton(onClick = { screen = "home" }) { Text("‹ Home") }
+                    TextButton(onClick = { screen = "home" }) {
+                        EtIcon("chevron", size = 20)
+                        Text("Home")
+                    }
                     Text("Send files", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(12.dp))
                     Text("1. Tap your laptop", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     if (discovered.isEmpty()) {
+                        RadarPulse()
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            "No devices yet. Make sure both are on the same Wi-Fi, then tap below.",
+                            "Looking for devices near you. Make sure both are on the same Wi-Fi.",
                             style = MaterialTheme.typography.bodyLarge,
                         )
                         Spacer(Modifier.height(8.dp))
@@ -796,24 +1211,18 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 ContextCompat.startForegroundService(context, intent)
                             },
                             modifier = Modifier.fillMaxWidth().height(56.dp),
-                        ) { Text("Look for devices") }
+                        ) { Text("Look again") }
                     } else {
                         discovered.forEach { p ->
                             val selected = peer == p.address
                             val name = p.label.substringBefore(" (").ifBlank { p.label }
-                            Button(
-                                onClick = {
-                                    peer = p.address
-                                    setExpectedFp(context, p.fingerprint)
-                                    log("device picked: ${p.label}")
-                                },
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                            ) {
-                                Text(
-                                    if (selected) "✓ $name · Selected" else "$name · Ready",
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                            }
+                            DeviceCardRow(
+                                kind = deviceKind(p.label),
+                                name = name,
+                                sub = if (selected) "Selected" else "Ready",
+                                selected = selected,
+                                onClick = { pickPeer(p) },
+                            )
                             Spacer(Modifier.height(8.dp))
                         }
                     }
@@ -852,10 +1261,26 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    if (wanRoomHex.isNotBlank() && signalingUrl.isNotBlank()) {
+                        Button(
+                            onClick = { farPicker.launch(arrayOf("*/*")) },
+                            enabled = !sending,
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                        ) { Text("Choose a file to send far away") }
+                    } else {
+                        Button(
+                            onClick = { screen = "far" },
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                        ) { Text("Device far away? Send over the internet") }
+                    }
                     simpleProgress()
                 }
                 "receive" -> {
-                    TextButton(onClick = { screen = "home" }) { Text("‹ Home") }
+                    TextButton(onClick = { screen = "home" }) {
+                        EtIcon("chevron", size = 20)
+                        Text("Home")
+                    }
                     Text("Receive files", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -902,24 +1327,290 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         onClick = { treePicker.launch(null) },
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                     ) { Text("Choose where files go") }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { screen = "far" },
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                    ) { Text("Files coming from far away?") }
                     simpleProgress()
                 }
-                else -> {
-                    Text("EasyTransfer", style = MaterialTheme.typography.headlineLarge)
+                "far" -> {
+                    TextButton(onClick = { screen = "home" }) {
+                        EtIcon("chevron", size = 20)
+                        Text("Home")
+                    }
+                    Text("Far away", style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "Send files between your phone and your laptop.",
+                        "No typing here. Show a code or scan one, pick a file, tap Send.",
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = { screen = "send" },
-                        modifier = Modifier.fillMaxWidth().height(72.dp),
-                    ) { Text("📤  Send files", style = MaterialTheme.typography.titleLarge) }
+                    if (signalingUrl.isBlank()) {
+                        Text(
+                            "Internet sending needs a one-time setup. Tap below, then come back here — after that it is just codes and buttons.",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { advanced = true },
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                        ) { Text("Open one-time setup") }
+                    } else {
+                        Text("Receive from far away", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { generateWanQrPairing() },
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                        ) { Text("Show a code for the other device") }
+                        if (wanQrBitmap != null) {
+                            Spacer(Modifier.height(12.dp))
+                            Image(
+                                bitmap = wanQrBitmap,
+                                contentDescription = "Code for the other device to scan",
+                                modifier = Modifier.size(220.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                val dir = File(context.filesDir, "incoming").apply { mkdirs() }
+                                startDirectServeService(
+                                    context, dir.absolutePath,
+                                    signalingUrl.trim(), wanRoomHex.trim(), wanSecretHex.trim(),
+                                )
+                                log("ready far receive")
+                            },
+                            enabled = wanRoomHex.isNotBlank() && wanSecretHex.isNotBlank() && !wanReceiving,
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                        ) { Text("Be ready to receive from far away") }
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                stopWanServeService(context)
+                                log("far receive stop requested")
+                            },
+                            enabled = wanReceiving,
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                        ) { Text("Stop waiting") }
+                        Spacer(Modifier.height(16.dp))
+                        Text("Send to far away", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Scan the code on the other device, then pick a file.",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { startQrScan() },
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                        ) { Text("Scan a code") }
+                        if (wanRoomHex.isNotBlank() && wanSecretHex.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                onClick = { farPicker.launch(arrayOf("*/*")) },
+                                enabled = !sending,
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                            ) { Text("Choose a file to send far away") }
+                        }
+                    }
+                    simpleProgress()
+                }
+                else -> {
+                    AnimIn(0) {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(22.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .background(
+                                                Color(0xFF2ECC71),
+                                                RoundedCornerShape(50.dp),
+                                            ),
+                                    )
+                                    Spacer(Modifier.size(8.dp))
+                                    Text(
+                                        if (discovered.isEmpty()) "Ready" else "${discovered.size} nearby",
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "Send files between your phone and your laptop.",
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                DeviceArt(
+                                    left = "phone",
+                                    right = discovered.firstOrNull()?.let { deviceKind(it.label) } ?: "laptop",
+                                    leftLabel = "This phone",
+                                    rightLabel = discovered.firstOrNull()?.label?.substringBefore(" (") ?: "Your laptop",
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    AnimIn(70) {
+                        Surface(
+                            onClick = { screen = "send" },
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                Modifier.padding(18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconTile("send", size = 28, tile = 58)
+                                Spacer(Modifier.size(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Send files", style = MaterialTheme.typography.titleLarge)
+                                    Text(
+                                        "To a phone or laptop near you",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = { screen = "receive" },
-                        modifier = Modifier.fillMaxWidth().height(72.dp),
-                    ) { Text("📥  Receive files", style = MaterialTheme.typography.titleLarge) }
+                    AnimIn(140) {
+                        Surface(
+                            onClick = { screen = "receive" },
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                Modifier.padding(18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconTile("receive", size = 28, tile = 58)
+                                Spacer(Modifier.size(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Receive files", style = MaterialTheme.typography.titleLarge)
+                                    Text(
+                                        if (lanReceiving) "Ready now — files come to you" else "Tap once, then files come to you",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    AnimIn(210) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Surface(
+                                onClick = { screen = "receive" },
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(Modifier.padding(16.dp)) {
+                                    IconTile("shield", size = 24, tile = 48)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        if (lanReceiving) "Ready to receive" else "Not ready yet",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "Files go to: $receiveFolder",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.size(12.dp))
+                            Surface(
+                                onClick = { screen = "send" },
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(Modifier.padding(16.dp)) {
+                                    IconTile("hotspot", size = 24, tile = 48)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Hotspot is fastest", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "Join your laptop's in Send files",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (recentPeers.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
+                        AnimIn(260) {
+                            Column {
+                                Text("Recent devices", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    "Tap one. Then just pick a file.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                recentPeers.forEach { r ->
+                                    DeviceCardRow(
+                                        kind = deviceKind(r.label),
+                                        name = r.label,
+                                        sub = "Tap to send again",
+                                        selected = peer == r.address,
+                                        onClick = {
+                                            pickPeer(r)
+                                            screen = "send"
+                                        },
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    AnimIn(300) {
+                        Column {
+                            Text("Nearby devices", style = MaterialTheme.typography.titleLarge)
+                            Spacer(Modifier.height(8.dp))
+                            if (discovered.isEmpty()) {
+                                RadarPulse()
+                                Text(
+                                    "Looking for devices near you…",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            } else {
+                                discovered.forEach { p ->
+                                    val name = p.label.substringBefore(" (").ifBlank { p.label }
+                                    DeviceCardRow(
+                                        kind = deviceKind(p.label),
+                                        name = name,
+                                        sub = "Ready",
+                                        selected = peer == p.address,
+                                        onClick = {
+                                            pickPeer(p)
+                                            screen = "send"
+                                        },
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                            }
+                        }
+                    }
+                    AnimIn(340) {
+                        DeviceCardRow(
+                            kind = "globe",
+                            name = "Far away?",
+                            sub = "Send over the internet — show a code, no typing",
+                            selected = screen == "far",
+                            onClick = { screen = "far" },
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "Nearby? Hotspot is fastest. Open Send files to join it.",
@@ -969,6 +1660,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 Button(onClick = {
                     peer = p.address
                     setExpectedFp(context, p.fingerprint)
+                    rememberPeer(p)
                     log(
                         "peer selected: ${p.label} -> ${p.address}" +
                             if (p.fingerprint.isNotBlank()) " fp=${p.fingerprint.take(8)}" else ""
@@ -1336,6 +2028,12 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             style = MaterialTheme.typography.bodySmall
         )
         }
+    }
+    if (!advanced) {
+        Box(
+            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+        ) { floatingNav() }
+    }
     }
     }
 

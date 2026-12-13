@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import QRCode from "qrcode";
+import { DeviceArt, EtIcon, deviceIconKind, type IconKind } from "./Icons";
 import "./App.css";
 
 // EasyTransfer UI. Only paths and intents cross the JS/Rust boundary —
@@ -12,6 +13,8 @@ import "./App.css";
 const ALIAS_KEY = "easy-transfer.alias";
 const SIGNALING_KEY = "et.signaling_url";
 const THEME_KEY = "et.theme_mode";
+const RECEIVE_DIR_KEY = "et.receive_dir";
+const RECENT_KEY = "et.recent_peers";
 const LOG_CAP = 200;
 
 interface TransferProgress {
@@ -207,11 +210,31 @@ function deviceTypeLabel(deviceType: string): string {
   return deviceType || "Device";
 }
 
-function deviceIcon(deviceType: string): string {
-  const t = deviceType.toLowerCase();
-  if (t.includes("mobile") || t.includes("phone") || t.includes("android")) return "📱";
-  if (t.includes("tv")) return "📺";
-  return "💻";
+function loadInitialReceiveDir(): string {
+  try {
+    return localStorage.getItem(RECEIVE_DIR_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function loadRecentPeers(): PeerFound[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (p): p is PeerFound =>
+        !!p &&
+        typeof p === "object" &&
+        typeof (p as PeerFound).ip === "string" &&
+        ((p as PeerFound).ip as string).length > 0 &&
+        typeof (p as PeerFound).port === "number",
+    );
+  } catch {
+    return [];
+  }
 }
 
 // Colored type square for file rows (PDF/ZIP/IMG/...), from the samples.
@@ -282,7 +305,8 @@ export default function App() {
   const [progressById, setProgressById] = useState<Record<string, TransferProgress>>({});
   const [lastProgress, setLastProgress] = useState<TransferProgress | null>(null);
 
-  const [receiveDir, setReceiveDir] = useState<string>("");
+  const [receiveDir, setReceiveDir] = useState<string>(loadInitialReceiveDir);
+  const [recentPeers, setRecentPeers] = useState<PeerFound[]>(loadRecentPeers);
   const [port, setPort] = useState<number>(53317);
   const [serveId, setServeId] = useState<string | null>(null);
   const [qrPayload, setQrPayload] = useState<string>("");
@@ -322,7 +346,7 @@ export default function App() {
 
   // Simple screens (default): home → send / receive, one step at a time.
   // The full console below stays available under "Advanced tools".
-  const [simpleView, setSimpleView] = useState<"home" | "send" | "receive">("home");
+  const [simpleView, setSimpleView] = useState<"home" | "send" | "receive" | "far">("home");
   const [advanced, setAdvanced] = useState<boolean>(false);
 
   // Look: System / Light / Dark, remembered. Same layout in both modes.
@@ -359,6 +383,41 @@ export default function App() {
   useEffect(() => {
     sendIdRef.current = sendId;
   }, [sendId]);
+
+  // Mirrors for auto-start / restart logic that must not rely on stale
+  // state closures (mount effect, folder changes).
+  const serveIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    serveIdRef.current = serveId;
+  }, [serveId]);
+  const discoveryIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    discoveryIdRef.current = discoveryId;
+  }, [discoveryId]);
+  const receiveDirRef = useRef<string>(receiveDir);
+  useEffect(() => {
+    receiveDirRef.current = receiveDir;
+    if (receiveDir.trim()) {
+      try {
+        localStorage.setItem(RECEIVE_DIR_KEY, receiveDir);
+      } catch {
+        // storage unavailable; default folder still applies this session
+      }
+    }
+  }, [receiveDir]);
+
+  const rememberPeer = (found: PeerFound) => {
+    setRecentPeers((prev) => {
+      const key = peerKey(found);
+      const next = [found, ...prev.filter((p) => peerKey(p) !== key)].slice(0, 4);
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+      } catch {
+        // storage unavailable; recents last this session only
+      }
+      return next;
+    });
+  };
 
   // True only while the hotspot was turned on by our button (not
   // pre-existing from Windows Settings). The next successful GUI
@@ -766,14 +825,39 @@ export default function App() {
       const dir = Array.isArray(selected) ? selected[0] : selected;
       if (typeof dir === "string") {
         setReceiveDir(dir);
+        receiveDirRef.current = dir;
         appendLog(`Receive folder: ${dir}`);
+        // Keep the promise: if we were already ready, restart ready
+        // in the new folder so files land where the user just chose.
+        if (serveIdRef.current !== null) {
+          await stopServe();
+          await startServeInternal(dir);
+        }
       }
     } catch (e) {
       fail("Folder picker failed", e);
     }
   };
 
+  // Press-only default: the folder EasyTransfer created for received
+  // files (Downloads\EasyTransfer). Used whenever none was chosen yet,
+  // so no simple flow ever stops to ask for a folder.
+  const ensureReceiveDir = async (): Promise<string> => {
+    const known = receiveDirRef.current.trim();
+    if (known) return known;
+    try {
+      const dir = await invoke<string>("default_receive_dir");
+      receiveDirRef.current = dir;
+      setReceiveDir(dir);
+      return dir;
+    } catch (e) {
+      fail("default folder failed", e);
+      return "";
+    }
+  };
+
   const startServeInternal = async (dir: string) => {
+    if (serveIdRef.current !== null) return;
     try {
       const raw = await invoke<string>("start_serve", {
         dir,
@@ -790,11 +874,12 @@ export default function App() {
       const id = typeof parsed.id === "string" ? parsed.id : null;
       const qr = typeof parsed.qr === "string" ? parsed.qr : raw;
       setServeId(id);
+      serveIdRef.current = id;
       setQrPayload(qr);
       appendLog(`Receiving started${id ? ` (${id})` : ""} on port ${port}`);
       // Being ready also means looking for devices, so the phone shows up
       // on its own (the simple Receive screen relies on this).
-      if (discoveryId === null) void startDiscovery();
+      if (discoveryIdRef.current === null) void startDiscovery();
     } catch (e) {
       fail("start_serve failed", e);
     }
@@ -802,42 +887,30 @@ export default function App() {
 
   const startServe = async () => {
     clearStatus();
-    const dir = receiveDir.trim();
-    if (!dir) {
-      setStatus("Choose where received files should go first.");
+    if (serveIdRef.current !== null) {
+      setStatus("This laptop is already ready to receive files.");
       return;
     }
     if (!Number.isFinite(port) || port <= 0 || port > 65535) {
       setStatus("That number doesn't look right. It should be between 1 and 65535.");
       return;
     }
+    const dir = await ensureReceiveDir();
+    if (!dir) return;
     await startServeInternal(dir);
   };
 
-  // Simple Receive screen: one big button. Stop if ready; otherwise use
-  // the already-chosen folder, or ask for a folder and then get ready.
+  // Simple Receive screen: one big button. The app is normally already
+  // ready (auto-started into the EasyTransfer folder); this stops
+  // waiting, or gets ready again with the default folder — no picking.
   const toggleReady = async () => {
-    if (serveId) {
+    if (serveIdRef.current) {
       await stopServe();
       return;
     }
     clearStatus();
-    const known = receiveDir.trim();
-    if (known) {
-      await startServeInternal(known);
-      return;
-    }
-    try {
-      const selected = await open({ directory: true, multiple: false });
-      if (selected === null) return;
-      const dir = Array.isArray(selected) ? selected[0] : selected;
-      if (typeof dir === "string" && dir.trim()) {
-        setReceiveDir(dir);
-        await startServeInternal(dir.trim());
-      }
-    } catch (e) {
-      fail("Folder picker failed", e);
-    }
+    const dir = await ensureReceiveDir();
+    if (dir) await startServeInternal(dir);
   };
 
   const openReceiveFolder = async () => {
@@ -856,6 +929,7 @@ export default function App() {
       await invoke<void>("stop_serve", { id: serveId });
       appendLog(`Receiving stopped (${serveId})`);
       setServeId(null);
+      serveIdRef.current = null;
       setQrPayload("");
     } catch (e) {
       fail("stop_serve failed", e);
@@ -897,11 +971,8 @@ export default function App() {
   const startWanReceive = async (roomHex: string, secretHex: string) => {
     if (wanServeId !== null) return;
     clearStatus();
-    const dir = receiveDir.trim();
-    if (!dir) {
-      setStatus("Choose a folder to receive files into (Receive card above).");
-      return;
-    }
+    const dir = await ensureReceiveDir();
+    if (!dir) return;
     const url = signalingUrl.trim();
     if (!url) {
       setStatus("Enter a signaling URL to receive over WAN.");
@@ -1030,11 +1101,8 @@ export default function App() {
   const startDirectReceive = async (roomHex: string, secretHex: string) => {
     if (directServeId !== null) return;
     clearStatus();
-    const dir = receiveDir.trim();
-    if (!dir) {
-      setStatus("Choose a folder to receive files into (Receive card above).");
-      return;
-    }
+    const dir = await ensureReceiveDir();
+    if (!dir) return;
     const url = signalingUrl.trim();
     if (!url) {
       setStatus("Enter a signaling URL to receive directly.");
@@ -1132,11 +1200,12 @@ export default function App() {
   };
 
   const startDiscovery = async () => {
-    if (discoveryId !== null) return;
+    if (discoveryIdRef.current !== null) return;
     clearStatus();
     try {
       const id = await invoke<string>("start_discovery", { alias });
       setDiscoveryId(id);
+      discoveryIdRef.current = id;
       appendLog(`Discovery started (${id})`);
     } catch (e) {
       fail("start_discovery failed", e);
@@ -1150,6 +1219,7 @@ export default function App() {
       await invoke<void>("stop_discovery", { id: discoveryId });
       appendLog(`Discovery stopped (${discoveryId})`);
       setDiscoveryId(null);
+      discoveryIdRef.current = null;
     } catch (e) {
       fail("stop_discovery failed", e);
     }
@@ -1174,6 +1244,7 @@ export default function App() {
     setPeer(`${found.ip}:${found.port}`);
     const fp = typeof found.fingerprint === "string" ? found.fingerprint.trim() : "";
     setExpectedFp(fp.length > 0 ? fp : null);
+    rememberPeer(found);
     appendLog(`peer selected: ${found.alias} at ${found.ip}:${found.port}`);
   };
 
@@ -1216,7 +1287,7 @@ export default function App() {
       hotspotOwnedRef.current = true;
       appendLog(`Hotspot on: ${s.ssid} (${s.band})`);
       // The phone will appear via LAN discovery once it joins.
-      if (discoveryId === null) void startDiscovery();
+      if (discoveryIdRef.current === null) void startDiscovery();
     } catch (e) {
       fail("hotspot_start failed", e);
     } finally {
@@ -1295,6 +1366,20 @@ export default function App() {
       appendLog(
         `Prepare request ${requestId}: ${accept ? (trust ? "trusted + accepted" : "accepted") : "rejected"}`,
       );
+      if (accept) {
+        // Recent devices: this sender becomes one tap next time.
+        const m = /^(.*):(\d+)$/.exec(currentPrepare.peer || "");
+        if (m) {
+          rememberPeer({
+            alias: currentPrepare.sender_alias || "Other device",
+            device_type: "",
+            ip: m[1],
+            port: Number(m[2]),
+            fingerprint: currentPrepare.sender_fingerprint || "",
+            via: currentPrepare.via || "wan",
+          });
+        }
+      }
       setPrepareQueue((prev) => prev.slice(1));
     } catch (e) {
       fail("respond_prepare failed", e);
@@ -1333,13 +1418,45 @@ export default function App() {
     (wanReceiveProgress ? { verb: "Receiving", p: wanReceiveProgress } : null) ??
     (directReceiveProgress ? { verb: "Receiving", p: directReceiveProgress } : null);
 
+  // Press-only on open: look for devices right away and be ready to
+  // receive into the EasyTransfer folder. Opening the app is the only
+  // step; everything else is tappable from the simple screens.
+  const autoStartedRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (autoStartedRef.current) return;
+    autoStartedRef.current = true;
+    void (async () => {
+      await startDiscovery();
+      const dir = await ensureReceiveDir();
+      if (dir) await startServeInternal(dir);
+    })();
+    // Mount-only by design (refs guard re-runs).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // One-big-button recovery for error lines: clear, look again, and
+  // get ready to receive. The child never has to read a paragraph.
+  const tryAgain = async () => {
+    clearStatus();
+    await startDiscovery();
+    void sweepNow();
+    const dir = await ensureReceiveDir();
+    if (dir && serveIdRef.current === null) await startServeInternal(dir);
+  };
+
   const renderDeviceCards = (goToSend: boolean) => (
     <>
       {peers.length === 0 ? (
         <div>
-          <p className="plain-text">
+          <div className="radar-wrap" aria-hidden="true">
+            <span className="radar-ring" />
+            <span className="radar-ring r2" />
+            <span className="radar-ring r3" />
+            <EtIcon kind="radar" size={40} />
+          </div>
+          <p className="plain-text" style={{ textAlign: "center" }}>
             {discoveryId
-              ? "No devices found yet. Make sure both are on the same Wi-Fi."
+              ? "Looking for devices near you. Make sure the other device is open and on the same Wi-Fi."
               : "Tap below. We'll look for devices near you."}
           </p>
           <button
@@ -1347,11 +1464,11 @@ export default function App() {
             className="big-button secondary"
             disabled={sweeping}
             onClick={() => {
-              if (discoveryId === null) void startDiscovery();
+              if (discoveryIdRef.current === null) void startDiscovery();
               else void sweepNow();
             }}
           >
-            {sweeping ? "Looking…" : discoveryId ? "Look again" : "Look for devices"}
+            {sweeping ? "Looking…" : "Look again"}
           </button>
         </div>
       ) : (
@@ -1369,7 +1486,7 @@ export default function App() {
                   }}
                 >
                   <span className="device-icon" aria-hidden="true">
-                    {deviceIcon(found.device_type)}
+                    <EtIcon kind={deviceIconKind(found.device_type)} size={28} />
                   </span>
                   <span className="device-text">
                     <strong>{found.alias?.trim() ? found.alias : "Unknown device"}</strong>
@@ -1404,19 +1521,25 @@ export default function App() {
   );
 
   const renderProgressHead = (
-    fromIcon: string,
+    fromKind: IconKind,
     fromName: string,
-    toIcon: string,
+    toKind: IconKind,
     toName: string,
   ) => (
     <div className="progress-head">
       <div className="ph-side">
-        <div className="ph-icon" aria-hidden="true">{fromIcon}</div>
+        <div className="ph-icon" aria-hidden="true">
+          <EtIcon kind={fromKind} size={38} />
+        </div>
         <div className="ph-name">{fromName}</div>
       </div>
-      <div className="ph-mid" aria-hidden="true">· · · 📶 · · ·</div>
+      <div className="ph-mid" aria-hidden="true">
+        <EtIcon kind="wifi" size={26} />
+      </div>
       <div className="ph-side">
-        <div className="ph-icon" aria-hidden="true">{toIcon}</div>
+        <div className="ph-icon" aria-hidden="true">
+          <EtIcon kind={toKind} size={38} />
+        </div>
         <div className="ph-name">{toName}</div>
       </div>
     </div>
@@ -1454,7 +1577,7 @@ export default function App() {
   );
 
   return (
-    <main className={advanced ? "app advanced-on" : "app"}>
+    <main className={advanced ? "app advanced-on" : "app with-nav"}>
       <header className="header">
         <div>
           <h1>EasyTransfer</h1>
@@ -1473,55 +1596,194 @@ export default function App() {
       </header>
 
       {status && (
-        <p className="status-line" role="alert">
-          {status}
-        </p>
+        <div className="status-line" role="alert">
+          <span>{status}</span>
+          <button type="button" className="big-button" onClick={() => void tryAgain()}>
+            Try again
+          </button>
+        </div>
       )}
 
       {!advanced && simpleView === "home" && (
         <>
+          <section className="hero-card anim-in" aria-label="Status">
+            <div className="hero-row">
+              <div>
+                <p className="hero-kicker">
+                  <span className="ready-dot" aria-hidden="true" />
+                  {simpleActiveEntry
+                    ? `${simpleActiveEntry.verb} files now`
+                    : peers.length > 0
+                      ? `${peers.length} ${peers.length === 1 ? "device" : "devices"} nearby`
+                      : serveId
+                        ? "Ready"
+                        : "Getting ready"}
+                </p>
+                <h2>
+                  {simpleActiveEntry
+                    ? simpleActiveEntry.p.done
+                      ? "All done"
+                      : "Your files are on their way"
+                    : peers.length > 0
+                      ? "Tap a device to send"
+                      : "Send a file in seconds"}
+                </h2>
+                <p className="plain-text">
+                  Open EasyTransfer on your phone, then tap Send files there — or tap
+                  a device below.
+                </p>
+              </div>
+              <DeviceArt
+                left="laptop"
+                right={peers[0] ? deviceIconKind(peers[0].device_type) : "phone"}
+                leftLabel="This laptop"
+                rightLabel={peers[0]?.alias?.trim() ? peers[0].alias : "Your phone"}
+              />
+            </div>
+          </section>
+
           <div className="choice-grid">
             <button
               type="button"
-              className="choice-card send"
+              className="choice-card send anim-in"
+              style={{ animationDelay: "70ms" }}
               onClick={() => setSimpleView("send")}
             >
-              <span className="choice-icon" aria-hidden="true">📤</span>
+              <span className="choice-icon" aria-hidden="true">
+                <EtIcon kind="send" size={30} />
+              </span>
               <strong>Send files</strong>
               <small>To a phone or laptop near you</small>
             </button>
             <button
               type="button"
-              className="choice-card receive"
+              className="choice-card receive anim-in"
+              style={{ animationDelay: "140ms" }}
               onClick={() => setSimpleView("receive")}
             >
-              <span className="choice-icon" aria-hidden="true">📥</span>
+              <span className="choice-icon" aria-hidden="true">
+                <EtIcon kind="receive" size={30} />
+              </span>
               <strong>Receive files</strong>
-              <small>{serveId ? "Ready now" : "Get ready, then files come to you"}</small>
+              <small>{serveId ? "Ready now — files come to you" : "Tap once, then files come to you"}</small>
+            </button>
+          </div>
+
+          <div className="bento-grid">
+            <button
+              type="button"
+              className="bento-widget anim-in"
+              style={{ animationDelay: "210ms" }}
+              onClick={() => setSimpleView("receive")}
+            >
+              <span className="icon-tile" aria-hidden="true">
+                <EtIcon kind="shield" size={26} />
+              </span>
+              <strong>{serveId ? "Ready to receive" : "Not ready yet"}</strong>
+              <small>
+                {receiveDir.trim()
+                  ? `Files go to ${baseName(receiveDir) || "EasyTransfer"}`
+                  : "Files go to the EasyTransfer folder in Downloads"}
+              </small>
+            </button>
+            <button
+              type="button"
+              className="bento-widget anim-in"
+              style={{ animationDelay: "280ms" }}
+              onClick={() =>
+                document.getElementById("home-hotspot")?.scrollIntoView({ behavior: "smooth" })
+              }
+            >
+              <span className="icon-tile" aria-hidden="true">
+                <EtIcon kind="hotspot" size={26} />
+              </span>
+              <strong>{hotspotStatus?.state === "on" ? "Hotspot is on" : "Hotspot is off"}</strong>
+              <small>Fastest when your phone is right here</small>
             </button>
           </div>
 
           {simpleActiveEntry && (
-            <section className="card plain-card" aria-label="Transfer status">
-              <h2>{simpleActiveEntry.p.done ? "✓ Done" : `${simpleActiveEntry.verb}…`}</h2>
+            <section className="card plain-card anim-in" aria-label="Transfer status">
+              <h2>{simpleActiveEntry.p.done ? "Done" : `${simpleActiveEntry.verb}…`}</h2>
               <div
                 className="ring-progress"
                 aria-hidden="true"
                 style={{ "--pct": `${progressPercent(simpleActiveEntry.p)}` } as CSSProperties}
               >
                 <span>
-                  {simpleActiveEntry.p.done
-                    ? "✓"
-                    : `${Math.round(progressPercent(simpleActiveEntry.p))}%`}
+                  {simpleActiveEntry.p.done &&
+                  simpleActiveEntry.p.ok ? (
+                    <svg className="draw-check" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 12.8l4.8 4.8L20 6.8" />
+                    </svg>
+                  ) : simpleActiveEntry.p.done ? (
+                    <EtIcon kind="x" size={40} />
+                  ) : (
+                    `${Math.round(progressPercent(simpleActiveEntry.p))}%`
+                  )}
                 </span>
               </div>
               <p className="plain-text">
                 {humanProgressText(simpleActiveEntry.p, simpleActiveEntry.verb)}
               </p>
+              {simpleActiveEntry.p.done && simpleActiveEntry.p.ok && (
+                <button type="button" className="big-button secondary" onClick={() => void openReceiveFolder()}>
+                  Open the folder
+                </button>
+              )}
             </section>
           )}
 
-          <section className="card plain-card">
+          {recentPeers.length > 0 && (
+            <section className="card plain-card anim-in" style={{ animationDelay: "120ms" }}>
+              <h2>Recent devices</h2>
+              <p className="plain-text">Tap one. Then just pick a file.</p>
+              <div className="recent-list">
+                {recentPeers.map((found) => (
+                  <button
+                    key={peerKey(found)}
+                    type="button"
+                    className="device-card"
+                    onClick={() => {
+                      selectPeer(found);
+                      setSimpleView("send");
+                    }}
+                  >
+                    <span className="device-icon" aria-hidden="true">
+                      <EtIcon kind={deviceIconKind(found.device_type)} size={28} />
+                    </span>
+                    <span className="device-text">
+                      <strong>{found.alias?.trim() ? found.alias : "Other device"}</strong>
+                      <small>{deviceTypeLabel(found.device_type)} · Tap to send again</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="card plain-card anim-in" style={{ animationDelay: "180ms" }}>
+            <h2>Nearby devices</h2>
+            {renderDeviceCards(true)}
+          </section>
+
+          <section className="card plain-card anim-in" style={{ animationDelay: "240ms" }}>
+            <button
+              type="button"
+              className="device-card"
+              onClick={() => setSimpleView("far")}
+            >
+              <span className="device-icon" aria-hidden="true">
+                <EtIcon kind="globe" size={28} />
+              </span>
+              <span className="device-text">
+                <strong>Far away?</strong>
+                <small>Send over the internet — show a code, no typing</small>
+              </span>
+            </button>
+          </section>
+
+          <section className="card plain-card anim-in" id="home-hotspot" style={{ animationDelay: "300ms" }}>
             <h2>Fastest way: hotspot</h2>
             <p className="plain-text">
               Turn on this laptop’s hotspot. The phone joins it directly. No router in between.
@@ -1573,9 +1835,9 @@ export default function App() {
       )}
 
       {!advanced && simpleView === "send" && (
-        <section className="card plain-card">
+        <section className="card plain-card anim-in">
           <button type="button" className="back-button" onClick={() => setSimpleView("home")}>
-            ‹ Home
+            <EtIcon kind="chevron-left" size={20} /> Home
           </button>
           <h2>Send files</h2>
 
@@ -1636,9 +1898,9 @@ export default function App() {
           {sendProgress && (
             <div className="simple-progress">
               {renderProgressHead(
-                "💻",
+                "laptop",
                 "This laptop",
-                deviceIcon(selectedPeerFound?.device_type || ""),
+                deviceIconKind(selectedPeerFound?.device_type || ""),
                 selectedPeerName || "Other device",
               )}
               <div className="progress-track" aria-hidden="true">
@@ -1655,9 +1917,9 @@ export default function App() {
       )}
 
       {!advanced && simpleView === "receive" && (
-        <section className="card plain-card">
+        <section className="card plain-card anim-in">
           <button type="button" className="back-button" onClick={() => setSimpleView("home")}>
-            ‹ Home
+            <EtIcon kind="chevron-left" size={20} /> Home
           </button>
           <h2>Receive files</h2>
           <p className={`ready-pill${serveId ? " ready" : ""}`}>
@@ -1673,7 +1935,7 @@ export default function App() {
           </button>
           <p className="plain-text">
             Files go to:{" "}
-            <strong>{receiveDir.trim() ? receiveDir : "you’ll pick a folder next"}</strong>
+            <strong>{receiveDir.trim() ? receiveDir : "Downloads\\EasyTransfer"}</strong>
           </p>
           <button type="button" className="big-button secondary" onClick={() => void pickReceiveDir()}>
             Choose a different folder
@@ -1681,7 +1943,7 @@ export default function App() {
 
           {receiveProgress && (
             <div className="simple-progress">
-              {renderProgressHead("📱", "Other device", "💻", "This laptop")}
+              {renderProgressHead("phone", "Other device", "laptop", "This laptop")}
               <div className="progress-track" aria-hidden="true">
                 <div className="progress-fill" style={{ width: `${receivePercent.toFixed(1)}%` }} />
               </div>
@@ -1694,6 +1956,82 @@ export default function App() {
               )}
             </div>
           )}
+        </section>
+      )}
+
+      {!advanced && simpleView === "far" && (
+        <section className="card plain-card anim-in">
+          <button type="button" className="back-button" onClick={() => setSimpleView("home")}>
+            <EtIcon kind="chevron-left" size={20} /> Home
+          </button>
+          <h2>Far away? Send over the internet</h2>
+          <p className="plain-text">
+            No typing here. This laptop shows a code. The other device scans it,
+            picks a file, and taps Send. Files still come to the EasyTransfer
+            folder.
+          </p>
+          {!signalingUrl.trim() ? (
+            <>
+              <p className="plain-text">
+                Internet sending needs a one-time setup. Tap below, then come
+                back here — after that it is just codes and buttons.
+              </p>
+              <button type="button" className="big-button" onClick={() => setAdvanced(true)}>
+                Open one-time setup
+              </button>
+            </>
+          ) : directServeId ? (
+            <>
+              <p className={`ready-pill ready`}>● Ready. Waiting for files from far away.</p>
+              {wanQrDataUrl && (
+                <img className="wan-qr-img" src={wanQrDataUrl} alt="Code for the other device to scan" />
+              )}
+              <p className="plain-text">
+                On the other device: open EasyTransfer, tap Send files, then Scan
+                a code, pick a file, and tap Send.
+              </p>
+              <button type="button" className="big-button secondary" onClick={() => void stopDirectReceive()}>
+                Stop waiting
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="big-button"
+                onClick={async () => {
+                  await generateWanPairing();
+                }}
+              >
+                Show a code for the other device
+              </button>
+              {wanQrDataUrl && (
+                <img className="wan-qr-img" src={wanQrDataUrl} alt="Code for the other device to scan" />
+              )}
+              <button
+                type="button"
+                className="big-button secondary"
+                disabled={!wanRoomHex || !wanSecretHex}
+                onClick={() => void startDirectReceive(wanRoomHex, wanSecretHex)}
+              >
+                Be ready to receive from far away
+              </button>
+            </>
+          )}
+          {directReceiveProgress && (
+            <div className="simple-progress">
+              {renderProgressHead("phone", "Other device", "laptop", "This laptop")}
+              <div className="progress-track" aria-hidden="true">
+                <div className="progress-fill" style={{ width: `${directReceivePercent.toFixed(1)}%` }} />
+              </div>
+              <p className="plain-text">{humanProgressText(directReceiveProgress, "Receiving")}</p>
+              {renderProgressDetails(directReceiveProgress)}
+            </div>
+          )}
+          <p className="hint plain-note">
+            Sending from this laptop to a far-away device starts on the phone:
+            the phone scans this laptop’s code when this laptop is receiving.
+          </p>
         </section>
       )}
 
@@ -2306,6 +2644,39 @@ export default function App() {
         </div>
       </section>
         </>
+      )}
+
+      {!advanced && (
+        <nav className="floating-nav" aria-label="Main">
+          <button
+            type="button"
+            className={simpleView === "home" ? "selected" : ""}
+            onClick={() => setSimpleView("home")}
+          >
+            <EtIcon kind="home" size={20} /> Home
+          </button>
+          <button
+            type="button"
+            className={simpleView === "send" ? "selected" : ""}
+            onClick={() => setSimpleView("send")}
+          >
+            <EtIcon kind="send" size={20} /> Send
+          </button>
+          <button
+            type="button"
+            className={simpleView === "receive" ? "selected" : ""}
+            onClick={() => setSimpleView("receive")}
+          >
+            <EtIcon kind="receive" size={20} /> Receive
+          </button>
+          <button
+            type="button"
+            className={simpleView === "far" ? "selected" : ""}
+            onClick={() => setSimpleView("far")}
+          >
+            <EtIcon kind="globe" size={20} /> Far away
+          </button>
+        </nav>
       )}
 
       {currentPrepare && (

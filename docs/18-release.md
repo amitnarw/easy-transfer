@@ -1,9 +1,9 @@
-# 18 — Release artifacts (v0.1.0 + v0.1.1 published 2026-12-13; v0.1.2 sample-kit rebuild same evening)
+# 18 — Release artifacts (v0.1.0–v0.1.2 published 2026-12-13; v0.1.3 premium rebuild same evening)
 
-Fresh builds at the sample-kit Inc-4 commit (2026-12-13 ~21:02;
-GUI bundles + APK rebuilt then with Light/Dark theme kit,
-docs/20; CLI/signaling/.so unchanged since the v0.1.0 builds
-below) (all gitignored `target/` outputs;
+Fresh builds at the premium-pass commit (2026-12-13 ~21:41;
+GUI bundles + APK rebuilt then with press-only flows, line icons
+and motion, docs/20; CLI/signaling/.so unchanged since the v0.1.0
+builds below) (all gitignored `target/` outputs;
 copies also under `%TEMP%\opencode\release-artifacts\` on the build
 PC). **Published 2026-12-13** as GitHub Release `v0.1.0`
 (https://github.com/amitnarw/easy-transfer/releases/tag/v0.1.0) —
@@ -26,13 +26,13 @@ https://github.com/amitnarw/easy-transfer/releases/tag/v0.1.2
 
 | Artifact | Bytes | SHA-256 | Built |
 |---|---|---|---|
-| NSIS `EasyTransfer_0.1.0_x64-setup.exe` | 6,027,379 | `B1C551237194B0BBBEA48F86547D47C88E80CA14A434DF290DF10AE1720E6F63` | 2026-12-13 20:59 |
-| MSI `EasyTransfer_0.1.0_x64_en-US.msi` | 8,945,664 | `CB20FBFD0B1798933D5D590E51FA8EC8FCB04187BA29B5A8185567B01146EF58` | 2026-12-13 20:59 |
-| GUI `easy-transfer-desktop.exe` | 24,828,416 | `ADF6083708310881C7F9D5DBCCA37483A1449F5B0324B436631883D91F3ABCB7` | 2026-12-13 20:59 |
+| NSIS `EasyTransfer_0.1.0_x64-setup.exe` | 6,042,454 | `094BE39C6EBB2A15415051D70094BBEEEF564E54ED50C02EA9E26DD02E974E91` | 2026-12-13 21:41 |
+| MSI `EasyTransfer_0.1.0_x64_en-US.msi` | 8,962,048 | `B8E3BEFC5EBF71A351D59860D5D1AC18559404E2A881D5DA2B69C9BFF0EAB96D` | 2026-12-13 21:41 |
+| GUI `easy-transfer-desktop.exe` | 24,825,856 | `E746FA460687DEA13A44EE169A2FA76DEBB0447F9A4BBC94B62A35C521A8668C` | 2026-12-13 21:41 |
 | CLI `easy-transfer.exe` | 15,733,471 | `86C530066402E9266EAC580488637380CB9CC8C0CCD787AE0FDB1378863E9B87` | 2026-12-13 15:35 |
 | Signaling `easy-transfer-signaling.exe` | 4,986,783 | `394288261e17fe9f2502a30b2721824498d15c85a76b8f15d758c4d72131b376` | 2026-12-13 16:04 |
 | Android `.so` (arm64-v8a) | 17,469,768 | `95370D901949CA88159B6A559712E1BAB0D2D192B09FF1F5469C10375B1C57B6` | 2026-12-13 15:59 |
-| Android APK (debug) `app-debug.apk` | 28,760,881 | `AF731BBEED001BD974BCA8FED33E4E3ED35DFDE2ACBAE2950383E0C27E2F56D6` | 2026-12-13 21:02 |
+| Android APK (debug) `app-debug.apk` | 29,185,293 | `D6924DC5141D2C0BC74585FCF587DBFBBAF48BA23193E2DCB6857BA1EEFE21C2` | 2026-12-13 21:39 |
 
 Paths: GUI/installers under
 `apps/desktop/src-tauri/target/release/` (`bundle/nsis|msi/`),

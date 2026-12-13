@@ -165,6 +165,60 @@ live simple-flow transfer phone→GUI (device card → system picker
 → f-auto.bin 2 MiB): SHA-256 `A8009AAA…45F863` identical both
 sides. Both apps left on System look.
 
+## Premium pass (2026-12-13, user-rated 3/10 → press-only + icons + motion)
+
+User feedback: almost no animation, emoji placeholders instead of
+icons, and simple flows still stopped to type/choose (folder pick,
+manual look-for-devices, anywhere setup buried in Advanced). Fixed
+in one pass on both apps:
+
+- Press-only plumbing: both apps auto-discover and auto-receive on
+  open. Desktop starts receiving into `Downloads\EasyTransfer`
+  (new `default_receive_dir` Tauri command creates it; the folder
+  choice is remembered and restarts receiving when changed); phone
+  starts its serve loop + discovery on launch ("Ready now" without
+  tapping Receive). Recent devices (last 4 picked, remembered per
+  device) show on Home — tap, pick a file, done. Anywhere got a
+  Simple "Far away" screen on both apps: show/scan a code, be
+  ready, pick a file — no typing; a blank signaling setup routes to
+  a one-time Advanced setup button. Every error line carries one
+  big "Try again" button (re-look + get ready).
+- Premium icons: one rounded-stroke line set shared by both apps
+  (desktop `src/Icons.tsx` SVGs; Android `res/drawable/et_*.xml`
+  vectors) — phone, laptop, TV, Wi-Fi, hotspot, shield, check,
+  send, receive, folder, radar, globe, home, chevron. Zero emoji
+  left in simple screens (CDP text check). Line-art device drawing
+  (phone ··· Wi-Fi ··· laptop tiles) on hero + progress headers.
+- Motion: staggered fade/rise entrances (desktop CSS `anim-in`
+  with per-card delays; Android `AnimIn` + screen-level fade),
+  button press scale/ripple, radar pulse while looking, counting
+  % ring (`@property --pct` transition), drawn ✓ on success
+  (desktop SVG stroke animation; Android check icon swap), glass
+  gradient hero + bento widgets on Home, floating pill nav
+  (Home/Send/Receive/Far away) on both. All motion respects
+  reduced-motion (CSS media query; Android animator-scale check).
+- Bugs found by screenshots: desktop secondary buttons were
+  white-on-white in Dark (hard-coded #fff bg) → theme card color;
+  Android "Far away" nav label wrapped/truncated → tighter pill
+  padding + single-line label; laptop glyph redrawn taller on
+  both icon sets.
+
+Verified 2026-12-13: desktop `npm run build` + `tauri build` PASS,
+NSIS installed; CDP smoke (hero/bento/floating nav present, no
+emoji, receive auto-ready into the created default folder, Far
+screen has no banned words, theme flips). Android
+`assembleDebug --offline` PASS, installed over ADB; screenshots
+reviewed Light+Dark on both apps (hero, cards, nav, recents).
+Live press-only transfers both directions with no typing:
+phone→laptop (open app → device card → system picker → 2 MiB
+f-auto.bin into `Downloads\EasyTransfer`, SHA-256
+`A8009AAA…45F863` identical) and laptop→phone (Explorer-arg
+prefill → device card → Send now; phone auto-receive landed
+`two-way.bin` in its EasyTransfer folder, SHA-256 identical).
+Recent-devices entry appeared on phone Home after the first send.
+Test copies cleaned from both Downloads folders; both apps left
+on System look.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
