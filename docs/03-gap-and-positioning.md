@@ -4,6 +4,17 @@
 > plan. LocalSend v2 interop has **not** shipped (own-mode only so far),
 > TV-first is a skeleton (plain-Compose `TvActivity`, no `androidx.tv`),
 > and swarm mode has not started. Details inline.
+>
+> **Status (2026-12-13):** The positioning is unchanged. P3 has since
+> shipped Phases 0–2 and Phase 3 direct (iroh) gates 1–3 PASS (M1+M2
+> mobile direct PASS; Gate 5 PC substitute legs PASS, formal firewall
+> leg manual/open; Wi-Fi longevity PASS — 4 GiB, 361 s, 11.9 MB/s,
+> hash-identical). Mobile testing is CLOSED by user decision
+> (2026-12-13: Gate 4 ≥8/10 and 2 GB-over-mobile waived; Wi-Fi only
+> henceforth; free-only, iroh primary + signaling tunnel fallback,
+> WebRTC preserved/P4-forced). P4 browser+swarm and P5 iOS are still
+> not started; the real-TV/emulator 5 GB gate (P1) and the P0 real-LAN
+> gate remain hardware-blocked/open.
 
 ## Thesis
 

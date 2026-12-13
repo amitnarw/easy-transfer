@@ -63,24 +63,40 @@ See `04-network-paths.md` and root `README.md`.
 
 ## Status
 
-Updated 2026-12-11 — see `README.md` Status section for the living
-checklist (this file is the stable thesis; README tracks execution).
+Updated 2026-12-13 — see `README.md` Status section and
+`12-roadmap.md` for the living checklist (this file is the stable thesis;
+README tracks execution).
 
-- **P0 spike done, gate provisional:** Rust engine + CLI transfer/resume
-  verified on loopback at 10 GB scale (kill → resume → BLAKE3 match).
-  The real-LAN gate (≥85% of `iperf3`, 20 GB, two machines) is still open
-  pending a second computer; phone↔PC transfers over real Wi-Fi have been
-  verified at smaller sizes instead.
-- **P1 largely implemented on a physical Android phone:** UniFFI engine
-  hosting in a foreground service, multicast+mDNS+sweep discovery, QR
-  pairing (CLI/TV display, phone scan), SAF receive folder, share-sheet
-  send, receive-confirmation prompt with trusted devices, progress +
-  cancel, and a TV-landscape activity (phone-as-TV verified; real-TV /
-  emulator 5 GB gate pending hardware).
-- **P2 done (2026-12-11):** MSVC Build Tools installed; Tauri desktop GUI
-  (manual + discovered-peer send, prompted receive with trust, hash,
-  tray/close-to-tray, NSIS/MSI installers) verified phone↔GUI both
-  directions incl. silent install/uninstall.
-- **Next:** P3 WAN. Open gates unchanged:
-  real-LAN P0 gate (needs a second computer), 10 GB phone→CLI run,
-  real-TV validation. See `12-roadmap.md`.
+- **P0 loopback-verified; real-LAN gate still open (hardware-blocked):**
+  Rust engine + CLI transfer/resume verified on loopback at 10 GB scale
+  (kill → resume → BLAKE3 match). The real-LAN gate (second computer,
+  ≥85% of `iperf3`, 20 GB) is still open pending a second computer;
+  phone↔PC transfers over real Wi-Fi have been verified at smaller
+  sizes instead.
+- **P1 phone largely implemented; real-TV gate still open:** UniFFI
+  engine hosting in a foreground service, multicast+mDNS+sweep
+  discovery, QR pairing (CLI/TV display, phone scan), SAF receive
+  folder, share-sheet send, receive-confirmation prompt with trusted
+  devices, progress + cancel, and a TV-landscape activity (phone-as-TV
+  verified; real-TV/emulator 5 GB gate still open — needs a TV image
+  + x86_64 `.so`).
+- **P2 done (2026-12-11); polish left:** MSVC Build Tools installed;
+  Tauri desktop GUI (manual + discovered-peer send, prompted receive
+  with trust, hash, tray/close-to-tray, NSIS/MSI installers) verified
+  phone↔GUI both directions incl. silent install/uninstall. Remaining
+  polish: code signing, Explorer integration, firewall/UAC guidance.
+- **P3 WAN: Phases 0–2 done; Phase 3 direct (iroh) gates 1–3 PASS.**
+  M1+M2 mobile direct PASS; Gate 5 PC substitute legs PASS (formal
+  firewall leg manual/open); 512 MB mobile longevity incomplete (stall
+  guard + bitmap worked; do-not-resume on mobile); Wi-Fi longevity
+  PASS (4 GiB, 361 s, 11.9 MB/s, hash-identical).
+- **User decision (2026-12-13) — mobile testing CLOSED:** 5G/4G
+  accepted as tested properly; Gate 4 ≥8/10 and the 2 GB-over-mobile
+  gate are waived. All future transfer testing is Wi-Fi only.
+  Free-only (no paid services/cards, no Tailscale); iroh primary +
+  signaling tunnel fallback, WebRTC preserved/P4-forced. This
+  supersedes the Cloudflare TURN/STUN WAN wording above as the
+  current path.
+- **Not started:** P4 (browser + swarm) and P5 (iOS). Open hardware
+  gates remain as above (P0 real-LAN; P1 real-TV; 10 GB phone→CLI
+  run). See `12-roadmap.md`.

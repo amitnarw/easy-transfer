@@ -6,7 +6,20 @@ Any size (tested to 120 GB class workloads like LocalSend users report),
 resumable after kill/reboot/Wi-Fi drop, folders without zip limits,
 verifiable integrity, streaming (never whole-file in RAM).
 
-## Implementation status (2026-12-11)
+## Implementation status (2026-12-11; refreshed 2026-12-13)
+
+**Status (2026-12-13):** P3 Phases 0–2 are done and Phase 3 direct
+(iroh, behind the `BoxedStream` seam — see `14-p3-wan-design.md`/
+`15-p3-phase3-spike.md`) gates 1–3 PASS (M1+M2 mobile direct PASS;
+Gate 5 PC substitute legs PASS, formal firewall leg manual/open;
+Wi-Fi longevity PASS — 4 GiB, 361 s, 11.9 MB/s, hash-identical).
+Mobile testing is CLOSED by user decision 2026-12-13 (Gate 4 ≥8/10
+and 2 GB-over-mobile waived; Wi-Fi only henceforth; free-only, no
+Tailscale). P4 browser+swarm and P5 iOS are not started. The wire/
+bitmap corrections below remain as written except where a dated note
+says otherwise — in particular LAN TLS 1.3/mTLS landed 2026-12-12
+(Phase 0), superseding the "plain TCP / no TLS" corrections dated
+2026-12-11 (see Crypto).
 
 Implemented today (own-mode, TLS 1.3 framing since 2026-12-12; plain TCP before): manifest exchange,
 per-file chunk bitmaps over the wire, missing-chunk-only streaming,
@@ -16,7 +29,8 @@ Wi-Fi with cancel→resume), cooperative cancel, progress snapshots,
 receiver prepare-confirmation gate (see `protocol.md` §2.2 notes).
 
 Wire reality (2026-12-11): u64 big-endian length-prefixed JSON over
-plain TCP. No HTTP layer, no TLS. Discovery is multicast
+plain TCP. No HTTP layer, no TLS. (**Status (2026-12-13):** LAN TLS
+landed 2026-12-12 — see the refresh note above and Crypto.) Discovery is multicast
 announce/listen + mDNS (`_easytransfer._tcp`) + UDP subnet sweep
 (probe → unicast announce reply). Wire field names are snake_case
 (`transfer_id`, `chunk_hashes`, …); the camelCase manifest below is
@@ -135,6 +149,14 @@ resume extension. Detect peer capability from `register` response.
 > unauthenticated display/trust strings only, and trusted-device
 > auto-accept trusts that spoofable string. The bullets below remain
 > design targets.
+>
+> **Status (2026-12-13): superseded in part.** LAN TLS 1.3 with
+> Ed25519 device identity/cert pinning landed 2026-12-12 (Phase 0;
+> see `14-p3-wan-design.md`), so "plain TCP / no TLS / no keypair"
+> no longer describes the LAN transport. SPAKE2 PAKE as written
+> below is still a design target, not the shipped WAN pairing
+> mechanism (Phase 1–2 typed pairing + Phase 3 iroh direct; see
+> `14`/`15`).
 
 - **LAN:** TLS 1.3, on-the-fly self-signed cert, fingerprint carried in QR
   (pin out-of-band; TOFU with confirm-prompt on first pairing).
@@ -164,3 +186,7 @@ no fsync per chunk.
 (torrent-style rarest-first). One upload seeds N receivers. Reuses the
 chunk/bitmap layer; no BitTorrent wire protocol (see
 `10-torrent-analysis.md`).
+
+> **Status (2026-12-13):** still design only — P4 (browser + swarm)
+> has not started. The 1→1 chunk/bitmap reuse is proven (incl.
+> Wi-Fi longevity PASS, 4 GiB/361 s); 1→N has not started.

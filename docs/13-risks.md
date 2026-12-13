@@ -5,6 +5,11 @@
    Status (2026-12-11): materializing as placeholder platforms —
    desktop/web/iOS/signaling are stubs while the P0 CLI + P1 Android
    phone/TV slice are real. Risk remains open.
+   **Status (2026-12-13): partially retired.** Desktop GUI (P2) and
+   the signaling server + WAN clients (P3 Phases 0–2) are real, not
+   stubs; web (P4) and iOS (P5) remain not started and TV remains a
+   plain-Compose skeleton (real-TV gate open). Scope risk remains
+   open for the unbuilt platforms.
 2. **Rust learning curve.** Biggest personal risk. Mitigation: P0 is a
    CLI-only spike, 1–2 weeks, no UI — find out fast, cheaply.
    **Retired/mitigated 2026-12-11:** P0 CLI (loopback + Wi-Fi verified)
@@ -16,6 +21,19 @@
    Mitigate: in-app relay budget + configurable/self-hostable TURN endpoints.
    Status (2026-12-11): still valid/open — WAN/TURN (P3) not built yet;
    no relay spend incurred, but the cost exposure is unchanged.
+   **Status (2026-12-13): superseded as written.** P3 Phases 0–2 are
+   done and Phase 3 direct (iroh) gates 1–3 PASS (M1+M2 mobile direct
+   PASS; Gate 5 PC substitute legs PASS, formal firewall leg
+   manual/open; Wi-Fi longevity PASS — 4 GiB, 361 s, 11.9 MB/s,
+   hash-identical). NAT traversal no longer defaults to paid TURN:
+   user decision 2026-12-13 is free-only (no paid services/cards) with
+   iroh primary + signaling tunnel fallback and WebRTC preserved/
+   P4-forced, so the per-GB TURN cost exposure is removed by
+   constraint rather than by a relay budget. Residual risk: sessions
+   that need the tunnel/WebRTC fallback still depend on free-tier/
+   self-hosted endpoints (see risk 9 and `14-p3-wan-design.md`).
+   Mobile testing is CLOSED (Gate 4 ≥8/10 and 2 GB-over-mobile
+   waived; Wi-Fi only henceforth).
 5. **LocalSend ships resume + WebRTC.** PR #2204 already merged. Window =
    TV niche + big-file reliability. Move fast or accept a learning project.
    Status (2026-12-11): still valid/open — the window has not widened;

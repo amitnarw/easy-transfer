@@ -153,7 +153,9 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     (wake lock held for whole send). Decision 2026-12-12: proceed on
     gathered evidence (internet path proven; bulk 2 GB completion
     already proven locally at 39 MB/s); 2 GB-over-mobile completion
-    deferred to Phase 4 VPS relay, non-blocking.
+    deferred to Phase 4 hosting, non-blocking (wording superseded
+    2026-12-13: free-only hosting decision, no paid VPS — see the
+    Phase 3 bullet below).
     Next: P3 Phase 3 — spike synthesized 2026-12-12 (`docs/15`, 3
     agents): spike-first iroh behind the stream trait (inner mTLS for
     the spike, same Ed25519 seed), gated on Android tls-ring build +
@@ -181,18 +183,28 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     in a fresh session (28 MiB in 20.4 s, ~1.4 MB/s). The 200 MB SAF
     copy matched SHA-256 `0a271bb6...`. Step tracing: sender stderr
     with millisecond offsets, receiver steps in logcat tag
-    `EasyTransfer`. Gate 5 PC legs pass (relay-only 18.4 MB/s, tunnel
-    81.0 MB/s, hash-identical; formal firewall UDP-deny leg still open).
+    `EasyTransfer`. Gate 5 PC legs pass (direct IPv6 18.1 MB/s,
+    relay-only 18.4 MB/s, tunnel 81.0 MB/s, all hash-identical;
+    formal firewall UDP-deny leg still open).
     The 512 MB longevity attempt established the direct carrier path
     but stalled at 19% after ~14 min on a degraded mobile path; the
     120 s stall guard and bitmap resume worked as designed, with the
     remaining chunks preserved. The >=5 min longevity leg then passed
-    over Wi-Fi (4 GiB direct, 361 s, 11.9 MB/s, hash-identical).
-    Next: more alternating mobile trials when 5G returns (small
-    payloads; mobile data limited); Phase 4 (free hosting TBD)
-    completes the roadmapped gate.
+    over Wi-Fi (4 GiB direct, 361.23 s, 11.9 MB/s, hash-identical).
+    Mobile testing CLOSED by user decision 2026-12-13: the 512 MB
+    attempt is incomplete (~100 MiB, 25/128 chunks, ~14 min at
+    ~0.12 MB/s on weak 4G, then the carrier path died; stall guard
+    fired cleanly, bitmap preserved in `big512.et-partial`/
+    `big512.et-bitmap` stem sidecars) and its remaining ~412 MB must
+    NOT be resumed on mobile (limited mobile data). Gate 4's literal
+    ≥8/10 count (achieved: 2 completed mobile direct transfers + 1
+    incomplete longevity attempt) and the 2 GB-over-mobile gate are
+    WAIVED; all further transfer testing uses Wi-Fi only. Remaining:
+    Phase 4 free-tier/self-host hosting decision (free-only — no paid
+    services/cards), the manual Gate 5 firewall leg, and JNI-context
+    hardening in progress as a separate implementation (not yet done).
 - [x] P2 - Windows GUI (Tauri)
-- [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
+- [ ] P3 — WAN (signaling + iroh direct primary / signaling-tunnel fallback, SPAKE2 pairing) — Gates 1–3 + Gate 5 PC legs pass, Gate 4 closed by user decision 2026-12-13 (2 mobile completions + 1 incomplete, count waived), Wi-Fi 4 GiB longevity PASS (361.23 s); Phase 4 free hosting + manual Gate 5 firewall leg remaining
 - [ ] P4 — Browser receiver + 1→N swarm mode
 - [ ] P5 — iOS (Compose Multiplatform)
 
@@ -235,6 +247,13 @@ docs/                all research + protocol spec (docs/protocol.md)
 Cloudflare STUN (unlimited) · Cloudflare Realtime TURN (1,000 GB egress/mo
 free) · Cloudflare Worker + Durable Objects signaling (free tier) ·
 GitHub Releases distribution. Details: `docs/04-network-paths.md`.
+
+Status (2026-12-13): the list above is the original research target.
+Current shipped path is iroh direct (free public N0 relays) with the
+signaling tunnel as fallback; Cloudflare TURN is not in the shipped
+path (free-only constraint — reportedly requires a billing card), and
+the reference signaling hosting choice is the pending Phase 4
+free-tier/self-host decision (`docs/14`, `docs/15`).
 
 ## Differentiators vs incumbents
 

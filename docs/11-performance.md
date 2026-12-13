@@ -10,6 +10,20 @@ modern runtime ties; differences appear above 2.5 GbE / small-file storms
 > pre-pass — same-disk loopback, **not** an `iperf3` ratio. ~20 MB/s was
 > observed PC↔phone over Wi-Fi. BLAKE3 is never the bottleneck at these
 > rates; the hash pre-pass, per-chunk persistence, and extra copies are.
+>
+> **Status (2026-12-13):** The P0 real-LAN gate (second computer,
+> ≥85% of `iperf3`, 20 GB) is still OPEN/hardware-blocked — the
+> loopback and Wi-Fi numbers above are not substitutes for it. New
+> data point: Wi-Fi longevity PASS — 4 GiB in 361 s (≈11.9 MB/s),
+> hash-identical (P3 Phase 3, iroh direct gates 1–3 PASS; M1+M2
+> mobile direct PASS; Gate 5 PC substitute legs PASS, formal firewall
+> leg manual/open). Mobile testing is CLOSED by user decision
+> 2026-12-13 (Gate 4 ≥8/10 and 2 GB-over-mobile waived; Wi-Fi only;
+> free-only) — the incomplete 512 MB mobile longevity attempt (stall
+> guard + bitmap worked; do-not-resume on mobile) is not a throughput
+> claim. LAN TLS landed 2026-12-12 (Phase 0), superseding the
+> "no TLS" notes dated 2026-12-11 below; the per-chunk-persist /
+> double-hash / no-zero-copy design notes otherwise stand.
 
 | Bottleneck | Impact | Fix |
 |---|---|---|
@@ -49,6 +63,8 @@ modern runtime ties; differences appear above 2.5 GbE / small-file storms
    > per-chunk persist + extra copies are.
 5. **TLS 1.3 + AES-GCM** hardware-accelerated.
    > Status (2026-12-11): NOT implemented — plain TCP, no TLS at all.
+   > **Status (2026-12-13): superseded** — LAN TLS 1.3 landed
+   > 2026-12-12 (P3 Phase 0; see `06-transfer-protocol.md` Crypto).
 6. **Preallocate** destination; checkpoint bitmap every ~64 MB, not per chunk.
    > **Corrected (2026-12-11):** preallocate via `set_len` IS done, but
    > checkpointing is the opposite of this item: `bitmap.save()` +
@@ -81,3 +97,10 @@ saturate 1 GbE with large headroom.
 > yet; transport is plain TCP, chunks hashed twice on the sender
 > (pre-pass + per-chunk re-read) and per-chunk persisted on the
 > receiver.
+>
+> **Status (2026-12-13): superseded in part** — `rustls`/TLS landed
+> on LAN in Phase 0 (2026-12-12) and iroh direct is the P3 primary
+> (gates 1–3 PASS; Wi-Fi longevity 4 GiB/361 s ≈ 11.9 MB/s,
+> hash-identical). No `sendfile`/zero-copy or QUIC claim is made;
+> the double-hash + per-chunk-persist costs above were not retired
+> by Phase 3.

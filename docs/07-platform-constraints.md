@@ -4,6 +4,19 @@
 > kept intact. Android-phone design is now validated on device (see Android
 > specifics). Android TV is a plain-Compose skeleton; Windows desktop is an
 > unbuilt scaffold; iOS/macOS/Linux/browser rows remain **untested design**.
+>
+> **Status (2026-12-13): supersedes the Windows clause above.** The
+> Windows Tauri GUI shipped (P2 done 2026-12-11; polish left: code
+> signing, Explorer integration, firewall/UAC guidance). P3 Phases
+> 0–2 are done and Phase 3 direct (iroh) gates 1–3 PASS (M1+M2 mobile
+> direct PASS; Gate 5 PC substitute legs PASS, formal firewall leg
+> manual/open; Wi-Fi longevity PASS — 4 GiB, 361 s, 11.9 MB/s,
+> hash-identical); mobile testing is CLOSED by user decision
+> 2026-12-13 (Gate 4 and 2 GB-over-mobile waived; Wi-Fi only;
+> free-only). Android TV remains a plain-Compose skeleton with the
+> real-TV/emulator 5 GB gate open (needs TV image + x86_64 `.so`);
+> iOS/macOS/Linux/browser (P5/P4) remain not started / **untested
+> design**. The P0 real-LAN gate remains open/hardware-blocked.
 
 | Platform | Receive in background? | Discovery | Save huge files | Gotchas to design around |
 |---|---|---|---|---|

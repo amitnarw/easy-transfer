@@ -1,72 +1,85 @@
 # 14 — P3 WAN design (spike synthesis, 2026-12-11)
 
-Status: **Phases 0-2 code implemented 2026-12-12** (Phase 0: transport
-trait, engine identity, LAN mTLS pinning, trust migration; Phase 1:
+Status (2026-12-13): **Phases 0–2 code implemented 2026-12-12; Phase 3
+complete and `iroh` adopted as primary (adoption decision below; full
+evidence/log in `docs/15-p3-phase3-spike.md`).** Phase 0: transport
+trait, engine identity, LAN mTLS pinning, trust migration. Phase 1:
 signaling server, SPAKE2 pairing, AEAD tunnel, CLI WAN — 2 GB
-hash-verified + kill/resume over tunnel; Phase 2: Android/GUI WAN
-shells with room+typed pairing). **Official 5G gate attempted twice, not
-yet passed:** phone on mobile data reached the GUI over the internet
-(register → SPAKE2 → tunnel → mTLS → manifest → trusted auto-accept all
-worked in both attempts), but bulk throughput through the free
-Cloudflare quick tunnel measured ~0.2-0.4 MB/s (byte-rate bound,
-confirmed PC-side; plain HTTP through same tunnel ~1 MB/s). Attempt #1
-(aborted at ~5%) also hit a full PC disk. Tunnel frames were enlarged
-32 KiB → 240 KiB (server frame cap 1 MiB) and the phone `.so` rebuilt
-between attempts. Attempt #2 (rebuilt APK, GUI typed pairing, phone
-auto-accepted at 15:09) collapsed further on the phone leg: 6/512
-chunks in ~5 min, then 2 chunks in the next ~4 min (~0.03 MB/s);
-aborted by stopping the GUI, receiver partial deleted. The phone-doze
-hypothesis was checked and not supported: `TransferService.acquireLocks()`
-runs on every `onStartCommand` and holds PARTIAL_WAKE_LOCK + Wi-Fi lock
-until `onDestroy`; phone-leg root cause remains unproven (quick-tunnel
-throttle + mobile variance suspected). **Decision 2026-12-12 (user,
-option 2):** accept the gathered evidence — internet path proven
-end-to-end, bulk completion already proven over the tunnel locally
-(Phase 1: 2 GB hash-identical + kill/resume at 39 MB/s loopback) — and
-proceed to Phase 3 without completing the 2 GB-over-mobile run; bulk
-completion is deferred to the Phase 4 VPS relay (direct, no
-quick-tunnel throttle) and is non-blocking. Phase 3 spike synthesized
-2026-12-12 (`docs/15-p3-phase3-spike.md`): spike-first iroh (`tls-ring`,
-presets::N0 trials) behind the trait, gated on Android build + PC↔PC +
-phone-mobile ≥10-trial path logging (PC already has global IPv6 —
-phone mobile IPv6 probe is decision-critical); raw quinn = benchmark
-only; WebRTC+TURN preserved fallback and forced for P4 browser. Phase 4
-not started. Spike gates 1-2 passed 2026-12-12 (PC<->PC 512 MB @ 87 MB/s
-hash-identical via direct path after 0.2 s relay start; Android arm64
-tls-ring build clean, aws-lc absent — `docs/15` execution log). Engine integration spike done 2026-12-12 (feature `direct-iroh`, CLI
-`--direct` PC<->PC incl. tunnel fallthrough, 37 core tests). FFI/Android + LAN gate-3 trials done 2026-12-12 (both directions
-hash-identical over direct; receiver-close race found and fixed).
-Next: mobile-data trials (gates 4-5). Synthesized
-from three parallel read-only spike reports (transport/NAT, pairing/crypto,
-signaling/engine) grounded in the current code and `docs/04`, `docs/06`,
-`docs/protocol.md`, `docs/13`. Where the spikes disagreed, the adopted
-decision is stated and the alternative recorded. This doc supersedes the
-WAN parts of `protocol.md` §4 and `06-transfer-protocol.md` Crypto as the
-current plan; those remain the historical design targets.
-
-Phase 3 status (2026-12-13): **M2 mobile-data direct gate PASSED.**
-Phone receiver-first (Wi-Fi off, mobile data), PC sender dialed the
-offered carrier-IPv4 candidate, direct TLS+mTLS came up, and the
-transfer completed 200 MB hash-identical after resuming 43/50 chunks
-from the previous stalled run (28 MiB in 20.4 s, ~1.4 MB/s). Endpoint
-binding uses `presets::Minimal` + `default_relay_mode()` (no
-pkarr/DNS discovery; live addresses travel over the authenticated
-tunnel, public N0 relays retained for NAT traversal). Gate 5 PC legs
-pass with the stall-guard build (direct IPv6 18.1 MB/s, relay-only
+hash-verified + kill/resume over tunnel (39 MB/s loopback). Phase 2:
+Android/GUI WAN shells with room+typed pairing. The official 5G gate
+over the free Cloudflare quick tunnel was attempted twice: register →
+SPAKE2 → tunnel → mTLS → manifest → trusted auto-accept all worked
+both times, but bulk throughput was byte-throttled (~0.2–0.4 MB/s
+PC-side/WSS, plain HTTP ~1 MB/s through the same tunnel; attempt #1
+aborted at ~5%, also hitting a full PC disk; attempt #2 with 240 KiB
+frames collapsed to ~0.03 MB/s on the phone leg — 6/512 chunks in
+~5 min, then 2 in ~4 min; the phone wake lock was held throughout, so
+doze was ruled out). Decision 2026-12-12 (user): accept that
+internet-path evidence — bulk completion already proven over the
+tunnel locally — and proceed to Phase 3 without completing the
+2 GB-over-mobile run. Phase 3 spike/integration (2026-12-12–13;
+synthesis in `docs/15-p3-phase3-spike.md`): Gates 1–2 PASS (PC↔PC
+512 MB @ 87 MB/s hash-identical, direct path selected 0.2 s after relay
+start; Android arm64 `tls-ring` build clean, aws-lc absent); engine
+integration spike done 2026-12-12 (feature `direct-iroh`, CLI
+`--direct` PC↔PC incl. tunnel fallthrough, 37 core tests); Gate 3 LAN
+PASS both directions (2 GiB phone→PC with kill/resume; 512 MiB
+PC→phone). M1 PASS phone→PC 200 MB over mobile data (2026-12-12). M2
+PASS PC→phone 200 MB over mobile data (2026-12-13) after cross-session
+resume 43/50 → 50/50 chunks — the first run stalled on carrier-path
+silence; the sender 120 s stall guard + direct step tracing are now in
+the build. The 512 MB mobile longevity attempt is INCOMPLETE: direct
+carrier-IPv4 path up, ~100 MiB (25/128 chunks) in ~14 min at
+~0.12 MB/s on weak 4G, then the path died; stall guard fired cleanly,
+bitmap preserved (stem sidecars `big512.et-partial`/`big512.et-bitmap`);
+the remaining ~412 MB must NOT be resumed on mobile (user decision
+2026-12-13: limited mobile data). Wi-Fi longevity PASS: PC→phone
+4 GiB `long4.bin` direct LAN, 361.23 s (≥5 min), 11.9 MB/s, 1024
+chunks, SAF SHA-256
+`8479e43911dc45e89f934fe48d01297e16f51d17aa561d4d1c216b1ae0fcddca` =
+source (duration evidence, not a mobile Gate 4 trial). Gate 5 PC legs
+PASS with the stall-guard build (direct IPv6 18.1 MB/s, relay-only
 18.4 MB/s, tunnel fallback 81.0 MB/s, all hash-identical); the formal
-firewall UDP-deny leg remains open (elevated attempts from the agent
-shell never completed UAC). The 512 MB longevity attempt (2026-12-13)
-established the direct carrier path but stalled at 19% after ~14 min
-of slow bursty transfer; the 120 s stall guard exited cleanly and the
-receiver bitmap (25/128 chunks) survived for resume. The >=5 min
-completed-transfer leg then passed over Wi-Fi (4 GiB direct LAN,
-361 s, 11.9 MB/s, hash-identical; mobile data is limited and the
-phone was on weak 4G vs 5G for M1/M2). Remaining: more alternating
-mobile trials toward Gate 4's >=8/10 when 5G returns (small
-payloads), manual firewall leg.
+firewall UDP-deny leg is still OPEN/manual (elevated attempts from
+the agent shell never completed UAC; manual commands in `docs/15`).
+**Gate 4 closed by user decision 2026-12-13: mobile 5G/4G testing is
+CLOSED — tested properly, no more mobile trials, all further transfer
+testing on Wi-Fi only. The literal ≥8/10 count (achieved: 2 completed
+mobile direct transfers + 1 incomplete longevity attempt) and the
+"2 GB over mobile" gate are WAIVED by that decision.** Phase 4 is not
+started: its hosting shape is a pending free-tier/self-host (BYO)
+decision under the free-only constraint below — no paid hosting is
+planned. JNI-context hardening
+(`install_android_jni_context` via the Android-only `jni` crate +
+Application-context global ref) is IN PROGRESS as a separate
+implementation — designed there, not yet done.
 
-P3 gate (unchanged, `12-roadmap.md`): **phone on 5G → laptop on home
-Wi-Fi, 2 GB, end-to-end, works with UDP blocked.**
+**Adoption decision (2026-12-13): iroh PRIMARY behind the
+`BoxedStream`/`ConnMeta` seam** (feature `direct-iroh`; current
+binding `presets::Minimal` + `default_relay_mode()`, no pkarr/DNS
+discovery — the earlier `presets::N0` spike preset is trial shape
+only; public N0 relays are retained for NAT traversal; live
+`EndpointAddr` exchanged inside the authenticated SPAKE2 tunnel;
+1-byte direct/tunnel decision; concurrent `accept()` fix; inner mTLS
+overlay; pubkey-verified peer). Signaling tunnel stays the final
+fallback rung. WebRTC+TURN is the preserved fallback and remains
+P4-forced for the browser receiver, but is weakened by the free-only
+constraint (Cloudflare TURN reportedly needs a billing card), which
+strengthens iroh-primary. Free-only is hard: no paid services or
+cards, no iroh Pro, and the user declined Tailscale. Synthesized from
+three parallel read-only spike reports (transport/NAT, pairing/crypto,
+signaling/engine) grounded in the current code and `docs/04`,
+`docs/06`, `docs/protocol.md`, `docs/13`. Where the spikes disagreed,
+the adopted decision is stated and the alternative recorded. This doc
+supersedes the WAN parts of `protocol.md` §4 and
+`06-transfer-protocol.md` Crypto as the current plan; those remain the
+historical design targets.
+
+P3 gate (original wording, `12-roadmap.md`): **phone on 5G → laptop on
+home Wi-Fi, 2 GB, end-to-end, works with UDP blocked.** As of
+2026-12-13 the ≥8/10 mobile count and the 2 GB-over-mobile parts are
+waived/closed by the user decision above; the UDP-blocked part remains
+open only as the formal Gate 5 firewall leg.
 
 ## Decisions
 

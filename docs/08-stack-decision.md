@@ -51,6 +51,21 @@ Android/iOS/Desktop Stable, Web Beta), `react-native-tvos` 0.86-stable
 > `quinn`/`rustls` in core; `axum` only in the placeholder signaling
 > crate. Android uses Compose BOM 2024.10.01, not CMP 1.13. Tauri 2.13 /
 > CMP 1.13 above were the Dec-2026 current versions at research time.
+>
+> **Status (2026-12-13): superseded in part.** LAN TLS (`rustls`)
+> landed 2026-12-12 (P3 Phase 0) and the signaling server v1
+> (register/presence/rooms) is implemented (Phase 2) — the "no
+> `rustls` in core / placeholder signaling" clauses above describe
+> 2026-12-11, not today. Phase 3 direct (iroh) gates 1–3 PASS
+> (M1+M2 mobile direct PASS; Gate 5 PC substitute legs PASS, formal
+> firewall leg manual/open; Wi-Fi longevity PASS — 4 GiB, 361 s,
+> 11.9 MB/s, hash-identical). Mobile testing is CLOSED by user
+> decision 2026-12-13 (Gate 4 ≥8/10 and 2 GB-over-mobile waived;
+> Wi-Fi only; free-only, no Tailscale; iroh primary + signaling
+> tunnel fallback, WebRTC preserved/P4-forced). P2 GUI is done
+> (polish left: code signing, Explorer integration, firewall/UAC
+> guidance); P4 browser+swarm and P5 iOS are not started; P0 real-LAN
+> and P1 real-TV gates remain open/hardware-blocked.
 
 ## Costs accepted
 
@@ -69,3 +84,10 @@ Android/iOS/Desktop Stable, Web Beta), `react-native-tvos` 0.86-stable
 
 $0/month: Cloudflare TURN (1,000 GB/mo free) + STUN, Worker/DO signaling,
 Pages hosting, local builds, GitHub Releases. See `04-network-paths.md`.
+
+**Status (2026-12-13):** Free-only is now a user-locked constraint
+(no paid services/cards, no Tailscale). Cloudflare TURN above is the
+original research, not the shipped WAN path: iroh is primary with a
+signaling-tunnel fallback, and WebRTC is preserved/P4-forced. A
+paid-TURN fallback would need a billing card, which is why the
+free-only decision strengthens iroh-primary (see `14-p3-wan-design.md`).

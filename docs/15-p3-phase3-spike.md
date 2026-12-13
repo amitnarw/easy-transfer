@@ -1,13 +1,68 @@
 # 15 — P3 Phase 3 direct-transport spike synthesis (2026-12-12)
 
-Status: **spike synthesized; decision = spike-first `iroh`, gated.
-Gates 1-2 passed 2026-12-12 (execution log at end).** Three
-parallel research agents (QUIC/iroh, WebRTC/TURN, codebase integration
-survey) reported 2026-12-12, plus main-agent Phase 0 checks. Each agent
-scored only its assigned option, so the cross-option decision below is the
-main agent's synthesis, not any single report's. Docs/14 D8 is the design
-authority; this doc records the spike outcome and the measurement gates
-that will confirm or overturn the pick.
+Status (updated 2026-12-13): **spike synthesized 2026-12-12; `iroh` is now
+adopted as primary (see adoption decision below). Gates 1–2 PASS
+(2026-12-12); Gate 3 LAN both directions PASS (2 GiB phone→PC with
+kill/resume; 512 MiB PC→phone); Gate 5 PC legs PASS with the stall-guard
+build (direct IPv6 18.1 MB/s, relay-only 18.4 MB/s, tunnel fallback
+81.0 MB/s, all hash-identical) — the formal firewall UDP-deny leg is
+still OPEN/manual (elevated attempts from the agent shell never
+completed UAC; manual commands are in the execution log below). Gate 4
+is CLOSED BY USER DECISION 2026-12-13 (see count table below). Wi-Fi
+longevity PASS: PC→phone 4 GiB `long4.bin` direct LAN, 361.23 s,
+11.9 MB/s, 1024 chunks, SAF SHA-256
+`8479e43911dc45e89f934fe48d01297e16f51d17aa561d4d1c216b1ae0fcddca` =
+source. Mobile 5G/4G testing is CLOSED — no more mobile trials; the
+parked 512 MB mobile partial must NOT be resumed on mobile. JNI-context
+hardening (`install_android_jni_context` via the Android-only `jni`
+crate + Application-context global ref) is IN PROGRESS as a separate
+implementation — designed there, not yet done; do not read this doc as
+claiming it landed.** Three parallel research agents (QUIC/iroh,
+WebRTC/TURN, codebase integration survey) reported 2026-12-12, plus
+main-agent Phase 0 checks. Each agent scored only its assigned option,
+so the cross-option decision below is the main agent's synthesis, not
+any single report's. Docs/14 D8 is the design authority; this doc
+records the spike outcome and the measurement gates that confirmed the
+pick.
+
+## Adoption decision (2026-12-13)
+
+**Adopted: `iroh` PRIMARY behind the `BoxedStream`/`ConnMeta` seam**
+(feature `direct-iroh`; current binding `presets::Minimal` +
+`default_relay_mode()` with free public N0 relays retained for NAT
+traversal — the earlier N0/`pkarr`/DNS spike preset is trial shape
+only, not the product shape; live `EndpointAddr` is exchanged inside
+the authenticated SPAKE2 tunnel instead of public-DNS publication;
+1-byte direct/tunnel decision byte on that tunnel; concurrent
+`accept()` fix so the handshake can start before `connect()` returns;
+inner mTLS overlay over the iroh stream; pubkey-verified peer — iroh's
+authenticated `remote_id()` checked against the signaling-lookup
+pubkey). **Signaling tunnel stays the final fallback rung** of the dial
+ladder (deterministic TCP/WSS path, gate-proven locally). **WebRTC+TURN
+is the preserved fallback and remains P4-forced for the browser
+receiver**, but is weakened by the free-only constraint (below).
+**Free-only is hard:** no paid services, no billing cards, no iroh Pro,
+and the user declined Tailscale — only free public relays (N0) and
+BYO/self-hosted free-tier endpoints. That constraint is what weakens
+the WebRTC+TURN fallback (Cloudflare TURN reportedly needs a billing
+card even for its free tier) and correspondingly strengthens
+iroh-primary. Raw `quinn` remains a ceiling benchmark only.
+
+## Gate 4 count (closed by user decision, 2026-12-13)
+
+Gate 4 as originally written (≥10 mobile trials, direct ≥8/10, plus a
+≥5 min / 2 GB mobile leg) is **waived by user decision 2026-12-13**:
+mobile 5G/4G testing is closed because it was tested properly, and all
+further transfer testing uses Wi-Fi only. Achieved mobile evidence —
+**2 completed mobile direct transfers + 1 incomplete longevity attempt**
+(≠ the literal ≥8/10 count, which is waived, not met):
+
+| # | Trial | Date | Result |
+|---|---|---|---|
+| M1 | Phone→PC, 200 MB over mobile data | 2026-12-12 | PASS — completed mobile direct transfer #1 |
+| M2 | PC→phone, 200 MB over mobile data | 2026-12-13 | PASS after cross-session resume 43/50 → 50/50 chunks (first run stalled on carrier-path silence; sender 120 s stall guard + direct step tracing now in build) — completed mobile direct transfer #2 |
+| — | 512 MB mobile longevity attempt (`big512.bin`) | 2026-12-13 | INCOMPLETE — direct carrier-IPv4 path up, ~100 MiB (25/128 chunks) in ~14 min at ~0.12 MB/s on weak 4G, then the path died; stall guard fired cleanly, bitmap preserved (stem sidecars `big512.et-partial`/`big512.et-bitmap`). Remaining ~412 MB must NOT be resumed on mobile (user decision: limited mobile data) |
+| — | Wi-Fi longevity (`long4.bin`, 4 GiB, PC→phone direct LAN) | 2026-12-13 | PASS — 361.23 s (≥5 min), 11.9 MB/s, 1024 chunks, SAF SHA-256 matches source. Counts as longevity/duration evidence, **not** as a mobile Gate 4 trial |
 
 ## Decision
 
@@ -406,14 +461,19 @@ reported `closed by peer` and its signaling retries also failed from
 13:34:54, pointing at the carrier path dying generally, not just the
 QUIC path. The trigger's 1200 s cap expired and restored Wi-Fi at
 13:37:47. Bitmap sidecars use the file stem (`big512.et-partial` /
-`big512.et-bitmap`, 25/128 set), preserved for a resume rerun.
+`big512.et-bitmap`, 25/128 set), preserved at the time for a resume
+rerun — superseded by the 2026-12-13 user decision below: the
+remaining ~412 MB must NOT be resumed on mobile.
 
 So the >=5 min observation this run: a 16-minute sender session with
 continuous transfer, a path-death stall, clean guard expiry, and
 surviving resume state — but no completed >=5 min transfer yet. Gate
 4 count remains two completed mobile direct transfers (M1 phone->PC
 Dec 12, M2 PC->phone Dec 13 via resume) plus this incomplete
-longevity attempt; >=8/10 is not yet demonstrated.
+longevity attempt. The literal >=8/10 count was subsequently WAIVED
+by user decision 2026-12-13 (mobile testing closed; see the Gate 4
+count table at the top of this doc) — not demonstrated, and no longer
+chased.
 
 ### Longevity over Wi-Fi (2026-12-13): PASS, 361 s direct
 
@@ -432,12 +492,16 @@ equals the source. This satisfies the >=5 min completed-transfer
 duration over a direct path on Wi-Fi; the CGNAT mapping-drop aspect
 was observed on mobile in M2 run #1 and the mobile longevity
 attempt (stall guard + bitmap resume). The 512 MB mobile partial
-(25/128 chunks) remains on the phone; completing it on mobile is
-deferred until 5G returns and should use a smaller payload.
+(25/128 chunks) remains on the phone; per the 2026-12-13 user
+decision it is parked incomplete and must NOT be resumed on mobile
+(limited mobile data; the remaining ~412 MB stays parked unless the
+user explicitly requests otherwise).
 
-Next: more alternating mobile trials toward Gate 4's >=8/10 when 5G
-is available (small payloads; mobile data is limited), the manual
-firewall Gate 5 leg, and the JNI-context hardening TODO (route
-designed: Android-only `jni` crate, locked 0.21.1/0.22.4, explicit
-Application-context global ref from Kotlin; no `JNI_OnLoad`
-conflict since UniFFI uses JNA).
+Next (2026-12-13): mobile Gate 4 is closed by user decision — no more
+mobile trials, all further transfer testing on Wi-Fi. Remaining: the
+manual firewall Gate 5 leg (elevated PowerShell commands above), and
+the JNI-context hardening, IN PROGRESS as a separate implementation
+(route designed: Android-only `jni` crate, locked 0.21.1/0.22.4,
+explicit Application-context global ref from Kotlin; no `JNI_OnLoad`
+conflict since UniFFI uses JNA) — not yet done, so this doc does not
+claim it landed.
