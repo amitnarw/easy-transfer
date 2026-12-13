@@ -188,7 +188,13 @@ document.querySelectorAll('[data-copy]').forEach((btn) => {
 // ----------------------------------------------------------------- signaling
 
 const savedSignaling = storageGet(SIGNALING_KEY);
-if (savedSignaling) els.signalingUrl.value = savedSignaling;
+if (savedSignaling) {
+  els.signalingUrl.value = savedSignaling;
+} else if (import.meta.env?.VITE_SIGNALING_URL) {
+  // Hosted build default (e.g. Vercel env): a public wss:// signaling
+  // endpoint. A saved per-browser value above always wins.
+  els.signalingUrl.value = import.meta.env.VITE_SIGNALING_URL;
+}
 const savedAlias = storageGet(ALIAS_KEY);
 if (savedAlias) els.alias.value = savedAlias;
 els.signalingUrl.addEventListener('change', () => storageSet(SIGNALING_KEY, els.signalingUrl.value.trim()));

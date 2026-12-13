@@ -143,5 +143,9 @@ Sources: `core/transfer-core/src/crypto/pake.rs`, `tunnel.rs`,
      (currently auto-accept), and the 1→N swarm gate.
 
 Deployment note: an HTTPS-hosted page needs `wss://` signaling (the
-axum binary is plain TCP, needs a terminator) — parked with the
-Phase 4 hosting decision; local/LAN `ws://` works for spikes.
+axum binary is plain TCP, needs a terminator). Static hosting is
+config-ready for Vercel (`web/receiver/vercel.json`, root directory
+`web/receiver`, optional `VITE_SIGNALING_URL` env seeding the
+signaling field; user decision 2026-12-13) — dashboard import and a
+public `wss://` signaling endpoint (BYO per `docs/17`, which now has
+a Vercel section) remain user-side; local/LAN `ws://` works for spikes.

@@ -209,6 +209,26 @@ set "PORT=8787"
 "C:\path\to\easy-transfer\server\signaling\target\release\easy-transfer-signaling.exe"
 ```
 
+## Web receiver on Vercel (static page only)
+
+The browser receiver (`web/receiver/`) is a static Vite build — it can
+be hosted on Vercel's free Hobby tier. Signaling **cannot** run on
+Vercel (serverless functions do not hold persistent WebSocket rooms);
+the Rust binary above stays BYO behind Caddy.
+
+1. Vercel dashboard → Import this repo → **Root Directory:
+   `web/receiver`**. `web/receiver/vercel.json` pins the rest:
+   framework `vite`, install `npm ci`, build `npm run build`, output
+   `dist` (`dist/` is gitignored — Vercel builds from source).
+2. Optional env var `VITE_SIGNALING_URL=wss://<your signaling
+   host>/v1/ws` seeds the page's Signaling URL field (a saved
+   per-browser value still wins).
+3. **The page is HTTPS, so it may only open `wss://`** — point it at
+   the Caddy deployment above. A deployed page against `ws://…`
+   (loopback/LAN) will be blocked as mixed content in most browsers;
+   plain `ws://` remains fine when serving the page locally
+   (`npm run dev` / `vite preview` on loopback).
+
 ## Client setup
 
 Clients take the **full WebSocket endpoint, including `/v1/ws`** —
