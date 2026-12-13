@@ -161,6 +161,8 @@ export default function App() {
   const [wanSendTypedPhrase, setWanSendTypedPhrase] = useState<string>("");
   const [wanSendExpectedFp, setWanSendExpectedFp] = useState<string>("");
   const [wanSendId, setWanSendId] = useState<string | null>(null);
+  const [directServeId, setDirectServeId] = useState<string | null>(null);
+  const [directSendId, setDirectSendId] = useState<string | null>(null);
 
   const [prepareQueue, setPrepareQueue] = useState<PrepareRequest[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
@@ -616,6 +618,110 @@ export default function App() {
     }
   };
 
+  const startDirectReceive = async (roomHex: string, secretHex: string) => {
+    if (directServeId !== null) return;
+    clearStatus();
+    const dir = receiveDir.trim();
+    if (!dir) {
+      setStatus("Choose a folder to receive files into (Receive card above).");
+      return;
+    }
+    const url = signalingUrl.trim();
+    if (!url) {
+      setStatus("Enter a signaling URL to receive directly.");
+      return;
+    }
+    if (!roomHex.trim() || !secretHex.trim()) {
+      setStatus("Generate a pairing (room/QR or typed code) first.");
+      return;
+    }
+    try {
+      const id = await invoke<string>("start_direct_receive", {
+        dir,
+        signalingUrl: url,
+        roomIdHex: roomHex.trim(),
+        secretHex: secretHex.trim(),
+        alias,
+      });
+      setDirectServeId(id);
+      appendLog(`Direct receiving started (${id})`);
+    } catch (e) {
+      fail("start_direct_receive failed", e);
+    }
+  };
+
+  const stopDirectReceive = async () => {
+    if (!directServeId) return;
+    clearStatus();
+    try {
+      await invoke<void>("cancel_transfer", { id: directServeId });
+      appendLog(`Direct receiving stopped (${directServeId})`);
+      setDirectServeId(null);
+    } catch (e) {
+      fail("cancel_transfer (direct receive) failed", e);
+    }
+  };
+
+  const startDirectSend = async () => {
+    clearStatus();
+    const url = signalingUrl.trim();
+    if (!url) {
+      setStatus("Enter a signaling URL to send directly.");
+      return;
+    }
+    if (files.length === 0) {
+      setStatus("Add at least one file to send (Send card above).");
+      return;
+    }
+    let roomHex = wanSendRoomHex.trim();
+    let secretHex = wanSendSecretHex.trim();
+    const typedDigits = wanSendTypedDigits.trim();
+    const typedPhrase = wanSendTypedPhrase.trim();
+    try {
+      // Typed fields take precedence when both are non-empty; the
+      // backend normalizes them exactly like the engine.
+      if (typedDigits && typedPhrase) {
+        roomHex = await invoke<string>("wan_typed_room_hex", { digits: typedDigits });
+        secretHex = await invoke<string>("wan_typed_secret_hex", { phrase: typedPhrase });
+      }
+    } catch (e) {
+      fail("typed WAN code lookup failed", e);
+      return;
+    }
+    if (!roomHex || !secretHex) {
+      setStatus(
+        "Enter room + secret hex, or both typed digits and phrase, for the direct send.",
+      );
+      return;
+    }
+    const expected = wanSendExpectedFp.trim();
+    try {
+      const id = await invoke<string>("start_direct_send", {
+        signalingUrl: url,
+        roomIdHex: roomHex,
+        secretHex,
+        files: [...files],
+        alias,
+        expectedFingerprint: expected ? expected : null,
+      });
+      setDirectSendId(id);
+      appendLog(`Direct send started (${id}): ${files.length} file(s)`);
+    } catch (e) {
+      fail("start_direct_send failed", e);
+    }
+  };
+
+  const cancelDirectSend = async () => {
+    if (!directSendId) return;
+    clearStatus();
+    try {
+      await invoke<void>("cancel_transfer", { id: directSendId });
+      appendLog(`Cancel requested for direct send ${directSendId}`);
+    } catch (e) {
+      fail("cancel_transfer (direct send) failed", e);
+    }
+  };
+
   const startDiscovery = async () => {
     if (discoveryId !== null) return;
     clearStatus();
@@ -711,6 +817,11 @@ export default function App() {
   const wanSendProgress = wanSendId ? progressById[wanSendId] : undefined;
   const wanSending = wanSendId !== null && !(wanSendProgress?.done ?? false);
   const wanSendPercent = progressPercent(wanSendProgress);
+  const directReceiveProgress = directServeId ? progressById[directServeId] : undefined;
+  const directReceivePercent = progressPercent(directReceiveProgress);
+  const directSendProgress = directSendId ? progressById[directSendId] : undefined;
+  const directSending = directSendId !== null && !(directSendProgress?.done ?? false);
+  const directSendPercent = progressPercent(directSendProgress);
 
   return (
     <main className="app">
@@ -1121,6 +1232,92 @@ export default function App() {
                   : `, chunks ${wanSendProgress.chunks_done}/${wanSendProgress.chunks_total}`) +
                 `)${wanSendProgress.done ? (wanSendProgress.ok ? " — done" : " — failed") : ""}`
               : "No active WAN send."}
+          </p>
+        </div>
+
+        <div className="wan-subsection">
+          <h3>Direct (P2P)</h3>
+          <p className="hint">
+            Same signaling URL and room/secret as above, but tries a direct
+            peer-to-peer connection first and falls back to the WAN tunnel
+            when direct cannot be established. If a transfer has to go via a
+            relay it can be slow for large files — a direct path is much
+            faster.
+          </p>
+          <p className="discovery-status">
+            {directServeId
+              ? `Direct receive: listening (${directServeId})`
+              : "Direct receive: off"}
+          </p>
+          <div className="row">
+            <button
+              type="button"
+              onClick={() => void startDirectReceive(wanRoomHex, wanSecretHex)}
+              disabled={directServeId !== null || !wanRoomHex || !wanSecretHex}
+            >
+              Start direct receive
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                wanTyped &&
+                void startDirectReceive(wanTyped.room_hex, wanTyped.secret_hex)
+              }
+              disabled={directServeId !== null || !wanTyped}
+            >
+              Start direct receive (typed)
+            </button>
+            <button
+              type="button"
+              onClick={() => void stopDirectReceive()}
+              disabled={directServeId === null}
+            >
+              Stop direct
+            </button>
+          </div>
+          {directReceiveProgress && (
+            <p className="progress-text">
+              Direct receiving: {directReceivePercent.toFixed(1)}% —{" "}
+              {directReceiveProgress.phase} {directReceiveProgress.message}
+              {directReceiveProgress.done
+                ? directReceiveProgress.ok
+                  ? " — done"
+                  : " — failed"
+                : ""}
+            </p>
+          )}
+          <div className="row">
+            <button
+              type="button"
+              onClick={() => void startDirectSend()}
+              disabled={files.length === 0 || !signalingUrl.trim() || directSending}
+            >
+              Send over direct
+            </button>
+            <button
+              type="button"
+              onClick={() => void cancelDirectSend()}
+              disabled={!directSending}
+            >
+              Cancel
+            </button>
+            {directSendId && <span className="muted">Transfer {directSendId}</span>}
+          </div>
+          <div className="progress-track" aria-label="Direct send progress">
+            <div
+              className="progress-fill"
+              style={{ width: `${directSendPercent.toFixed(1)}%` }}
+            />
+          </div>
+          <p className="progress-text">
+            {directSendProgress
+              ? `${directSendPercent.toFixed(1)}% — ${directSendProgress.phase} ${directSendProgress.message} ` +
+                `(files ${directSendProgress.files_done}/${directSendProgress.files_total}` +
+                (directSendProgress.bytes_total > 0
+                  ? `, ${formatBytes(directSendProgress.bytes_done)} / ${formatBytes(directSendProgress.bytes_total)}`
+                  : `, chunks ${directSendProgress.chunks_done}/${directSendProgress.chunks_total}`) +
+                `)${directSendProgress.done ? (directSendProgress.ok ? " — done" : " — failed") : ""}`
+              : "No active direct send."}
           </p>
         </div>
       </section>

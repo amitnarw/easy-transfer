@@ -1081,6 +1081,247 @@ async fn start_wan_send(
     Ok(id)
 }
 
+// ---------- direct (iroh P2P, tunnel fallback) commands ----------
+//
+// Clone of the WAN commands above, but calling the `direct-iroh`
+// entry points (`serve_direct_once` / `send_files_direct`), whose
+// signatures are identical to their WAN counterparts. Direct mode
+// still pairs over the same signaling URL + room/secret; after PAKE
+// the receiver offers its live iroh address over the authenticated
+// tunnel and the transfer falls back to that tunnel when a direct
+// connection cannot be established.
+
+#[tauri::command]
+async fn start_direct_receive(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    dir: String,
+    signaling_url: String,
+    room_id_hex: String,
+    secret_hex: String,
+    alias: String,
+) -> Result<String, String> {
+    if dir.trim().is_empty() {
+        return Err("empty save directory".into());
+    }
+    let signaling_url = signaling_url.trim().to_string();
+    if signaling_url.is_empty() {
+        return Err("empty signaling URL".into());
+    }
+    let room = decode_hex(&room_id_hex, "room")?;
+    let secret = decode_hex(&secret_hex, "secret")?;
+    let alias = {
+        let a = alias.trim().to_string();
+        if a.is_empty() {
+            "desktop".to_string()
+        } else {
+            a
+        }
+    };
+    let identity = identity(&state.shared())?;
+
+    let shared = state.shared();
+    let id = next_id(&shared, "direct-serve");
+    let cancel = new_cancel_token();
+    lock(&shared.transfers).insert(id.clone(), cancel.clone());
+
+    let dir_path = PathBuf::from(dir.trim());
+    let task_app = app;
+    let task_shared = shared;
+    let task_id = id.clone();
+    let task_cancel = cancel;
+    // Receive loop: one gated direct transfer per iteration until
+    // cancelled, retrying 250 ms after any error (mirrors the WAN
+    // serve loop's logging / reporter handling).
+    let _ = tauri::async_runtime::spawn(async move {
+        emit_log(
+            &task_app,
+            format!(
+                "[easy-transfer] Direct listening room {} signaling {} save-dir={}",
+                to_hex(&room),
+                signaling_url,
+                dir_path.display()
+            ),
+        );
+        while !task_cancel.load(Ordering::SeqCst) {
+            let files_total = Arc::new(Mutex::new(0u64));
+            let reporter = Arc::new(Reporter::new(
+                task_app.clone(),
+                task_id.clone(),
+                "receive".to_string(),
+                files_total.clone(),
+            ));
+            let progress = make_progress_callback(reporter.clone());
+            let prepare = make_prepare_callback(
+                task_app.clone(),
+                task_shared.clone(),
+                files_total.clone(),
+            );
+            let result = transfer_core::transfer::serve_direct_once(
+                dir_path.clone(),
+                &signaling_url,
+                &room,
+                &secret,
+                &identity,
+                "desktop",
+                &alias,
+                &task_cancel,
+                &progress,
+                &prepare,
+            )
+            .await;
+            let had_activity = *lock(&files_total) > 0 || reporter.has_snapshot();
+            let cancelled = task_cancel.load(Ordering::SeqCst);
+            match result {
+                Ok(()) => {
+                    reporter.finish(true, "transfer complete".to_string());
+                    emit_log(&task_app, "[easy-transfer] Direct transfer complete");
+                }
+                Err(e) => {
+                    let message = format!("{e:#}");
+                    if cancelled {
+                        if had_activity {
+                            reporter.finish(false, message.clone());
+                            emit_log(
+                                &task_app,
+                                format!("[easy-transfer] Direct transfer interrupted: {message}"),
+                            );
+                        }
+                        break;
+                    }
+                    if had_activity {
+                        reporter.finish(false, message.clone());
+                        emit_log(
+                            &task_app,
+                            format!(
+                                "[easy-transfer] Direct transfer interrupted: {message} (resume by re-running send)"
+                            ),
+                        );
+                    } else {
+                        emit_log(
+                            &task_app,
+                            format!("[easy-transfer] Direct serve-once failed: {message}"),
+                        );
+                    }
+                }
+            }
+            if !cancelled {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        lock(&task_shared.transfers).remove(&task_id);
+        emit_log(&task_app, "[easy-transfer] Direct serve stopped");
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+async fn start_direct_send(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    signaling_url: String,
+    room_id_hex: String,
+    secret_hex: String,
+    files: Vec<String>,
+    alias: String,
+    expected_fingerprint: Option<String>,
+) -> Result<String, String> {
+    if files.is_empty() {
+        return Err("no files to send".into());
+    }
+    if files.iter().any(|f| f.trim().is_empty()) {
+        return Err("empty file path in selection".into());
+    }
+    let signaling_url = signaling_url.trim().to_string();
+    if signaling_url.is_empty() {
+        return Err("empty signaling URL".into());
+    }
+    let room = decode_hex(&room_id_hex, "room")?;
+    let secret = decode_hex(&secret_hex, "secret")?;
+    let alias = {
+        let a = alias.trim().to_string();
+        if a.is_empty() {
+            "desktop".to_string()
+        } else {
+            a
+        }
+    };
+    let expected_fingerprint = expected_fingerprint
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let shared = state.shared();
+    let identity = identity(&shared)?;
+    let id = next_id(&shared, "direct-send");
+    let cancel = new_cancel_token();
+    lock(&shared.transfers).insert(id.clone(), cancel.clone());
+
+    let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    let files_total = Arc::new(Mutex::new(files.len() as u64));
+    let reporter = Arc::new(Reporter::new(
+        app.clone(),
+        id.clone(),
+        "send".to_string(),
+        files_total,
+    ));
+    let progress = make_progress_callback(reporter.clone());
+
+    reporter.emit_started(&format!(
+        "sending {} file(s) over direct (room {})",
+        paths.len(),
+        to_hex(&room)
+    ));
+    emit_log(
+        &app,
+        format!(
+            "[easy-transfer] sending {} file(s) over direct (room {})",
+            paths.len(),
+            to_hex(&room)
+        ),
+    );
+
+    let task_app = app;
+    let task_shared = shared;
+    let task_id = id.clone();
+    let task_cancel = cancel;
+    let _ = tauri::async_runtime::spawn(async move {
+        let result = transfer_core::transfer::send_files_direct(
+            &paths,
+            &signaling_url,
+            &room,
+            &secret,
+            &identity,
+            "desktop",
+            &alias,
+            expected_fingerprint.as_deref(),
+            CHUNK_SIZE,
+            &task_cancel,
+            &progress,
+        )
+        .await;
+        match result {
+            Ok(stats) => {
+                let message = format!(
+                    "sent {} bytes in {} chunks ({} skipped via resume)",
+                    stats.bytes_sent, stats.chunks_sent, stats.chunks_skipped_resume
+                );
+                reporter.finish(true, message.clone());
+                emit_log(&task_app, format!("[easy-transfer] {message}"));
+            }
+            Err(e) => {
+                let message = format!("{e:#}");
+                reporter.finish(false, message.clone());
+                emit_log(
+                    &task_app,
+                    format!("[easy-transfer] Direct send failed: {message}"),
+                );
+            }
+        }
+        lock(&task_shared.transfers).remove(&task_id);
+    });
+    Ok(id)
+}
+
 // ---------- discovery (multicast + mDNS browse/register, subnet sweep) ----------
 
 #[tauri::command]
@@ -1389,7 +1630,9 @@ fn main() {
             wan_typed_room_hex,
             wan_typed_secret_hex,
             start_wan_receive,
-            start_wan_send
+            start_wan_send,
+            start_direct_receive,
+            start_direct_send
         ])
         .run(tauri::generate_context!())
         .expect("error while running EasyTransfer");

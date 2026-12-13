@@ -531,9 +531,31 @@ in 13.82 s with phone SAF SHA-256
 behaviour: the resolver now reads the actual network's DNS via the
 installed context.
 
+### GUI direct-mode wiring (2026-12-13): wired, build-verified
+
+Desktop previously exposed only tunnel WAN (`serve_wan_once` /
+`send_files_wan`), so every GUI WAN transfer relayed all file bytes
+through signaling even though `direct-iroh` entry points existed in
+core. Now wired: `direct-iroh` feature enabled on the desktop
+`transfer-core` dependency; new Tauri commands
+`start_direct_receive` / `start_direct_send` clone the WAN command
+plumbing (prepare gate/trust, progress, cancel registry) onto
+`serve_direct_once` / `send_files_direct` (identical signatures);
+`App.tsx` WAN card gains a Direct (P2P) subsection (room/QR receive,
+typed receive, direct send, stop/cancel) reusing the existing
+signaling/room/secret settings. Verification (2026-12-13):
+`cargo check --offline` (MSVC override) PASS, `npm run build`
+(tsc + vite) PASS, MSVC release build links
+(`easy-transfer-desktop.exe`, 24,514,048 B), `aws-lc-sys` absent.
+On-device GUI smoke (GUI ↔ phone over Wi-Fi) is still pending — the
+wiring is compile/release-verified only. Still absent everywhere:
+a sender-side relay-size warning for tunnel-mode sends (planned in
+Phase 2, never implemented; matters once a free hosted default
+exists — parked with Phase 4).
+
 Next (2026-12-13): mobile Gate 4 is closed by user decision — no more
 mobile trials, all further transfer testing on Wi-Fi. Remaining: the
-manual firewall Gate 5 leg (elevated PowerShell commands above), and
-Phase 4 free hosting, PARKED by user decision 2026-12-13 (decide
-later between BYO/self-host docs and a free-tier hosted default;
-BYO URL support works today).
+manual firewall Gate 5 leg (elevated PowerShell commands above), the
+GUI on-device smoke, and Phase 4 free hosting, PARKED by user
+decision 2026-12-13 (decide later between BYO/self-host docs and a
+free-tier hosted default; BYO URL support works today).

@@ -202,6 +202,10 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     WAIVED; all further transfer testing uses Wi-Fi only. JNI-context
     hardening DONE 2026-12-13 (Android-only `jni` 0.22.4 + Kotlin
     `NativeBridge` global ref; on-device proof + Wi-Fi smoke PASS).
+    GUI direct-mode wiring DONE 2026-12-13 (`start_direct_receive`/
+    `start_direct_send` Tauri commands + Direct (P2P) card,
+    `direct-iroh` enabled for desktop; cargo check + frontend build
+    + MSVC release link verified, on-device GUI smoke pending).
     Remaining: Phase 4 free-tier/self-host hosting decision PARKED
     by user decision 2026-12-13 (decide later; free-only — no paid
     services/cards), and the manual Gate 5 firewall leg.

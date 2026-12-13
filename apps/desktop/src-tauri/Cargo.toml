@@ -18,7 +18,7 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-transfer-core = { path = "../../../core/transfer-core" }
+transfer-core = { path = "../../../core/transfer-core", features = ["direct-iroh"] }
 
 # Standalone crate: keep it out of the root workspace (built with `cargo tauri build`).
 [workspace]
