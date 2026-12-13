@@ -519,3 +519,173 @@ async fn rate_limit_closes_flooding_connection() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn swarm_room_unicast_broadcast_unknown_target_and_survivor() {
+    let (addr, server) = start_server().await;
+    let (mut a, ida) = connect_registered(addr, 31, "Src").await;
+    let (mut b, idb) = connect_registered(addr, 32, "RecvA").await;
+    let (mut c, _idc) = connect_registered(addr, 33, "RecvB").await;
+    let (mut d, _idd) = connect_registered(addr, 34, "Late").await;
+    let room = "swarm-room-1";
+
+    // Create a swarm room.
+    send_json(
+        &mut a,
+        &json!({"v": 1, "type": "create-room", "room_id": room, "swarm": true}),
+    )
+    .await;
+    let r = recv_json(&mut a).await;
+    assert_eq!(r["type"], "room-created");
+    assert_eq!(r["room_id"], room);
+
+    // B joins (third-member behaviour is exercised by C below):
+    // both sides notified.
+    send_json(
+        &mut b,
+        &json!({"v": 1, "type": "join-room", "room_id": room}),
+    )
+    .await;
+    assert_eq!(recv_json(&mut b).await["type"], "room-peer-joined");
+    assert_eq!(recv_json(&mut a).await["type"], "room-peer-joined");
+
+    // C joins as third member; the creator and B are both notified.
+    send_json(
+        &mut c,
+        &json!({"v": 1, "type": "join-room", "room_id": room}),
+    )
+    .await;
+    let rc = recv_json(&mut c).await;
+    assert_eq!(rc["type"], "room-peer-joined");
+    assert_eq!(rc["peer_device_id"], ida.device_id);
+    assert_eq!(recv_json(&mut a).await["type"], "room-peer-joined");
+    let rb = recv_json(&mut b).await;
+    assert_eq!(rb["type"], "room-peer-joined");
+    assert_eq!(rb["peer_device_id"], _idc.device_id);
+
+    // Unicast A -> C only.
+    send_json(
+        &mut a,
+        &json!({"v": 1, "type": "relay", "room_id": room, "to": _idc.device_id, "data": "dW5pY2FzdC10by1j"}),
+    )
+    .await;
+    let r = recv_json(&mut c).await;
+    assert_eq!(r["type"], "relay");
+    assert_eq!(r["from"], ida.device_id);
+    assert_eq!(r["data"], "dW5pY2FzdC10by1j");
+
+    // Broadcast (no `to`) A -> B and C. B's first relay must be this
+    // broadcast, proving B never received the unicast above.
+    send_json(
+        &mut a,
+        &json!({"v": 1, "type": "relay", "room_id": room, "data": "YnJvYWRjYXN0"}),
+    )
+    .await;
+    let r = recv_json(&mut b).await;
+    assert_eq!(r["type"], "relay");
+    assert_eq!(r["from"], ida.device_id);
+    assert_eq!(r["data"], "YnJvYWRjYXN0");
+    let r = recv_json(&mut c).await;
+    assert_eq!(r["data"], "YnJvYWRjYXN0");
+
+    // Unknown target -> no_such_member; connection stays usable.
+    send_json(
+        &mut a,
+        &json!({"v": 1, "type": "relay", "room_id": room, "to": "no-such-device-id", "data": "aGVsbG8="}),
+    )
+    .await;
+    let r = recv_json(&mut a).await;
+    assert_eq!(r["type"], "error");
+    assert_eq!(r["code"], "no_such_member");
+
+    // Self-target is likewise no_such_member (targets are other members).
+    send_json(
+        &mut a,
+        &json!({"v": 1, "type": "relay", "room_id": room, "to": ida.device_id, "data": "aGVsbG8="}),
+    )
+    .await;
+    let r = recv_json(&mut a).await;
+    assert_eq!(r["code"], "no_such_member");
+
+    send_json(&mut a, &json!({"v": 1, "type": "ping"})).await;
+    assert_eq!(recv_json(&mut a).await["type"], "pong");
+
+    // Unicast B -> C.
+    send_json(
+        &mut b,
+        &json!({"v": 1, "type": "relay", "room_id": room, "to": _idc.device_id, "data": "Yi10by1j"}),
+    )
+    .await;
+    let r = recv_json(&mut c).await;
+    assert_eq!(r["from"], idb.device_id);
+    assert_eq!(r["data"], "Yi10by1j");
+
+    // B leaves: swarm room survives, remaining members notified.
+    drop(b);
+    assert_eq!(recv_json(&mut a).await["type"], "room-peer-left");
+    assert_eq!(recv_json(&mut c).await["type"], "room-peer-left");
+
+    // A <-> C relay still works after B left.
+    send_json(
+        &mut a,
+        &json!({"v": 1, "type": "relay", "room_id": room, "to": _idc.device_id, "data": "c3RpbGwtdG9nZXRoZXI="}),
+    )
+    .await;
+    let r = recv_json(&mut c).await;
+    assert_eq!(r["data"], "c3RpbGwtdG9nZXRoZXI=");
+
+    // A late member can still join the surviving swarm room.
+    send_json(
+        &mut d,
+        &json!({"v": 1, "type": "join-room", "room_id": room}),
+    )
+    .await;
+    assert_eq!(recv_json(&mut d).await["type"], "room-peer-joined");
+    assert_eq!(recv_json(&mut a).await["type"], "room-peer-joined");
+    assert_eq!(recv_json(&mut c).await["type"], "room-peer-joined");
+
+    server.abort();
+}
+
+#[tokio::test]
+async fn swarm_room_full_at_eight() {
+    let (addr, server) = start_server().await;
+    let mut streams: Vec<ClientStream> = Vec::new();
+    for seed in 51u8..=59u8 {
+        let (stream, _id) = connect_registered(addr, seed, "Member").await;
+        streams.push(stream);
+    }
+    let room = "swarm-full-room";
+
+    send_json(
+        &mut streams[0],
+        &json!({"v": 1, "type": "create-room", "room_id": room, "swarm": true}),
+    )
+    .await;
+    assert_eq!(recv_json(&mut streams[0]).await["type"], "room-created");
+
+    // Members 2..=8 join successfully (join notifications to earlier
+    // members accumulate unread, which is fine on loopback).
+    for idx in 1..=7usize {
+        send_json(
+            &mut streams[idx],
+            &json!({"v": 1, "type": "join-room", "room_id": room}),
+        )
+        .await;
+        let r = recv_json(&mut streams[idx]).await;
+        assert_eq!(r["type"], "room-peer-joined", "member {idx}: {r}");
+    }
+
+    // Ninth member -> room_full with the swarm capacity in the text.
+    send_json(
+        &mut streams[8],
+        &json!({"v": 1, "type": "join-room", "room_id": room}),
+    )
+    .await;
+    let r = recv_json(&mut streams[8]).await;
+    assert_eq!(r["type"], "error");
+    assert_eq!(r["code"], "room_full");
+    assert_eq!(r["message"], "room already has 8 members");
+
+    server.abort();
+}

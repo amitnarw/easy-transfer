@@ -192,8 +192,16 @@ chunk/bitmap layer; no BitTorrent wire protocol (see
 > exactly once — evens→A, odds→B over loopback TCP — A↔B exchange
 > bitmaps and fetch missing chunks peer-to-peer, per-chunk BLAKE3
 > verify-before-mark including a corrupted-chunk retry drill, both
-> outputs hash-identical). Production integration NOT started:
-> receiver↔receiver transport (signaling relay vs direct), room
-> membership/auth, rarest-first scheduling all undecided; the
-> formal 1→3 gate needs TV hardware. The 1→1 chunk/bitmap reuse is
+> outputs hash-identical). Increment 1 landed same day:
+> signaling multi-peer rooms (`"swarm":true` create-room → up to 8
+> members, relay optional `to` unicast else broadcast-to-others,
+> default 2-member rooms byte-unchanged; 13 server tests) and
+> `experiments/browser-probe/swarm2/` proves split-seed + peer fetch
+> over the REAL signaling relay (source byte sent once, both
+> hash-identical, backward-compat 1:1 browser flow smoke PASS).
+> Production integration NOT finished: Rust sender swarm mode
+> (N PAKE sessions, bitmap-driven seed assignment), receiver↔receiver
+> auth (prototype has none), rarest-first scheduling, relay-egress
+> economics all open; the formal 1→3 gate needs TV hardware. The
+> 1→1 chunk/bitmap reuse is
 > proven (incl. Wi-Fi longevity PASS, 4 GiB/361 s).

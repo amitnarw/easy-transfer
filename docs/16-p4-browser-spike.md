@@ -167,11 +167,13 @@ Sources: `core/transfer-core/src/crypto/pake.rs`, `tunnel.rs`,
      write lands, unlike the Decline button's clean rejection).
    - Remaining P4 work: native-picker smoke by a human (1-min
      click-through, e.g. on the Vercel page) and the 1→N swarm
-     production integration (2-receiver logic spike PASS 2026-12-13
-     in `experiments/browser-probe/swarm/` — source sent each byte
-     once, peers fetched missing chunks from each other, both
-     hash-identical; transport/auth/scheduling undecided, formal
-     1→3 gate needs TV hardware).
+     production integration (spikes PASS 2026-12-13:
+     `experiments/browser-probe/swarm/` logic + `swarm2/` over real
+     signaling multi-peer rooms — server delta landed
+     backward-compat with 13 tests, source sent each byte once,
+     peers fetched missing chunks via relay, both hash-identical;
+     Rust sender swarm mode, receiver auth, rarest-first remain,
+     formal 1→3 gate needs TV hardware).
 
 Deployment note: an HTTPS-hosted page needs `wss://` signaling (the
 axum binary is plain TCP, needs a terminator). Static hosting is

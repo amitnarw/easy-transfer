@@ -1,7 +1,9 @@
 //! P3 signaling server v1 (docs/14, decision D5): axum WebSocket at
-//! `GET /v1/ws`, in-memory presence + 2-member rooms, Ed25519-signed
-//! registration. Relayed `data` is opaque (E2E tunnel ciphertext later);
-//! file bytes / tunnel framing are never interpreted here.
+//! `GET /v1/ws`, in-memory presence + 2-member rooms (or, when
+//! `create-room` carries `"swarm": true`, up-to-8-member swarm rooms),
+//! Ed25519-signed registration. Relayed `data` is opaque (E2E tunnel
+//! ciphertext later); file bytes / tunnel framing are never
+//! interpreted here.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,6 +26,11 @@ use tokio::sync::mpsc;
 
 const MAX_FRAME_BYTES: usize = 1_048_576;
 const ROOM_TTL: Duration = Duration::from_secs(600);
+/// Default (non-swarm) rooms: the original 2-member pairing room.
+const MAX_DEFAULT_ROOM_MEMBERS: usize = 2;
+/// Swarm rooms (`create-room` with `"swarm": true`): up to 8 members
+/// (1 source + up to 7 receivers in the current swarm design).
+const MAX_SWARM_ROOM_MEMBERS: usize = 8;
 const REGISTER_TS_WINDOW_S: i64 = 300;
 const SERVER_VERSION: &str = "1.0";
 const TURN_TTL_S: u64 = 3600;
@@ -66,11 +73,22 @@ struct PresenceRecord {
 struct Room {
     members: Vec<String>,
     expires_at: Instant,
+    /// True only when created with `"swarm": true`. Default rooms keep
+    /// the original 2-member semantics exactly.
+    swarm: bool,
 }
 
 impl Room {
     fn expired(&self) -> bool {
         Instant::now() >= self.expires_at
+    }
+
+    fn max_members(&self) -> usize {
+        if self.swarm {
+            MAX_SWARM_ROOM_MEMBERS
+        } else {
+            MAX_DEFAULT_ROOM_MEMBERS
+        }
     }
 }
 
@@ -499,6 +517,13 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                             );
                             continue;
                         }
+                        // Optional swarm flag: absent/false == default
+                        // 2-member room (unchanged wire behaviour);
+                        // only JSON true opts into the 8-member room.
+                        let swarm = value
+                            .get("swarm")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
                         purge_room_if_expired(&state, &room_id);
                         let created = {
                             let mut rooms = write_lock(&state.inner.rooms);
@@ -510,6 +535,7 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                                     Room {
                                         members: vec![device_id.clone()],
                                         expires_at: Instant::now() + ROOM_TTL,
+                                        swarm,
                                     },
                                 );
                                 true
@@ -546,7 +572,7 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                         enum JoinOutcome {
                             Ok(Vec<String>),
                             NotFound,
-                            Full,
+                            Full(usize),
                             AlreadyMember,
                         }
                         let outcome = {
@@ -556,8 +582,8 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                                 Some(room) => {
                                     if room.members.contains(&device_id) {
                                         JoinOutcome::AlreadyMember
-                                    } else if room.members.len() >= 2 {
-                                        JoinOutcome::Full
+                                    } else if room.members.len() >= room.max_members() {
+                                        JoinOutcome::Full(room.max_members())
                                     } else {
                                         room.members.push(device_id.clone());
                                         JoinOutcome::Ok(room.members.clone())
@@ -590,8 +616,14 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                             JoinOutcome::NotFound => {
                                 send_error(&tx, "room_not_found", "room not found");
                             }
-                            JoinOutcome::Full => {
-                                send_error(&tx, "room_full", "room already has 2 members");
+                            JoinOutcome::Full(max_members) => {
+                                // Default rooms: exact legacy text
+                                // "room already has 2 members".
+                                send_error(
+                                    &tx,
+                                    "room_full",
+                                    &format!("room already has {max_members} members"),
+                                );
                             }
                             JoinOutcome::AlreadyMember => {
                                 send_error(&tx, "already_in_room", "already a member of this room");
@@ -615,36 +647,84 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                             send_error(&tx, "bad_request", "relay requires data");
                             continue;
                         };
+                        // Optional unicast target. Absent/null == legacy
+                        // behaviour (see RelayOutcome::Recipients).
+                        let to_target: Option<String> = match value.get("to") {
+                            None | Some(Value::Null) => None,
+                            Some(v) => match v.as_str() {
+                                Some(s) => Some(s.to_string()),
+                                None => {
+                                    send_error(
+                                        &tx,
+                                        "bad_request",
+                                        "relay to must be a device_id string",
+                                    );
+                                    continue;
+                                }
+                            },
+                        };
                         if current_room.as_deref() != Some(room_id.as_str()) {
                             send_error(&tx, "not_in_room", "sender is not in this room");
                             continue;
                         }
                         purge_room_if_expired(&state, &room_id);
+                        // Recipient choice (documented):
+                        // - `to` present: unicast to that member only.
+                        //   Unknown, non-member, or self target ->
+                        //   `no_such_member` (relay targets another member).
+                        // - `to` absent: broadcast to ALL other members.
+                        //   For a default 2-member room that set is the
+                        //   sole other member, i.e. exactly the legacy
+                        //   "first other member" behaviour; for swarm
+                        //   rooms it is a true broadcast (e.g. meta /
+                        //   bitmap dissemination).
                         enum RelayOutcome {
-                            Peer(String),
+                            Recipients(Vec<String>),
                             NoPeer,
+                            NoSuchMember,
                             NotInRoom,
                         }
                         let outcome = {
                             let rooms = read_lock(&state.inner.rooms);
                             match rooms.get(&room_id) {
                                 Some(room) if room.members.contains(&device_id) => {
-                                    match room.members.iter().find(|m| *m != &device_id) {
-                                        Some(peer) => RelayOutcome::Peer(peer.clone()),
-                                        None => RelayOutcome::NoPeer,
+                                    match &to_target {
+                                        Some(target) => {
+                                            if target != &device_id
+                                                && room.members.contains(target)
+                                            {
+                                                RelayOutcome::Recipients(vec![target.clone()])
+                                            } else {
+                                                RelayOutcome::NoSuchMember
+                                            }
+                                        }
+                                        None => {
+                                            let recipients: Vec<String> = room
+                                                .members
+                                                .iter()
+                                                .filter(|m| *m != &device_id)
+                                                .cloned()
+                                                .collect();
+                                            if recipients.is_empty() {
+                                                RelayOutcome::NoPeer
+                                            } else {
+                                                RelayOutcome::Recipients(recipients)
+                                            }
+                                        }
                                     }
                                 }
                                 _ => RelayOutcome::NotInRoom,
                             }
                         };
                         match outcome {
-                            RelayOutcome::Peer(peer) => {
-                                let peer_tx = {
-                                    let map = read_lock(&state.inner.presence);
-                                    map.get(&peer).and_then(|r| r.online_tx.clone())
-                                };
-                                match peer_tx {
-                                    Some(peer_tx) => {
+                            RelayOutcome::Recipients(recipients) => {
+                                let mut delivered = false;
+                                for peer in &recipients {
+                                    let peer_tx = {
+                                        let map = read_lock(&state.inner.presence);
+                                        map.get(peer).and_then(|r| r.online_tx.clone())
+                                    };
+                                    if let Some(peer_tx) = peer_tx {
                                         send_json(
                                             &peer_tx,
                                             &json!({
@@ -655,14 +735,22 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                                                 "data": data,
                                             }),
                                         );
+                                        delivered = true;
                                     }
-                                    None => {
-                                        send_error(&tx, "peer_not_found", "peer is not connected")
-                                    }
+                                }
+                                if !delivered {
+                                    send_error(&tx, "peer_not_found", "peer is not connected");
                                 }
                             }
                             RelayOutcome::NoPeer => {
                                 send_error(&tx, "peer_not_found", "no peer in room");
+                            }
+                            RelayOutcome::NoSuchMember => {
+                                send_error(
+                                    &tx,
+                                    "no_such_member",
+                                    "relay target is not a member of this room",
+                                );
                             }
                             RelayOutcome::NotInRoom => {
                                 send_error(&tx, "not_in_room", "sender is not in this room");
@@ -693,7 +781,12 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
         "[signaling] conn {conn_id} closing registered={:?}",
         registered.as_ref().map(|r| r.device_id.as_str())
     );
-    // Cleanup: mark offline, destroy room, notify remaining peer.
+    // Cleanup: mark offline, update room, notify remaining members.
+    // Default rooms: legacy behaviour — the room is destroyed when a
+    // member leaves. Swarm rooms: only the departing member is removed
+    // (an empty swarm room is then deleted), so e.g. a source leaving
+    // after seeding does not destroy receivers' ability to exchange
+    // chunks with each other.
     if let Some(info) = &registered {
         {
             let mut map = write_lock(&state.inner.presence);
@@ -707,19 +800,28 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
         if let Some(room_id) = &current_room {
             let others: Vec<String> = {
                 let mut rooms = write_lock(&state.inner.rooms);
-                match rooms.get(room_id) {
-                    Some(room) if room.members.contains(&info.device_id) => {
-                        let others: Vec<String> = room
+                let mut remove_room = false;
+                let mut others = Vec::new();
+                if let Some(room) = rooms.get_mut(room_id) {
+                    if room.members.contains(&info.device_id) {
+                        others = room
                             .members
                             .iter()
                             .filter(|m| *m != &info.device_id)
                             .cloned()
                             .collect();
-                        rooms.remove(room_id);
-                        others
+                        if room.swarm {
+                            room.members.retain(|m| m != &info.device_id);
+                            remove_room = room.members.is_empty();
+                        } else {
+                            remove_room = true;
+                        }
                     }
-                    _ => Vec::new(),
                 }
+                if remove_room {
+                    rooms.remove(room_id);
+                }
+                others
             };
             for other in others {
                 let peer_tx = {
