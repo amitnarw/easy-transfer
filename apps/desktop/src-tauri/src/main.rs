@@ -525,6 +525,29 @@ fn take_pending_files(state: State<'_, AppState>) -> Vec<String> {
     std::mem::take(&mut *lock(&state.shared().pending_files))
 }
 
+/// Open a folder in the OS file manager (the GUI's "Done → Open" button).
+/// Windows-only build today; other platforms get a clear error.
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("no folder chosen".into());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("opening folders is only supported on Windows".into())
+    }
+}
+
 // ---------- single-instance launch forwarding (Windows named pipe) ----------
 //
 // Fixed pipe `\\.\pipe\easytransfer-launch`, newline-separated UTF-8 paths,
@@ -2277,6 +2300,7 @@ fn main() {
             hash_file,
             file_sizes,
             take_pending_files,
+            open_folder,
             start_send,
             cancel_transfer,
             start_serve,

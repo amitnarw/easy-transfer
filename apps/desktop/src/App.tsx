@@ -153,6 +153,81 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+// Plain-words version of a failure for the simple screens. The raw text
+// still goes to the log (Advanced tools) — people never see jargon here.
+function humanFailText(what: string, e: unknown): string {
+  const raw = errText(e).toLowerCase();
+  const byAction: Record<string, string> = {
+    start_send: "Sending didn't start. Try again.",
+    start_serve: "Receiving didn't start. Try again.",
+    start_wan_send: "Sending didn't start. Try again.",
+    start_wan_receive: "Receiving didn't start. Try again.",
+    start_direct_send: "Sending didn't start. Try again.",
+    start_direct_receive: "Receiving didn't start. Try again.",
+    hotspot_start: "Hotspot didn't turn on. Try again, or turn it on in Windows Settings.",
+    hotspot_stop: "Hotspot didn't turn off. Try again.",
+    start_discovery: "Couldn't look for devices. Try again.",
+    stop_discovery: "Couldn't stop looking for devices. Try again.",
+  };
+  for (const [key, text] of Object.entries(byAction)) {
+    if (what.toLowerCase().includes(key)) return text;
+  }
+  if (what.toLowerCase().includes("picker")) {
+    return "That didn't open. Try again.";
+  }
+  if (raw.includes("already in use") || raw.includes("10048")) {
+    return "EasyTransfer is already doing that. You only need to tap once.";
+  }
+  if (raw.includes("timed out") || raw.includes("timeout")) {
+    return "The other device didn't answer in time. Check Wi-Fi on both, then try again.";
+  }
+  if (raw.includes("connection refused") || raw.includes("actively refused")) {
+    return "The other device didn't answer. Make sure EasyTransfer is open there, then try again.";
+  }
+  if (raw.includes("permission") || raw.includes("denied") || raw.includes("access is denied")) {
+    return "EasyTransfer needs permission. Allow it, then try again.";
+  }
+  if (raw.includes("no such file") || raw.includes("not found") || raw.includes("cannot find")) {
+    return "That file can't be found now. Choose it again.";
+  }
+  if (raw.includes("cancel")) {
+    return "Couldn't cancel. Try again.";
+  }
+  return "Something went wrong. Try again. If it keeps happening, the details are in Advanced tools.";
+}
+
+function deviceTypeLabel(deviceType: string): string {
+  const t = deviceType.toLowerCase();
+  if (t.includes("mobile") || t.includes("phone") || t.includes("android")) return "Phone";
+  if (t.includes("tv")) return "TV";
+  if (t.includes("desktop") || t.includes("laptop") || t.includes("windows") || t.includes("pc")) {
+    return "Laptop";
+  }
+  return deviceType || "Device";
+}
+
+function deviceIcon(deviceType: string): string {
+  const t = deviceType.toLowerCase();
+  if (t.includes("mobile") || t.includes("phone") || t.includes("android")) return "📱";
+  if (t.includes("tv")) return "📺";
+  return "💻";
+}
+
+// One plain sentence about a transfer in progress / finished.
+function humanProgressText(p: TransferProgress | undefined, verb: string): string {
+  if (!p) return "";
+  if (p.done) {
+    return p.ok
+      ? "Done. The files arrived."
+      : "Didn't finish. You can tap Send again — it continues where it stopped.";
+  }
+  const pct = Math.round(progressPercent(p));
+  if (p.bytes_total > 0) {
+    return `${verb}… ${pct}% — ${formatBytes(p.bytes_done)} of ${formatBytes(p.bytes_total)}. You can close this and come back.`;
+  }
+  return `${verb}… ${pct}%. You can close this and come back.`;
+}
+
 function peerKey(p: PeerFound): string {
   const fp = typeof p.fingerprint === "string" ? p.fingerprint.trim() : "";
   return fp.length > 0 ? fp : `${p.ip}:${p.port}`;
@@ -228,6 +303,11 @@ export default function App() {
   const [prepareQueue, setPrepareQueue] = useState<PrepareRequest[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [status, setStatus] = useState<string>("");
+
+  // Simple screens (default): home → send / receive, one step at a time.
+  // The full console below stays available under "Advanced tools".
+  const [simpleView, setSimpleView] = useState<"home" | "send" | "receive">("home");
+  const [advanced, setAdvanced] = useState<boolean>(false);
 
   const sendIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -542,9 +622,8 @@ export default function App() {
   }, [wanRoomHex, wanSecretHex, wanPublicKeyB64, fingerprint, alias, signalingUrl]);
 
   const fail = (what: string, e: unknown) => {
-    const msg = `${what}: ${errText(e)}`;
-    setStatus(msg);
-    appendLog(msg);
+    setStatus(humanFailText(what, e));
+    appendLog(`${what}: ${errText(e)}`);
   };
 
   const clearStatus = () => setStatus("");
@@ -600,11 +679,11 @@ export default function App() {
     clearStatus();
     const target = peer.trim();
     if (!target) {
-      setStatus("Enter a peer address (ip:port) to send to.");
+      setStatus("Choose a device first. Tap a name under Nearby devices.");
       return;
     }
     if (files.length === 0) {
-      setStatus("Add at least one file to send.");
+      setStatus("Add at least one file first.");
       return;
     }
     try {
@@ -648,17 +727,7 @@ export default function App() {
     }
   };
 
-  const startServe = async () => {
-    clearStatus();
-    const dir = receiveDir.trim();
-    if (!dir) {
-      setStatus("Choose a folder to receive files into.");
-      return;
-    }
-    if (!Number.isFinite(port) || port <= 0 || port > 65535) {
-      setStatus("Enter a valid port (1–65535).");
-      return;
-    }
+  const startServeInternal = async (dir: string) => {
     try {
       const raw = await invoke<string>("start_serve", {
         dir,
@@ -677,8 +746,60 @@ export default function App() {
       setServeId(id);
       setQrPayload(qr);
       appendLog(`Receiving started${id ? ` (${id})` : ""} on port ${port}`);
+      // Being ready also means looking for devices, so the phone shows up
+      // on its own (the simple Receive screen relies on this).
+      if (discoveryId === null) void startDiscovery();
     } catch (e) {
       fail("start_serve failed", e);
+    }
+  };
+
+  const startServe = async () => {
+    clearStatus();
+    const dir = receiveDir.trim();
+    if (!dir) {
+      setStatus("Choose where received files should go first.");
+      return;
+    }
+    if (!Number.isFinite(port) || port <= 0 || port > 65535) {
+      setStatus("That number doesn't look right. It should be between 1 and 65535.");
+      return;
+    }
+    await startServeInternal(dir);
+  };
+
+  // Simple Receive screen: one big button. Stop if ready; otherwise use
+  // the already-chosen folder, or ask for a folder and then get ready.
+  const toggleReady = async () => {
+    if (serveId) {
+      await stopServe();
+      return;
+    }
+    clearStatus();
+    const known = receiveDir.trim();
+    if (known) {
+      await startServeInternal(known);
+      return;
+    }
+    try {
+      const selected = await open({ directory: true, multiple: false });
+      if (selected === null) return;
+      const dir = Array.isArray(selected) ? selected[0] : selected;
+      if (typeof dir === "string" && dir.trim()) {
+        setReceiveDir(dir);
+        await startServeInternal(dir.trim());
+      }
+    } catch (e) {
+      fail("Folder picker failed", e);
+    }
+  };
+
+  const openReceiveFolder = async () => {
+    clearStatus();
+    try {
+      await invoke<void>("open_folder", { path: receiveDir.trim() });
+    } catch (e) {
+      fail("open folder failed", e);
     }
   };
 
@@ -1149,16 +1270,94 @@ export default function App() {
   const directSending = directSendId !== null && !(directSendProgress?.done ?? false);
   const directSendPercent = progressPercent(directSendProgress);
 
+  // --- Simple-screen helpers (plain words, device cards, one next step) ---
+  const selectedPeerFound = peers.find((p) => `${p.ip}:${p.port}` === peer.trim());
+  const selectedPeerName = selectedPeerFound?.alias?.trim()
+    ? selectedPeerFound.alias
+    : peer.trim()
+      ? "the other device"
+      : "";
+  const filesTotalKnown = totalKnownSize(files, fileSizes);
+
+  const simpleActiveEntry: { verb: string; p: TransferProgress } | null =
+    (sendProgress ? { verb: "Sending", p: sendProgress } : null) ??
+    (wanSendProgress ? { verb: "Sending", p: wanSendProgress } : null) ??
+    (directSendProgress ? { verb: "Sending", p: directSendProgress } : null) ??
+    (receiveProgress ? { verb: "Receiving", p: receiveProgress } : null) ??
+    (wanReceiveProgress ? { verb: "Receiving", p: wanReceiveProgress } : null) ??
+    (directReceiveProgress ? { verb: "Receiving", p: directReceiveProgress } : null);
+
+  const renderDeviceCards = (goToSend: boolean) => (
+    <>
+      {peers.length === 0 ? (
+        <div>
+          <p className="plain-text">
+            {discoveryId
+              ? "No devices found yet. Make sure both are on the same Wi-Fi."
+              : "Tap below. We'll look for devices near you."}
+          </p>
+          <button
+            type="button"
+            className="big-button secondary"
+            disabled={sweeping}
+            onClick={() => {
+              if (discoveryId === null) void startDiscovery();
+              else void sweepNow();
+            }}
+          >
+            {sweeping ? "Looking…" : discoveryId ? "Look again" : "Look for devices"}
+          </button>
+        </div>
+      ) : (
+        <ul className="device-list">
+          {peers.map((found) => {
+            const selected = peer.trim() === `${found.ip}:${found.port}`;
+            return (
+              <li key={peerKey(found)}>
+                <button
+                  type="button"
+                  className={`device-card${selected ? " selected" : ""}`}
+                  onClick={() => {
+                    selectPeer(found);
+                    if (goToSend) setSimpleView("send");
+                  }}
+                >
+                  <span className="device-icon" aria-hidden="true">
+                    {deviceIcon(found.device_type)}
+                  </span>
+                  <span className="device-text">
+                    <strong>{found.alias?.trim() ? found.alias : "Unknown device"}</strong>
+                    <small>
+                      {deviceTypeLabel(found.device_type)} · Ready
+                      {selected ? " · ✓ Selected" : ""}
+                    </small>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
+  );
+
   return (
-    <main className="app">
+    <main className={advanced ? "app advanced-on" : "app"}>
       <header className="header">
         <div>
           <h1>EasyTransfer</h1>
-          <p className="subtitle">Send any file, any size, to any device. Resumable.</p>
+          <p className="subtitle">Send files between your phone and this laptop.</p>
         </div>
-        <p className="version">
-          Engine version: <strong>{version}</strong>
-        </p>
+        <div className="header-side">
+          <button
+            type="button"
+            className="mode-toggle"
+            onClick={() => setAdvanced((v) => !v)}
+          >
+            {advanced ? "Back to simple" : "Advanced tools"}
+          </button>
+          <p className="version">Version {version}</p>
+        </div>
       </header>
 
       {status && (
@@ -1167,6 +1366,204 @@ export default function App() {
         </p>
       )}
 
+      {!advanced && simpleView === "home" && (
+        <>
+          <div className="choice-grid">
+            <button
+              type="button"
+              className="choice-card send"
+              onClick={() => setSimpleView("send")}
+            >
+              <span className="choice-icon" aria-hidden="true">📤</span>
+              <strong>Send files</strong>
+              <small>To a phone or laptop near you</small>
+            </button>
+            <button
+              type="button"
+              className="choice-card receive"
+              onClick={() => setSimpleView("receive")}
+            >
+              <span className="choice-icon" aria-hidden="true">📥</span>
+              <strong>Receive files</strong>
+              <small>{serveId ? "Ready now" : "Get ready, then files come to you"}</small>
+            </button>
+          </div>
+
+          {simpleActiveEntry && (
+            <section className="card plain-card" aria-label="Transfer status">
+              <h2>{simpleActiveEntry.p.done ? "✓ Done" : `${simpleActiveEntry.verb}…`}</h2>
+              <div className="progress-track" aria-hidden="true">
+                <div
+                  className="progress-fill"
+                  style={{ width: `${progressPercent(simpleActiveEntry.p).toFixed(1)}%` }}
+                />
+              </div>
+              <p className="plain-text">
+                {humanProgressText(simpleActiveEntry.p, simpleActiveEntry.verb)}
+              </p>
+            </section>
+          )}
+
+          <section className="card plain-card">
+            <h2>Fastest way: hotspot</h2>
+            <p className="plain-text">
+              Turn on this laptop’s hotspot. The phone joins it directly. No router in between.
+            </p>
+            {hotspotStatus?.state === "on" ? (
+              <>
+                <p className="plain-text">
+                  <strong>Hotspot is on.</strong> On the phone, open EasyTransfer, tap{" "}
+                  <strong>Send files</strong>, then <strong>Scan a code</strong>.
+                </p>
+                {hotspotQrDataUrl && (
+                  <img
+                    className="wan-qr-img"
+                    src={hotspotQrDataUrl}
+                    alt="Hotspot code to scan with the phone"
+                  />
+                )}
+                <button
+                  type="button"
+                  className="big-button secondary"
+                  disabled={hotspotBusy}
+                  onClick={() => void turnHotspotOff()}
+                >
+                  Turn off hotspot
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="big-button"
+                disabled={hotspotBusy || !hotspotStatus}
+                onClick={() => void turnHotspotOn()}
+              >
+                {!hotspotStatus
+                  ? "Hotspot is not available here"
+                  : hotspotBusy
+                    ? "Turning on…"
+                    : "Turn on hotspot"}
+              </button>
+            )}
+          </section>
+        </>
+      )}
+
+      {!advanced && simpleView === "send" && (
+        <section className="card plain-card">
+          <button type="button" className="back-button" onClick={() => setSimpleView("home")}>
+            ‹ Home
+          </button>
+          <h2>Send files</h2>
+
+          <p className="step-label">1. Add files</p>
+          {files.length === 0 ? (
+            <p className="plain-text">No files yet.</p>
+          ) : (
+            <>
+              <ul className="file-list plain-files">
+                {files.map((f) => (
+                  <li key={f}>
+                    <span className="file-name" title={f}>{baseName(f)}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${baseName(f)}`}
+                      onClick={() => removeFile(f)}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <p className="plain-text">
+                {files.length} {files.length === 1 ? "file" : "files"}
+                {filesTotalKnown !== null ? ` · ${formatBytes(filesTotalKnown)}` : ""}
+              </p>
+            </>
+          )}
+          <button type="button" className="big-button secondary" onClick={() => void pickSendFiles()}>
+            Add files
+          </button>
+
+          <p className="step-label">2. Tap the device</p>
+          {renderDeviceCards(false)}
+          <p className="plain-text">
+            {peer.trim()
+              ? `Sending to: ${selectedPeerName}`
+              : "You haven’t picked a device yet."}
+          </p>
+
+          <button
+            type="button"
+            className="big-button"
+            disabled={sending || !peer.trim() || files.length === 0}
+            onClick={() => void startSend()}
+          >
+            {sending ? "Sending…" : "Send now"}
+          </button>
+          {sending && (
+            <button type="button" className="big-button secondary" onClick={() => void cancelSend()}>
+              Stop sending
+            </button>
+          )}
+
+          {sendProgress && (
+            <div className="simple-progress">
+              <div className="progress-track" aria-hidden="true">
+                <div className="progress-fill" style={{ width: `${sendPercent.toFixed(1)}%` }} />
+              </div>
+              <p className="plain-text">{humanProgressText(sendProgress, "Sending")}</p>
+            </div>
+          )}
+          <p className="hint plain-note">
+            If sending stops, tap Send now again. It continues where it stopped.
+          </p>
+        </section>
+      )}
+
+      {!advanced && simpleView === "receive" && (
+        <section className="card plain-card">
+          <button type="button" className="back-button" onClick={() => setSimpleView("home")}>
+            ‹ Home
+          </button>
+          <h2>Receive files</h2>
+          <p className={`ready-pill${serveId ? " ready" : ""}`}>
+            {serveId ? "● Ready. Waiting for files." : "○ Not ready yet"}
+          </p>
+          <p className="plain-text">
+            {serveId
+              ? "On the phone, tap Send files and choose this laptop."
+              : "Tap the big button. Then send from your phone."}
+          </p>
+          <button type="button" className="big-button" onClick={() => void toggleReady()}>
+            {serveId ? "Stop waiting for files" : "Be ready to receive"}
+          </button>
+          <p className="plain-text">
+            Files go to:{" "}
+            <strong>{receiveDir.trim() ? receiveDir : "you’ll pick a folder next"}</strong>
+          </p>
+          <button type="button" className="big-button secondary" onClick={() => void pickReceiveDir()}>
+            Choose a different folder
+          </button>
+
+          {receiveProgress && (
+            <div className="simple-progress">
+              <div className="progress-track" aria-hidden="true">
+                <div className="progress-fill" style={{ width: `${receivePercent.toFixed(1)}%` }} />
+              </div>
+              <p className="plain-text">{humanProgressText(receiveProgress, "Receiving")}</p>
+              {receiveProgress.done && receiveProgress.ok && (
+                <button type="button" className="big-button secondary" onClick={() => void openReceiveFolder()}>
+                  Open the folder
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {advanced && (
+        <>
       <section className="identity card">
         <h2>Identity</h2>
         <div className="row">
@@ -1767,34 +2164,28 @@ export default function App() {
           )}
         </div>
       </section>
+        </>
+      )}
 
       {currentPrepare && (
-        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Incoming transfer">
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Receive files?">
           <div className="modal-card">
-            <h2>Incoming transfer</h2>
-            <p>
-              <strong>{currentPrepare.sender_alias}</strong> wants to send you files.{" "}
-              {currentPrepare.via === "wan" && (
-                <span className="via-badge">via: wan</span>
-              )}
+            <h2>
+              {currentPrepare.sender_alias?.trim() || "Another device"} wants to send you files
+            </h2>
+            <p className="plain-text">
+              {formatBytes(currentPrepare.total_bytes)} in total. They’ll go to the folder you
+              chose.
             </p>
-            <dl className="prepare-meta">
-              <dt>Fingerprint</dt>
-              <dd title={currentPrepare.sender_fingerprint}>
-                {currentPrepare.sender_fingerprint.slice(0, 16)}
-                {currentPrepare.sender_fingerprint.length > 16 ? "…" : ""}
-              </dd>
-              <dt>Peer</dt>
-              <dd>{currentPrepare.peer}</dd>
-              {currentPrepare.via && (
-                <>
-                  <dt>Via</dt>
-                  <dd>{currentPrepare.via === "wan" ? "via: wan" : currentPrepare.via}</dd>
-                </>
-              )}
-              <dt>Total</dt>
-              <dd>{formatBytes(currentPrepare.total_bytes)}</dd>
-            </dl>
+            <details className="prepare-details">
+              <summary>Details</summary>
+              <p className="hint">
+                Device code: {currentPrepare.sender_fingerprint}
+                <br />
+                From: {currentPrepare.peer}
+                {currentPrepare.via ? <><br />How it connects: {currentPrepare.via}</> : null}
+              </p>
+            </details>
 
             <ul className="file-list prepare-files">
               {(currentPrepare.files ?? []).map((f, i) => (
@@ -1806,25 +2197,25 @@ export default function App() {
             </ul>
 
             <p className="hint">
-              This request will time out after 120 seconds if ignored.
+              If nobody taps, this goes away in 2 minutes.
               {prepareQueue.length > 1
-                ? ` ${prepareQueue.length - 1} more request(s) queued.`
+                ? ` ${prepareQueue.length - 1} more ${prepareQueue.length - 1 === 1 ? "request is" : "requests are"} waiting.`
                 : ""}
             </p>
 
             <div className="row modal-actions">
-              <button type="button" onClick={() => void respondPrepare(true, false)}>
-                Accept
+              <button type="button" className="big-button" onClick={() => void respondPrepare(true, false)}>
+                Yes, receive
               </button>
-              <button type="button" onClick={() => void respondPrepare(true, true)}>
-                Trust + accept
+              <button type="button" className="big-button secondary" onClick={() => void respondPrepare(true, true)}>
+                Always receive from this device
               </button>
               <button
                 type="button"
-                className="danger"
+                className="big-button danger"
                 onClick={() => void respondPrepare(false, false)}
               >
-                Reject
+                No
               </button>
             </div>
           </div>
