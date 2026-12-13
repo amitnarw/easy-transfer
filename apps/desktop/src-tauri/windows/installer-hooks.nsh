@@ -11,9 +11,11 @@
 ; SharedState.pending_files before the webview starts, and the frontend
 ; drains it once via take_pending_files into the Send card selection
 ; (with sizes), logging "Received from Explorer: N file(s) queued".
-; Multi-select in Explorer passes only the first file as %1. Relaunching
-; with a file while an instance is already running starts a separate
-; process (no single-instance forwarding) — future work.
+; Multi-select in Explorer passes only the first file as %1. If an
+; instance is already running, the new launch instead detects it via
+; the \\.\pipe\easytransfer-launch named pipe, forwards its file
+; args to the running instance (queued in its Send card), and exits
+; without opening a second window.
 
 !macro NSIS_HOOK_POSTINSTALL
   WriteRegStr HKCU "Software\Classes\*\shell\EasyTransfer" "" "Send with EasyTransfer"

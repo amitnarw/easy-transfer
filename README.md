@@ -209,7 +209,7 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     identical). Also landed: sender-side relay-size warning
     (>100 MiB tunnel sends) and Explorer "Send with EasyTransfer"
     verb (registry + argv→prefill wired and CDP-verified;
-    relaunch-while-running forwarding is future work).
+    single-instance named-pipe forwarding wired and CDP-verified).
     Remaining: Phase 4 free-tier/self-host hosting decision PARKED
     by user decision 2026-12-13 (decide later; free-only — no paid
     services/cards), and the manual Gate 5 firewall leg.

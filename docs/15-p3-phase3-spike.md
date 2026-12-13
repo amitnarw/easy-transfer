@@ -579,9 +579,17 @@ double-mount cannot lose the single-use result), dedupes into the
 send selection, populates sizes via `file_sizes`, and logs
 "Received from Explorer: N file(s) queued". CDP-verified on the
 embedded build launched with a file argument (queued + log line on
-first poll). Remaining limitation: relaunching with a file while an
-instance runs starts a separate process (no single-instance
-forwarding); Explorer multi-select passes only the first file.
+first poll). Single-instance forwarding then landed the same day:
+a second launch detects the running instance via the
+`\\.\pipe\easytransfer-launch` named pipe (raw kernel32 FFI, no new
+dependencies; first-instance creation uses PIPE_UNLIMITED_INSTANCES
+so a second creator deterministically gets ERROR_ACCESS_DENIED),
+forwards its file args, and exits 0 without a window; the running
+instance queues them through the same pending-files path (+ a
+"pending-files" event for the live window). CDP-verified: second
+launch exited 0 and the first window queued the forwarded file
+with the Explorer log line. Remaining limitation: Explorer
+multi-select passes only the first file as %1.
 Firewall/UAC guidance also landed as static Receive-card help text
 (allow on Private networks if a device cannot connect; empty
 signaling URL = LAN-only; pairing/trust required). Code signing:

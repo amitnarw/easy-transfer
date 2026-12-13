@@ -153,6 +153,15 @@ function takePendingFilesOnce(): Promise<string[]> {
   return pendingFilesPromise;
 }
 
+// Same module-scope caching for the post-listener drain (see the
+// `pending-files` listener registration): a discarded StrictMode mount
+// must not consume the single-use backend drain before the live mount.
+let latePendingFilesPromise: Promise<string[]> | null = null;
+function takeLatePendingFilesOnce(): Promise<string[]> {
+  latePendingFilesPromise ??= invoke<string[]>("take_pending_files");
+  return latePendingFilesPromise;
+}
+
 export default function App() {
   const [version, setVersion] = useState<string>("…");
   const [alias, setAlias] = useState<string>(loadInitialAlias);
@@ -224,6 +233,55 @@ export default function App() {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
 
+    // Shared append path for launch args: the mount-time
+    // `take_pending_files` drain and the `pending-files` event (launches
+    // forwarded to this already-running instance over the named pipe).
+    // Dedupes by path against the current selection, logs one line, and
+    // best-effort populates per-file sizes (WAN relay-size warning).
+    const appendPendingPaths = async (rawPaths: unknown): Promise<void> => {
+      if (disposed) return;
+      const received = (Array.isArray(rawPaths) ? rawPaths : []).filter(
+        (p): p is string => typeof p === "string" && p.length > 0,
+      );
+      if (received.length === 0) return;
+      const seen = new Set(filesRef.current);
+      const added = received.filter((p) => {
+        if (seen.has(p)) return false;
+        seen.add(p);
+        return true;
+      });
+      if (added.length === 0) return;
+      // Mirror synchronously so back-to-back calls (mount drain + a
+      // forwarded event carrying the same paths) dedupe even before the
+      // `files` effect re-syncs `filesRef` from state.
+      filesRef.current = [...filesRef.current, ...added];
+      setFiles((prev) => {
+        const existing = new Set(prev);
+        const fresh = added.filter((p) => !existing.has(p));
+        return fresh.length > 0 ? [...prev, ...fresh] : prev;
+      });
+      appendLogRef.current(
+        `Received from Explorer: ${added.length} file(s) queued`,
+      );
+      // Same best-effort size population as pickSendFiles (WAN warning).
+      try {
+        const sizes = await invoke<Array<number | null>>("file_sizes", {
+          paths: added,
+        });
+        if (disposed) return;
+        setFileSizes((prev) => {
+          const next = { ...prev };
+          added.forEach((p, i) => {
+            const s = sizes[i];
+            next[p] = typeof s === "number" && Number.isFinite(s) && s >= 0 ? s : null;
+          });
+          return next;
+        });
+      } catch {
+        // Sizes unavailable; leave entries unknown (warning skipped).
+      }
+    };
+
     invoke<string>("engine_version")
       .then((v) => {
         if (!disposed) setVersion(v);
@@ -259,44 +317,8 @@ export default function App() {
     // pre-queued into the send list. The backend drains them, so this runs
     // effectively once; empty on a normal launch. Failures are log-only.
     takePendingFilesOnce()
-      .then(async (paths) => {
-        if (disposed) return;
-        const received = (Array.isArray(paths) ? paths : []).filter(
-          (p): p is string => typeof p === "string" && p.length > 0,
-        );
-        if (received.length === 0) return;
-        const seen = new Set(filesRef.current);
-        const added = received.filter((p) => {
-          if (seen.has(p)) return false;
-          seen.add(p);
-          return true;
-        });
-        if (added.length === 0) return;
-        setFiles((prev) => {
-          const existing = new Set(prev);
-          const fresh = added.filter((p) => !existing.has(p));
-          return fresh.length > 0 ? [...prev, ...fresh] : prev;
-        });
-        appendLogRef.current(
-          `Received from Explorer: ${added.length} file(s) queued`,
-        );
-        // Same best-effort size population as pickSendFiles (WAN warning).
-        try {
-          const sizes = await invoke<Array<number | null>>("file_sizes", {
-            paths: added,
-          });
-          if (disposed) return;
-          setFileSizes((prev) => {
-            const next = { ...prev };
-            added.forEach((p, i) => {
-              const s = sizes[i];
-              next[p] = typeof s === "number" && Number.isFinite(s) && s >= 0 ? s : null;
-            });
-            return next;
-          });
-        } catch {
-          // Sizes unavailable; leave entries unknown (warning skipped).
-        }
+      .then((paths) => {
+        if (!disposed) void appendPendingPaths(paths);
       })
       .catch((e: unknown) => {
         if (!disposed) {
@@ -377,6 +399,38 @@ export default function App() {
         else unlisteners.push(un4);
       } catch (e) {
         if (!disposed) appendLogRef.current(`listen peer-found failed: ${errText(e)}`);
+      }
+
+      // Files forwarded by a second launch to this already-running
+      // instance (Windows named pipe): the backend pushes them to
+      // `pending_files` and emits them here for immediate append, using
+      // the same dedupe/log/size path as the mount-time drain.
+      try {
+        const un5 = await listen<string[]>("pending-files", (event) => {
+          if (disposed) return;
+          void appendPendingPaths(event.payload);
+        });
+        if (disposed) un5();
+        else unlisteners.push(un5);
+      } catch (e) {
+        if (!disposed) appendLogRef.current(`listen pending-files failed: ${errText(e)}`);
+      }
+
+      // Close the registration race: paths the backend pushed to
+      // `pending_files` (and emitted) between the mount drain above and
+      // this listener going live would otherwise be missed. Drain once
+      // now that the listener is registered; the backend pushes before
+      // emitting and `appendPendingPaths` dedupes by path, so overlap
+      // with an event-delivered copy is harmless.
+      try {
+        const latePaths = await takeLatePendingFilesOnce();
+        if (!disposed) void appendPendingPaths(latePaths);
+      } catch (e) {
+        if (!disposed) {
+          appendLogRef.current(
+            `pending-files drain failed (continuing): ${errText(e)}`,
+          );
+        }
       }
     };
 

@@ -507,9 +507,9 @@ async fn file_sizes(paths: Vec<String>) -> Result<Vec<Option<u64>>, String> {
 /// Existing files named on the startup command line (the Explorer
 /// "Send with EasyTransfer" verb passes the target as argv %1).
 /// Non-file args (flags, nonexistent paths, directories) are dropped.
-/// No single-instance forwarding: relaunching with a file while an
-/// instance is already running starts a separate process and does not
-/// reach the running one (out of scope).
+/// On Windows a relaunch while an instance is already running forwards
+/// these paths to that instance over a named pipe and exits (see the
+/// single-instance launch forwarding below).
 fn startup_file_args() -> Vec<String> {
     std::env::args()
         .skip(1)
@@ -523,6 +523,313 @@ fn startup_file_args() -> Vec<String> {
 #[tauri::command]
 fn take_pending_files(state: State<'_, AppState>) -> Vec<String> {
     std::mem::take(&mut *lock(&state.shared().pending_files))
+}
+
+// ---------- single-instance launch forwarding (Windows named pipe) ----------
+//
+// Fixed pipe `\\.\pipe\easytransfer-launch`, newline-separated UTF-8 paths,
+// one connection per launch, then close. The first instance creates the
+// pipe with FILE_FLAG_FIRST_PIPE_INSTANCE: a second creator then fails
+// deterministically with ERROR_ACCESS_DENIED and acts as a client instead
+// of opening a second window. (Max instances must exceed 1 for that:
+// verified empirically, with a limit of 1 the instance-busy check wins
+// and the second creator gets ERROR_PIPE_BUSY instead — that code is
+// also accepted below as an already-running signal, defensively.)
+// The first instance serves the pipe on a
+// dedicated thread: blocking ConnectNamedPipe + read-to-EOF per connection,
+// received existing-file paths are appended to `pending_files` (the same
+// queue the mount-time drain reads) and emitted as `pending-files` for the
+// already-mounted frontend. Any failure is logged and merely falls back to
+// a normal launch (today's second-window behaviour); it must never block
+// or crash startup. Raw kernel32 FFI is used, so no new dependency (`std`
+// has no named-pipe API and the `windows` crate at 0.62.2 is only a
+// transitive dep in Cargo.lock).
+#[cfg(windows)]
+mod launch_pipe {
+    use super::*;
+    use std::ffi::c_void;
+
+    const PIPE_NAME: &str = r"\\.\pipe\easytransfer-launch";
+
+    const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+    const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
+    const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
+    const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
+    const PIPE_WAIT: u32 = 0x0000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    const PIPE_UNLIMITED_INSTANCES: u32 = 255;
+    const ERROR_FILE_NOT_FOUND: u32 = 2;
+    const ERROR_ACCESS_DENIED: u32 = 5;
+    const ERROR_PIPE_CONNECTED: u32 = 535;
+    const ERROR_PIPE_BUSY: u32 = 231;
+    const MAX_LAUNCH_PAYLOAD: usize = 1024 * 1024;
+
+    type Handle = *mut c_void;
+    const INVALID_HANDLE_VALUE: Handle = -1_isize as *mut c_void;
+
+    #[allow(non_snake_case)]
+    extern "system" {
+        fn CreateNamedPipeW(
+            lp_name: *const u16,
+            dw_open_mode: u32,
+            dw_pipe_mode: u32,
+            n_max_instances: u32,
+            n_out_buffer_size: u32,
+            n_in_buffer_size: u32,
+            n_default_time_out: u32,
+            lp_security_attributes: *mut c_void,
+        ) -> Handle;
+        fn ConnectNamedPipe(pipe: Handle, lp_overlapped: *mut c_void) -> i32;
+        fn DisconnectNamedPipe(pipe: Handle) -> i32;
+        fn ReadFile(
+            handle: Handle,
+            buffer: *mut u8,
+            number_of_bytes_to_read: u32,
+            number_of_bytes_read: *mut u32,
+            lp_overlapped: *mut c_void,
+        ) -> i32;
+        fn WriteFile(
+            handle: Handle,
+            buffer: *const u8,
+            number_of_bytes_to_write: u32,
+            number_of_bytes_written: *mut u32,
+            lp_overlapped: *mut c_void,
+        ) -> i32;
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *mut c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: Handle,
+        ) -> Handle;
+        fn WaitNamedPipeW(lp_named_pipe_name: *const u16, n_time_out: u32) -> i32;
+        fn FlushFileBuffers(handle: Handle) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+        fn GetLastError() -> u32;
+    }
+
+    fn pipe_name_w() -> Vec<u16> {
+        PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Write `files` (one path per line) to the running instance. Bounded
+    /// retries (~5 s worst case, normally instant); false on any failure.
+    fn forward_to_running_instance(name_w: &[u16], files: &[String]) -> bool {
+        let mut payload = Vec::new();
+        for f in files {
+            payload.extend_from_slice(f.as_bytes());
+            payload.push(b'\n');
+        }
+        for _attempt in 0..5 {
+            // Wait until a pipe instance is available (the server thread
+            // may be finishing a previous connection), then open it.
+            if unsafe { WaitNamedPipeW(name_w.as_ptr(), 1000) } == 0 {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            let handle = unsafe {
+                CreateFileW(
+                    name_w.as_ptr(),
+                    GENERIC_WRITE,
+                    0,
+                    std::ptr::null_mut(),
+                    OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL,
+                    std::ptr::null_mut(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+                let err = unsafe { GetLastError() };
+                if err == ERROR_PIPE_BUSY || err == ERROR_FILE_NOT_FOUND {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                eprintln!("[easy-transfer] launch pipe open failed ({err})");
+                return false;
+            }
+            let mut ok = true;
+            let mut offset = 0usize;
+            while offset < payload.len() {
+                let mut written: u32 = 0;
+                let chunk = &payload[offset..];
+                let write_ok = unsafe {
+                    WriteFile(
+                        handle,
+                        chunk.as_ptr(),
+                        chunk.len().min(u32::MAX as usize) as u32,
+                        &mut written,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if write_ok == 0 || written == 0 {
+                    let err = unsafe { GetLastError() };
+                    eprintln!("[easy-transfer] launch pipe write failed ({err})");
+                    ok = false;
+                    break;
+                }
+                offset += written as usize;
+            }
+            if ok {
+                // Best effort: the bytes are already handed to the pipe.
+                let _ = unsafe { FlushFileBuffers(handle) };
+            }
+            unsafe {
+                CloseHandle(handle);
+            }
+            return ok;
+        }
+        eprintln!("[easy-transfer] launch pipe not available after retries");
+        false
+    }
+
+    /// Try to become the first instance. On success returns the server
+    /// pipe handle (as `usize` for transport across the cfg boundary).
+    /// If another instance is already running, forwards `files` to it and
+    /// exits the process on success; on any other failure returns `None`
+    /// so startup continues as a normal (second-window) launch.
+    pub fn first_instance(files: &[String]) -> Option<usize> {
+        let name_w = pipe_name_w();
+        let handle = unsafe {
+            CreateNamedPipeW(
+                name_w.as_ptr(),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                // >1 so a second creator deterministically fails with
+                // ERROR_ACCESS_DENIED (FILE_FLAG_FIRST_PIPE_INSTANCE)
+                // rather than ERROR_PIPE_BUSY from the instance limit;
+                // the server thread only ever creates this one instance.
+                PIPE_UNLIMITED_INSTANCES,
+                64 * 1024,
+                64 * 1024,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle != INVALID_HANDLE_VALUE && !handle.is_null() {
+            return Some(handle as usize);
+        }
+        let err = unsafe { GetLastError() };
+        if err != ERROR_ACCESS_DENIED && err != ERROR_PIPE_BUSY {
+            eprintln!(
+                "[easy-transfer] launch pipe create failed ({err}); \
+                 continuing without single-instance forwarding"
+            );
+            return None;
+        }
+        // ERROR_ACCESS_DENIED under FILE_FLAG_FIRST_PIPE_INSTANCE means a
+        // live instance already owns the pipe: act as a client, then exit.
+        // (ERROR_PIPE_BUSY is accepted too: should the instance-limit
+        // check ever win on some Windows version, a busy pipe still means
+        // a live owner; if forwarding then fails we fall back below.)
+        eprintln!(
+            "[easy-transfer] another instance is already running; \
+             forwarding {} file(s) to it and exiting",
+            files.len()
+        );
+        if forward_to_running_instance(&name_w, files) {
+            std::process::exit(0);
+        }
+        eprintln!("[easy-transfer] launch forwarding failed; continuing with normal launch");
+        None
+    }
+
+    /// Dedicated server thread: reuse the single pipe instance across
+    /// connections (blocking ConnectNamedPipe, read to EOF, disconnect).
+    /// Received existing-file paths go to `pending_files` first (so a
+    /// not-yet-mounted frontend still drains them on mount), then are
+    /// emitted as `pending-files` if the app handle is already available.
+    pub fn spawn_server(
+        handle: usize,
+        shared: Arc<SharedState>,
+        app_slot: Arc<Mutex<Option<tauri::AppHandle>>>,
+    ) {
+        std::thread::spawn(move || {
+            // SAFETY: `handle` is the CreateNamedPipeW handle created in
+            // `first_instance` on this same call path; it is only used
+            // here, on this one thread, until closed at the end.
+            unsafe {
+                let pipe = handle as Handle;
+                loop {
+                    if ConnectNamedPipe(pipe, std::ptr::null_mut()) == 0 {
+                        let err = GetLastError();
+                        if err != ERROR_PIPE_CONNECTED {
+                            eprintln!("[easy-transfer] launch pipe ConnectNamedPipe failed ({err})");
+                            break;
+                        }
+                        // ERROR_PIPE_CONNECTED: client already connected.
+                    }
+                    let mut data: Vec<u8> = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        let mut read: u32 = 0;
+                        if ReadFile(
+                            pipe,
+                            buf.as_mut_ptr(),
+                            buf.len() as u32,
+                            &mut read,
+                            std::ptr::null_mut(),
+                        ) == 0
+                            || read == 0
+                        {
+                            break; // EOF / broken pipe: client closed.
+                        }
+                        data.extend_from_slice(&buf[..read as usize]);
+                        if data.len() > MAX_LAUNCH_PAYLOAD {
+                            eprintln!("[easy-transfer] launch pipe payload too large; dropping");
+                            break;
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&data);
+                    // `lines()` strips `\n` and any trailing `\r`; do not
+                    // trim other whitespace: paths may contain spaces.
+                    let paths: Vec<String> = text
+                        .lines()
+                        .filter(|line| !line.is_empty() && Path::new(line).is_file())
+                        .map(|line| line.to_string())
+                        .collect();
+                    if !paths.is_empty() {
+                        lock(&shared.pending_files).extend(paths.iter().cloned());
+                        if let Some(app) = lock(&app_slot).clone() {
+                            let _ = app.emit("pending-files", paths.clone());
+                        }
+                    }
+                    DisconnectNamedPipe(pipe);
+                }
+                CloseHandle(pipe);
+            }
+        });
+    }
+}
+
+#[cfg(windows)]
+fn launch_pipe_first_instance(files: &[String]) -> Option<usize> {
+    launch_pipe::first_instance(files)
+}
+
+#[cfg(not(windows))]
+fn launch_pipe_first_instance(_files: &[String]) -> Option<usize> {
+    None
+}
+
+#[cfg(windows)]
+fn spawn_launch_pipe_server(
+    handle: usize,
+    shared: Arc<SharedState>,
+    app_slot: Arc<Mutex<Option<tauri::AppHandle>>>,
+) {
+    launch_pipe::spawn_server(handle, shared, app_slot)
+}
+
+#[cfg(not(windows))]
+fn spawn_launch_pipe_server(
+    _handle: usize,
+    _shared: Arc<SharedState>,
+    _app_slot: Arc<Mutex<Option<tauri::AppHandle>>>,
+) {
 }
 
 fn validate_peer(peer: &str) -> Result<(), String> {
@@ -1571,14 +1878,27 @@ async fn respond_prepare(
 fn main() {
     // Capture Explorer-verb file args before the builder/webview starts
     // so the frontend's mount-time `take_pending_files` cannot race setup.
+    let startup_files = startup_file_args();
     let shared = Arc::new(SharedState {
-        pending_files: Mutex::new(startup_file_args()),
+        pending_files: Mutex::new(startup_files.clone()),
         ..SharedState::default()
     });
+    // Single-instance forwarding (Windows named pipe; no-op elsewhere):
+    // a relaunch while an instance is running forwards its file args to
+    // that instance and exits here, before any window is created. The
+    // first instance serves the pipe on a dedicated thread; the app
+    // handle is published into `launch_app_handle` during setup so the
+    // thread can emit `pending-files` (paths also land in
+    // `pending_files`, so pre-mount arrivals are not lost).
+    let launch_app_handle = Arc::new(Mutex::new(None::<tauri::AppHandle>));
+    if let Some(pipe_handle) = launch_pipe_first_instance(&startup_files) {
+        spawn_launch_pipe_server(pipe_handle, shared.clone(), launch_app_handle.clone());
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState(shared))
-        .setup(|app| {
+        .setup(move |app| {
+            *lock(&launch_app_handle) = Some(app.handle().clone());
             if let Ok(config_dir) = app.path().app_config_dir() {
                 let state = app.state::<AppState>();
                 // Retire pre-TLS trust before loading anything: v1
