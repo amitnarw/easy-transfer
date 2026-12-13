@@ -28,6 +28,11 @@ tag `v0.1.3` pushed at the premium-pass commit, all 7 assets
 uploaded (GUI/NSIS/MSI/APK rebuilt; CLI/signaling/.so unchanged),
 sizes re-verified via `gh release view`:
 https://github.com/amitnarw/easy-transfer/releases/tag/v0.1.3
+**v0.1.4 (one-screen Simple, docs/20) published 2026-12-13 night** —
+tag `v0.1.4` pushed at the one-screen commit, all 7 assets
+uploaded (GUI/NSIS/MSI/APK rebuilt; CLI/signaling/.so unchanged),
+sizes re-verified via `gh release view`:
+https://github.com/amitnarw/easy-transfer/releases/tag/v0.1.4
 
 | Artifact | Bytes | SHA-256 | Built |
 |---|---|---|---|
