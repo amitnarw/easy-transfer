@@ -64,14 +64,28 @@ Android (`MainActivity.kt` + manifest):
   hotspot** → status off. (Band reads back "5 GHz".)
 - Android: `gradlew assembleDebug --offline` BUILD SUCCESSFUL
   (one `Handler` vs `Looper` fix during bring-up).
+- **Live phone join + transfers PASS 2026-12-13 (user present):**
+  hotspot turned on (5 GHz), phone A024 joined at 192.168.137.236
+  (wireless ADB offline as expected). PC CLI serve received:
+  `f-auto.bin` 2 MiB complete (write window 0.161 s ≈ 12.4 MiB/s,
+  SHA-256 `A8009AAA…45F863`) and `med200.bin` 200 MiB complete
+  (window 9.081 s ≈ **22.0 MiB/s**, SHA-256
+  `0A271BB6D074A98241D8E1008DF38DCB7B77082A873BCFC6705CEE972A7167AC`),
+  zero log errors. Router-path comparison (phone10 gate, same
+  write-window method): ≈6.9 MiB/s → hotspot ≈3.2× faster here.
+  Caveats: rates are .et-partial create→last-write windows
+  (exclude phone pre-hash + cache staging copy); the second
+  connection's source IP logged as the PC's router IP (peer-field
+  default reached via the hotspot gateway/local delivery) — the
+  air path was still the single phone→PC hotspot hop.
 
 ## Limits / not yet verified
 
-- **Live phone join + transfer over the hotspot not yet run**: the
-  phone joining the PC hotspot leaves router Wi-Fi, so wireless ADB
-  drops — needs the user present to join on the phone (same gate as
-  the earlier hotspot test). Everything up to the phone's network
-  join is proven (spike + GUI click-through + Android build).
+- Live phone-system-dialog join was done by the user manually
+  (joined the hotspot SSID in Android Wi-Fi UI); driving the in-app
+  **Join laptop hotspot** `WifiNetworkSpecifier` dialog itself
+  end-to-end on-device is still unexercised (build + code path
+  verified, dialog flow pending a dedicated run).
 - Discovery over the hotspot subnet (192.168.137.x) relies on the
   existing multicast/sweep path; if multicast is filtered there, the
   manual peer field (`192.168.137.1:53317`) still works.
