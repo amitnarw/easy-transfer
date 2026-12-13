@@ -24,6 +24,7 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     40.2 MB/s including whole-file hash pre-pass — same-disk loopback, **not**
     an `iperf3` ratio. Real-LAN gate still pending a second device.
 - [ ] P1 — Android + Android TV (Compose + `androidx.tv`)
+  - Phone→CLI 10 GiB gate PASS 2026-12-13 (Wi-Fi, 24m47s ≈7.2 MB/s, SHA-256 identical both sides; resume-at-10GiB unproven). TV 5 GB gate remains (no TV/emulator).
   - Started (2026-12-11): UniFFI 0.33 surface in `core/transfer-ffi`
     (`send_files` / `serve` / `hash_file` / `engine_version`, blocking
     coarse-grained calls), Kotlin bindings generated into
