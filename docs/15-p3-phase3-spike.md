@@ -571,10 +571,23 @@ for directories. Explorer integration: NSIS installer hooks
 register an HKCU "Send with EasyTransfer" right-click verb (removed
 on uninstall); verified by a real `--bundles nsis` build
 (`EasyTransfer_0.1.0_x64-setup.exe`, generated `installer.nsi`
-includes the hooks). Limitation, documented in the hook file: the
-app does not yet consume argv (no single-instance plugin), so the
-clicked path is currently ignored — argv→prefill wiring is future
-work; multi-select passes only the first file.
+includes the hooks). Explorer argv→prefill then wired the same day:
+`main()` captures existing-file argv into `SharedState.pending_files`
+before the webview starts; the frontend drains it once on mount via
+`take_pending_files` (module-scope cached promise so StrictMode
+double-mount cannot lose the single-use result), dedupes into the
+send selection, populates sizes via `file_sizes`, and logs
+"Received from Explorer: N file(s) queued". CDP-verified on the
+embedded build launched with a file argument (queued + log line on
+first poll). Remaining limitation: relaunching with a file while an
+instance runs starts a separate process (no single-instance
+forwarding); Explorer multi-select passes only the first file.
+Firewall/UAC guidance also landed as static Receive-card help text
+(allow on Private networks if a device cannot connect; empty
+signaling URL = LAN-only; pairing/trust required). Code signing:
+no paid certificate under the free-only constraint (decision
+2026-12-13) — installers ship unsigned with expected SmartScreen
+prompts.
 
 Next (2026-12-13): mobile Gate 4 is closed by user decision — no more
 mobile trials, all further transfer testing on Wi-Fi. Remaining: the

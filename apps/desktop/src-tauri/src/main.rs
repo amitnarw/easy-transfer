@@ -129,6 +129,9 @@ struct SharedState {
     identity: Mutex<Option<Identity>>,
     trust: Mutex<Option<TrustStore>>,
     counter: AtomicU64,
+    // Files passed on the command line at startup (Explorer "Send with
+    // EasyTransfer" verb, argv %1). Drained once by `take_pending_files`.
+    pending_files: Mutex<Vec<String>>,
 }
 
 struct AppState(Arc<SharedState>);
@@ -499,6 +502,27 @@ async fn file_sizes(paths: Vec<String>) -> Result<Vec<Option<u64>>, String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Existing files named on the startup command line (the Explorer
+/// "Send with EasyTransfer" verb passes the target as argv %1).
+/// Non-file args (flags, nonexistent paths, directories) are dropped.
+/// No single-instance forwarding: relaunching with a file while an
+/// instance is already running starts a separate process and does not
+/// reach the running one (out of scope).
+fn startup_file_args() -> Vec<String> {
+    std::env::args()
+        .skip(1)
+        .filter(|arg| Path::new(arg).is_file())
+        .collect()
+}
+
+/// Drain the startup file args captured in `main` (before the builder
+/// runs, so the frontend's first invoke already sees them). A second
+/// call returns an empty list. Normal launches (no args) store nothing.
+#[tauri::command]
+fn take_pending_files(state: State<'_, AppState>) -> Vec<String> {
+    std::mem::take(&mut *lock(&state.shared().pending_files))
 }
 
 fn validate_peer(peer: &str) -> Result<(), String> {
@@ -1545,9 +1569,15 @@ async fn respond_prepare(
 }
 
 fn main() {
+    // Capture Explorer-verb file args before the builder/webview starts
+    // so the frontend's mount-time `take_pending_files` cannot race setup.
+    let shared = Arc::new(SharedState {
+        pending_files: Mutex::new(startup_file_args()),
+        ..SharedState::default()
+    });
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState(Arc::new(SharedState::default())))
+        .manage(AppState(shared))
         .setup(|app| {
             if let Ok(config_dir) = app.path().app_config_dir() {
                 let state = app.state::<AppState>();
@@ -1653,6 +1683,7 @@ fn main() {
             device_fingerprint,
             hash_file,
             file_sizes,
+            take_pending_files,
             start_send,
             cancel_transfer,
             start_serve,

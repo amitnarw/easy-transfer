@@ -80,11 +80,14 @@ README tracks execution).
   devices, progress + cancel, and a TV-landscape activity (phone-as-TV
   verified; real-TV/emulator 5 GB gate still open — needs a TV image
   + x86_64 `.so`).
-- **P2 done (2026-12-11); polish left:** MSVC Build Tools installed;
-  Tauri desktop GUI (manual + discovered-peer send, prompted receive
-  with trust, hash, tray/close-to-tray, NSIS/MSI installers) verified
-  phone↔GUI both directions incl. silent install/uninstall. Remaining
-  polish: code signing, Explorer integration, firewall/UAC guidance.
+- **P2 done (2026-12-11); polish landed 2026-12-13:** MSVC Build Tools
+  installed; Tauri desktop GUI (manual + discovered-peer send,
+  prompted receive with trust, hash, tray/close-to-tray, NSIS/MSI
+  installers) verified phone↔GUI both directions incl. silent
+  install/uninstall. Explorer integration (registry verb + argv
+  prefill) and firewall/UAC guidance text landed 2026-12-13; code
+  signing decided against (no paid cert under free-only — unsigned
+  installs with expected SmartScreen prompts).
 - **P3 WAN: Phases 0–2 done; Phase 3 direct (iroh) gates 1–3 PASS.**
   M1+M2 mobile direct PASS; Gate 5 PC substitute legs PASS (formal
   firewall leg manual/open); 512 MB mobile longevity incomplete (stall

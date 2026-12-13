@@ -143,6 +143,16 @@ function peerKey(p: PeerFound): string {
   return fp.length > 0 ? fp : `${p.ip}:${p.port}`;
 }
 
+// Explorer launch args are drained backend-side on first read, so cache
+// the mount-time invoke at module scope: StrictMode's dev double-mount
+// re-runs effects, and the discarded first mount must not lose the
+// (single-use) result before the second mount can consume it.
+let pendingFilesPromise: Promise<string[]> | null = null;
+function takePendingFilesOnce(): Promise<string[]> {
+  pendingFilesPromise ??= invoke<string[]>("take_pending_files");
+  return pendingFilesPromise;
+}
+
 export default function App() {
   const [version, setVersion] = useState<string>("…");
   const [alias, setAlias] = useState<string>(loadInitialAlias);
@@ -195,6 +205,13 @@ export default function App() {
     sendIdRef.current = sendId;
   }, [sendId]);
 
+  // Mirror of `files` for the mount-time Explorer-args handler, so it can
+  // dedupe against the current selection without a stale closure.
+  const filesRef = useRef<string[]>([]);
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
+
   const appendLog = (message: string) => {
     const time = new Date().toLocaleTimeString();
     setLogs((prev) => [...prev.slice(-(LOG_CAP - 1)), `[${time}] ${message}`]);
@@ -235,6 +252,57 @@ export default function App() {
       .catch((e: unknown) => {
         if (!disposed) {
           appendLogRef.current(`wan_device_public_key_b64 failed: ${errText(e)}`);
+        }
+      });
+
+    // Files passed at launch (Explorer "Send with EasyTransfer", argv %1),
+    // pre-queued into the send list. The backend drains them, so this runs
+    // effectively once; empty on a normal launch. Failures are log-only.
+    takePendingFilesOnce()
+      .then(async (paths) => {
+        if (disposed) return;
+        const received = (Array.isArray(paths) ? paths : []).filter(
+          (p): p is string => typeof p === "string" && p.length > 0,
+        );
+        if (received.length === 0) return;
+        const seen = new Set(filesRef.current);
+        const added = received.filter((p) => {
+          if (seen.has(p)) return false;
+          seen.add(p);
+          return true;
+        });
+        if (added.length === 0) return;
+        setFiles((prev) => {
+          const existing = new Set(prev);
+          const fresh = added.filter((p) => !existing.has(p));
+          return fresh.length > 0 ? [...prev, ...fresh] : prev;
+        });
+        appendLogRef.current(
+          `Received from Explorer: ${added.length} file(s) queued`,
+        );
+        // Same best-effort size population as pickSendFiles (WAN warning).
+        try {
+          const sizes = await invoke<Array<number | null>>("file_sizes", {
+            paths: added,
+          });
+          if (disposed) return;
+          setFileSizes((prev) => {
+            const next = { ...prev };
+            added.forEach((p, i) => {
+              const s = sizes[i];
+              next[p] = typeof s === "number" && Number.isFinite(s) && s >= 0 ? s : null;
+            });
+            return next;
+          });
+        } catch {
+          // Sizes unavailable; leave entries unknown (warning skipped).
+        }
+      })
+      .catch((e: unknown) => {
+        if (!disposed) {
+          appendLogRef.current(
+            `take_pending_files failed (continuing): ${errText(e)}`,
+          );
         }
       });
 
@@ -1087,6 +1155,17 @@ export default function App() {
           </button>
           {serveId && <span className="muted">Listening ({serveId})</span>}
         </div>
+
+        <p className="hint">
+          If a phone or other device cannot connect, allow EasyTransfer through
+          Windows Firewall on Private networks (first-run prompt, or Windows
+          Defender Firewall settings).
+          <br />
+          Leave the signaling URL empty for LAN-only mode.
+          <br />
+          The sender and receiver must pair/trust each other (confirm the
+          prompt, or use a trusted device) before a transfer starts.
+        </p>
 
         {qrPayload && (
           <div className="qr-block">
