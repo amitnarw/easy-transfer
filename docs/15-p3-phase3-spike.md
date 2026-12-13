@@ -374,5 +374,47 @@ network mapping (the public IPv4/port changed between runs) and the
 receiver-first mobile flow end-to-end (offer over the authenticated
 tunnel, concurrent accept, direct TLS+mTLS, SAF finalize).
 
-Next: gates 4-5 (direction/session alternation, UDP-blocked relay leg)
-and the >=5 min longevity leg.
+### Gate 5 PC legs + longevity run #1 (2026-12-13)
+
+PC<->PC with the stall-guard build (local signaling, 64 MiB, hash match
+in all runs):
+
+- direct: IPv6 path immediately, 18.1 MB/s;
+- relay-only offer (`ET_DIRECT_ADVERTISE=relay-only`): starts on
+  `relay:https://aps1-1.relay.n0.iroh.link./`, completes at 18.4 MB/s
+  (on one host it then hole-punches to a local reflexive address);
+- tunnel fallback (`ET_DIRECT_DISABLE=1` both sides): tunnel-only
+  offer, 81.0 MB/s.
+
+The formal Gate 5 leg (Windows Firewall outbound-UDP deny) is still
+open: two elevated attempts launched from the agent shell exited
+without creating a rule or result (UAC never completed), so the
+relay-only/tunnel runs above are substitute evidence only. Manual
+rerun: in an elevated PowerShell, `New-NetFirewallRule -DisplayName
+'EasyTransfer Gate5 UDP Deny' -Direction Outbound -Protocol UDP
+-Action Block -Program <easy-transfer.exe>`, run the relay-only
+trial, then `Remove-NetFirewallRule`.
+
+Longevity attempt (receiver-first mobile data, `big512.bin`, 512 MiB,
+fresh transfer): direct came up over carrier IPv4
+`152.56.68.47:47958` (+3.1 s connect, TLS ready +3.4 s), but throughput
+was bursty and far below M2 (~0.12 MB/s average): 0% at 13:18:49 ->
+19% (100 MiB, 25/128 chunks) at 13:32:47, then silence. The sender's
+120 s stall guard fired at +961 s and exited with a clean error
+instead of hanging (the M2h run #1 failure mode); the receiver then
+reported `closed by peer` and its signaling retries also failed from
+13:34:54, pointing at the carrier path dying generally, not just the
+QUIC path. The trigger's 1200 s cap expired and restored Wi-Fi at
+13:37:47. Bitmap sidecars use the file stem (`big512.et-partial` /
+`big512.et-bitmap`, 25/128 set), preserved for a resume rerun.
+
+So the >=5 min observation this run: a 16-minute sender session with
+continuous transfer, a path-death stall, clean guard expiry, and
+surviving resume state — but no completed >=5 min transfer yet. Gate
+4 count remains two completed mobile direct transfers (M1 phone->PC
+Dec 12, M2 PC->phone Dec 13 via resume) plus this incomplete
+longevity attempt; >=8/10 is not yet demonstrated.
+
+Next: resume the 512 MB transfer when carrier conditions are faster,
+more alternating mobile trials toward the Gate 4 count, and the
+manual firewall Gate 5 leg.

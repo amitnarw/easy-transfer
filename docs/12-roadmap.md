@@ -22,8 +22,13 @@ FFI/Android + LAN gate-3 trials done (both directions hash-identical
 over direct). M2 mobile-data direct gate PASSED 2026-12-13: phone
 receiver-first (Wi-Fi off), direct carrier-IPv4 path, 200 MB
 hash-identical after resuming 43/50 chunks (28 MiB in 20.4 s); stall
-guard + step tracing added. Next: gates 4-5 (direction/session
-alternation, UDP-blocked relay leg) + >=5 min longevity. Design:
+guard + step tracing added. Gate 5 PC legs pass (relay-only/tunnel,
+hash-identical; formal firewall UDP-deny leg open — UAC attempts from
+the agent shell did not complete). 512 MB longevity attempt stalled
+at 19% (100 MiB) on a degraded carrier path; stall guard + bitmap
+resume behaved as designed, completion rerun pending. Next: completed
+>=5 min transfer + more alternating mobile trials (Gate 4 >=8/10 not
+yet demonstrated). Design:
 `docs/14-p3-wan-design.md`. |
 | P4-P5 | Not started | Browser receiver is a static placeholder; iOS untouched. |
 

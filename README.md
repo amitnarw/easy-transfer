@@ -181,9 +181,14 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     in a fresh session (28 MiB in 20.4 s, ~1.4 MB/s). The 200 MB SAF
     copy matched SHA-256 `0a271bb6...`. Step tracing: sender stderr
     with millisecond offsets, receiver steps in logcat tag
-    `EasyTransfer`. Next: gates 4-5 (direction/session alternation,
-    UDP-blocked relay leg) + >=5 min longevity; Phase 4 (free hosting
-    TBD) completes the roadmapped gate.
+    `EasyTransfer`. Gate 5 PC legs pass (relay-only 18.4 MB/s, tunnel
+    81.0 MB/s, hash-identical; formal firewall UDP-deny leg still open).
+    The 512 MB longevity attempt established the direct carrier path
+    but stalled at 19% after ~14 min on a degraded mobile path; the
+    120 s stall guard and bitmap resume worked as designed, with the
+    remaining chunks preserved. Next: completed >=5 min transfer and
+    more alternating mobile trials; Phase 4 (free hosting TBD)
+    completes the roadmapped gate.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)
 - [ ] P4 — Browser receiver + 1→N swarm mode

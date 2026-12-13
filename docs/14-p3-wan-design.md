@@ -51,9 +51,16 @@ transfer completed 200 MB hash-identical after resuming 43/50 chunks
 from the previous stalled run (28 MiB in 20.4 s, ~1.4 MB/s). Endpoint
 binding uses `presets::Minimal` + `default_relay_mode()` (no
 pkarr/DNS discovery; live addresses travel over the authenticated
-tunnel, public N0 relays retained for NAT traversal). Gates 4-5
-(direction/session alternation, UDP-blocked relay leg) and the >=5 min
-longevity leg are next.
+tunnel, public N0 relays retained for NAT traversal). Gate 5 PC legs
+pass with the stall-guard build (direct IPv6 18.1 MB/s, relay-only
+18.4 MB/s, tunnel fallback 81.0 MB/s, all hash-identical); the formal
+firewall UDP-deny leg remains open (elevated attempts from the agent
+shell never completed UAC). The 512 MB longevity attempt (2026-12-13)
+established the direct carrier path but stalled at 19% after ~14 min
+of slow bursty transfer; the 120 s stall guard exited cleanly and the
+receiver bitmap (25/128 chunks) survived for resume. Remaining:
+completed >=5 min transfer, more alternating mobile trials toward
+Gate 4's >=8/10, manual firewall leg.
 
 P3 gate (unchanged, `12-roadmap.md`): **phone on 5G → laptop on home
 Wi-Fi, 2 GB, end-to-end, works with UDP blocked.**
