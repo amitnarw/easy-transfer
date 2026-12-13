@@ -12,7 +12,12 @@ used from a portable copy under `%TEMP%\opencode\gh-portable\`;
 the MSI installer needs elevation and winget is absent on the
 build machine; user ran one-time `gh auth login`). Installers
 ship **unsigned** (code-signing decided against 2026-12-13 —
-expect SmartScreen).
+expect SmartScreen). **v0.1.1 (UX redesign, docs/20) published
+2026-12-13 evening** — tag `v0.1.1` pushed at the UX Inc-2
+commit, all 7 assets uploaded (GUI/NSIS/MSI/APK rebuilt that
+evening; CLI/signaling/.so unchanged from v0.1.0), sizes
+re-verified via `gh release view`:
+https://github.com/amitnarw/easy-transfer/releases/tag/v0.1.1
 
 | Artifact | Bytes | SHA-256 | Built |
 |---|---|---|---|
