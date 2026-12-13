@@ -61,14 +61,12 @@ pub(crate) const DIRECT_ALPN: &[u8] = b"et-p2p/1";
 ///
 /// Deliberately **no address discovery** (`presets::Minimal`, not
 /// `presets::N0`): the N0 preset adds pkarr publish/resolve plus DNS
-/// TXT lookup through `dns.iroh.link`, and `Endpoint::connect`
-/// triggers that lookup even when the caller supplies explicit
-/// addresses. On networks where `dns.iroh.link` does not resolve
-/// (observed on JioFiber, docs/15 M2h) the dial then hangs before
-/// sending a single packet. Peers exchange live addresses over the
-/// authenticated signaling tunnel instead (docs/14 M2 protocol), so
-/// discovery is unnecessary; public N0 relays are kept for NAT
-/// traversal.
+/// TXT lookup through `dns.iroh.link`. The M2 protocol exchanges live
+/// addresses over the authenticated signaling tunnel, so discovery is
+/// unnecessary; dropping it removes a dependency on n0's free DNS
+/// service (which does not resolve on some networks, e.g. JioFiber,
+/// docs/15 M2h) and avoids a doomed background lookup per connect.
+/// Public N0 relays are kept for NAT traversal.
 pub(crate) async fn bind_direct_endpoint(identity: &Identity) -> anyhow::Result<Endpoint> {
     let secret = identity
         .iroh_secret_key()

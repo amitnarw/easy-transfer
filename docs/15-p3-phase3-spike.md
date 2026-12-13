@@ -264,3 +264,64 @@ Gate 3 LAN trials (phone Wi-Fi on, signaling `ws://192.168.29.103:18787`):
 Gate 3 PASS both directions. Next: mobile-data trials (gates 4-5,
 scripted Wi-Fi-off; phone signaling via the existing Cloudflare tunnel
 URL to the same server; small staged payload to cap carrier data).
+
+### M2h (2026-12-12): live address offer + the accept-order deadlock
+
+M2g (phone receiver on mobile data) failed with the sender dialing the
+receiver by bare `EndpointId`: the receiver only bound its endpoint after
+PAKE, so its address was not yet published/resolvable and the dial timed
+out; both sides then raced a fresh handshake and reported mutual TLS
+`close_notify` EOF. Redesign: after the tunnel TLS+mTLS session is up,
+the receiver sends its live `EndpointAddr` (length-prefixed JSON) over
+the authenticated stream; the sender binds, dials that full address (no
+DNS/pkarr dependency), and writes a 1-byte decision. On any pre-connect
+failure it writes `0x00` and both sides continue on the *same* tunnel
+stream - no second handshake, no accept window that outlives the dial.
+
+The PC<->PC rehearsal of the new flow still timed out. `dial_probe`
+(`core/transfer-core/examples/dial_probe.rs`) isolated it: `ip`, `full`
+and `relay` modes connect in milliseconds, but `delayed` (dial before
+accept) times out, and the receiver log showed no
+`iroh::_events::conn::incoming`. Root cause is an application-level
+circular wait, not iroh/relay/DNS:
+
+1. the receiver offered its address and then waited for the decision
+   byte before calling `Endpoint::accept()`;
+2. the sender wrote the decision only after `connect()` returned;
+3. noq begins the server handshake only when the application accepts:
+   `Endpoint::accept()` just yields `Incoming`; `Incoming::accept()`
+   starts the connection (`noq-1.7.0/src/incoming.rs:17-30`,
+   `noq-1.7.0/src/endpoint.rs:515-543`, `iroh-1.7.0/src/endpoint.rs:1240`).
+
+So connect could never complete. Fix: spawn the accept task immediately
+after writing the offer (45 s window: it races the sender's 30 s bind +
+connect), await it when the sender chose direct, and abort it when the
+sender falls back to the tunnel (`transfer.rs`). The old spike flow had
+an `ep.accept()` racing the dial in `select!`, which is why bare-id
+dials worked before the rewrite.
+
+Endpoint binding also switched from `presets::N0` to
+`presets::Minimal` + `default_relay_mode()`: N0 adds pkarr publish +
+resolve and a DNS TXT lookup through `dns.iroh.link`, all unnecessary
+now that addresses travel over the authenticated tunnel. This is not
+the deadlock cause (explicit addrs short-circuit resolve, and the
+lookup runs in the background), but `dns.iroh.link` does not resolve on
+this JioFiber network, so the removed services only produced failed
+lookups; free public N0 relays are still used for NAT traversal.
+
+Verified with `dial_probe` and CLI rehearsals (local signaling):
+- `ip` (relay disabled): connect ~3 ms, LAN paths opened;
+- `full`: connect ~2 s via global IPv6, relay candidate opened too;
+- `relay`: connect over relay, then holepunched to IPv6 (`selected
+  path: Ip(...)` in the event log);
+- CLI 64 MiB: selected `ip:192.168.29.103`, 15.8 MB/s wire, SHA-256
+  identical;
+- CLI relay-only offer: connected through the relay, holepunched to
+  IPv6, 2.0 MB/s, SHA-256 identical.
+Path logging now prints a `conn.paths()` snapshot at connect because
+selection usually happens during the handshake, before the event
+stream is subscribed.
+
+Remaining M2 work: phone receiver on mobile data (Wi-Fi off) with the
+rebuilt `.so`/APK, then gates 4-5 (direction/session alternation,
+UDP-blocked relay leg) and the >=5 min longevity leg.

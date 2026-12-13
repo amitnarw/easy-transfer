@@ -148,7 +148,8 @@ fn init_tracing() {
         .with_target("iroh", LevelFilter::DEBUG)
         .with_target("iroh_relay", LevelFilter::DEBUG)
         .with_target("iroh_dns", LevelFilter::DEBUG)
-        .with_target("quinn_proto", LevelFilter::INFO)
+        .with_target("noq", LevelFilter::DEBUG)
+        .with_target("noq_proto", LevelFilter::DEBUG)
         .with_default(LevelFilter::WARN);
     let _ = tracing_subscriber::registry()
         .with(filter)
