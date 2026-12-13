@@ -1044,3 +1044,78 @@ pub fn sweep_peers() -> Vec<PeerRecord> {
     let peers = found.lock().unwrap().clone();
     peers
 }
+
+// ---------- Android JNI context for iroh DNS (P3 hardening, docs/15) ----------
+
+/// Whether the Android JNI context has been installed. Guard is
+/// load-bearing, not just tidiness: the callee chain ends in
+/// `ndk_context::initialize_android_context`, which asserts the context
+/// was not already initialized — a second install would panic across
+/// the JNI boundary. The Kotlin side also dedupes (`NativeBridge`),
+/// this is the belt-and-braces native half.
+#[cfg(target_os = "android")]
+static ANDROID_JNI_CONTEXT_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Install the JVM + Application context that iroh 1.7.0's default
+/// `DnsResolver` needs on Android to read system DNS servers via JNI
+/// (`iroh::dns::install_android_jni_context` → `ndk_context`).
+///
+/// Called from Kotlin `dev.easytransfer.NativeBridge.installIrohContext`
+/// with `applicationContext` at startup, before any iroh endpoint is
+/// bound. Deliberately NOT `JNI_OnLoad`: this library is loaded via
+/// JNA for UniFFI and exports no `JNI_OnLoad`; the explicit
+/// Kotlin-passed global ref is the designed route.
+///
+/// The passed local ref is promoted to a global ref and intentionally
+/// leaked (`Global::into_raw`): `ndk_context` stores the raw pointer
+/// and must be able to use it from arbitrary native threads for the
+/// life of the process, long after this call's local frame is gone.
+/// The Application context itself lives for the process lifetime, and
+/// the leaked global ref pins it.
+///
+/// Idempotent: repeat calls are no-ops (see the guard above). Entirely
+/// absent off Android (no symbol exported).
+///
+/// # Safety (callee contract)
+///
+/// `iroh::dns::install_android_jni_context` is `unsafe`: both pointers
+/// must remain valid until process exit. The JavaVM pointer comes from
+/// `GetJavaVM` on a live JNI call (valid process-wide in Android's
+/// single-VM-per-process model); the context pointer is the leaked
+/// global ref above. A null/failed global-ref creation errors out
+/// before the call and resets the guard so a retry can succeed.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_easytransfer_NativeBridge_installIrohContext<'local>(
+    mut unowned_env: jni::EnvUnowned<'local>,
+    _class: jni::objects::JClass<'local>,
+    context: jni::objects::JObject<'local>,
+) {
+    let outcome = unowned_env.with_env(|env| -> Result<(), jni::errors::Error> {
+        if ANDROID_JNI_CONTEXT_INSTALLED
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Ok(());
+        }
+        let install = (|| -> Result<(), jni::errors::Error> {
+            let vm = env.get_java_vm()?;
+            let global_context = env.new_global_ref(&context)?;
+            let context_ptr = global_context.into_raw();
+            // SAFETY: see the callee contract in this function's docs.
+            unsafe {
+                iroh::dns::install_android_jni_context(
+                    vm.get_raw().cast(),
+                    context_ptr.cast(),
+                );
+            }
+            Ok(())
+        })();
+        if install.is_err() {
+            // Nothing was installed: allow a later call to retry.
+            ANDROID_JNI_CONTEXT_INSTALLED.store(false, Ordering::SeqCst);
+        }
+        install
+    });
+    outcome.resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}

@@ -207,6 +207,13 @@ class TransferService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // Publish JNI context for iroh DNS first: every direct (iroh)
+        // endpoint is bound from this service after onCreate, and a
+        // sticky service restart may reach here without any Activity.
+        // Idempotent (also called from the activities; no Application
+        // subclass exists, so this is the earliest safe hook that
+        // covers all entry paths).
+        NativeBridge.installOnce(this)
         // Engine identity first (idempotent): discovery/serve/send use it.
         ensureIdentity(this)
         migrateLegacyPrefsOnce()

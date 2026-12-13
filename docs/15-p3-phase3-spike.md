@@ -15,9 +15,8 @@ longevity PASS: PC→phone 4 GiB `long4.bin` direct LAN, 361.23 s,
 source. Mobile 5G/4G testing is CLOSED — no more mobile trials; the
 parked 512 MB mobile partial must NOT be resumed on mobile. JNI-context
 hardening (`install_android_jni_context` via the Android-only `jni`
-crate + Application-context global ref) is IN PROGRESS as a separate
-implementation — designed there, not yet done; do not read this doc as
-claiming it landed.** Three parallel research agents (QUIC/iroh,
+crate + Application-context global ref) is DONE and on-device verified
+(2026-12-13, see section at end).** Three parallel research agents (QUIC/iroh,
 WebRTC/TURN, codebase integration survey) reported 2026-12-12, plus
 main-agent Phase 0 checks. Each agent scored only its assigned option,
 so the cross-option decision below is the main agent's synthesis, not
@@ -497,11 +496,44 @@ decision it is parked incomplete and must NOT be resumed on mobile
 (limited mobile data; the remaining ~412 MB stays parked unless the
 user explicitly requests otherwise).
 
+### JNI-context hardening (2026-12-13): DONE, on-device verified
+
+Implemented exactly along the designed route: Android-only
+`jni = "=0.22.4"` (exact pin; matches `n0-dns-resolver` 0.1.2's jni 0.22
+line and was already in `Cargo.lock`) plus Android-only `iroh = "=1.7.0"`
+in `core/transfer-ffi` (transfer-core does not re-export it; same
+version/features, so features unify, `aws-lc-sys` still absent). Rust
+export `Java_dev_easytransfer_NativeBridge_installIrohContext`
+promotes the passed context with `new_global_ref` (intentionally
+leaked for process lifetime, as `ndk_context` requires) and calls
+`iroh::dns::install_android_jni_context` with the `JavaVM` pointer.
+Idempotency is load-bearing on both sides (Kotlin `@Synchronized`
+once-flag in `NativeBridge.installOnce()`; Rust `AtomicBool` guard,
+reset on failure) because `ndk_context::initialize_android_context`
+asserts not-yet-initialized. Call sites are the earliest safe hooks —
+`MainActivity.onCreate`, `TvActivity.onCreate`, and
+`TransferService.onCreate` (no Application subclass exists; service
+restart is covered) — all before any endpoint binds. No `JNI_OnLoad`
+is exported (UniFFI uses JNA), so no symbol conflict.
+
+Verification: host `cargo test -p transfer-ffi --release --offline`
+2 passed; Android arm64 `.so` rebuilt at 17,461,864 bytes
+(`llvm-nm`: the `Java_*` install symbol is the only `Java_*` export,
+zero `JNI_OnLoad`; the `.so` is a gitignored build artifact);
+`gradlew assembleDebug --offline` BUILD SUCCESSFUL (APK 28,749,616 B).
+On-device (Wi-Fi, 2026-12-13): fresh-process logcat shows
+`I EasyTransfer: iroh Android JNI context installed` with no failure
+fallback, and a receiver-first PC→phone direct smoke
+(`med200.bin`, LAN signaling) completed 50/50 chunks at 15.2 MB/s wire
+in 13.82 s with phone SAF SHA-256
+`0a271bb6d074a98241d8e1008df38dcb7b77082a873bcfc6705cee972a7167ac`
+= source. This replaces the earlier panic-unwind fallback-nameserver
+behaviour: the resolver now reads the actual network's DNS via the
+installed context.
+
 Next (2026-12-13): mobile Gate 4 is closed by user decision — no more
 mobile trials, all further transfer testing on Wi-Fi. Remaining: the
 manual firewall Gate 5 leg (elevated PowerShell commands above), and
-the JNI-context hardening, IN PROGRESS as a separate implementation
-(route designed: Android-only `jni` crate, locked 0.21.1/0.22.4,
-explicit Application-context global ref from Kotlin; no `JNI_OnLoad`
-conflict since UniFFI uses JNA) — not yet done, so this doc does not
-claim it landed.
+Phase 4 free hosting, PARKED by user decision 2026-12-13 (decide
+later between BYO/self-host docs and a free-tier hosted default;
+BYO URL support works today).

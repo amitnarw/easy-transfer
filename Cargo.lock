@@ -3738,6 +3738,8 @@ name = "transfer-ffi"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "iroh",
+ "jni 0.22.4",
  "tokio",
  "transfer-core",
  "uniffi",

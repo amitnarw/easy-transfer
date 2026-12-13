@@ -65,6 +65,11 @@ import java.util.Locale
 class TvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Publish JNI context for iroh DNS before any endpoint can be
+        // bound (idempotent; also done in MainActivity/TransferService —
+        // there is no Application subclass, so every entry point's
+        // onCreate is an earliest-safe hook and dedupes in NativeBridge).
+        NativeBridge.installOnce(this)
         // Idempotent engine identity init (also done in TransferService):
         // the QR payload below carries the engine cert fingerprint.
         TransferService.ensureIdentity(this)

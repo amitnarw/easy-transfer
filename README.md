@@ -199,10 +199,12 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     NOT be resumed on mobile (limited mobile data). Gate 4's literal
     ≥8/10 count (achieved: 2 completed mobile direct transfers + 1
     incomplete longevity attempt) and the 2 GB-over-mobile gate are
-    WAIVED; all further transfer testing uses Wi-Fi only. Remaining:
-    Phase 4 free-tier/self-host hosting decision (free-only — no paid
-    services/cards), the manual Gate 5 firewall leg, and JNI-context
-    hardening in progress as a separate implementation (not yet done).
+    WAIVED; all further transfer testing uses Wi-Fi only. JNI-context
+    hardening DONE 2026-12-13 (Android-only `jni` 0.22.4 + Kotlin
+    `NativeBridge` global ref; on-device proof + Wi-Fi smoke PASS).
+    Remaining: Phase 4 free-tier/self-host hosting decision PARKED
+    by user decision 2026-12-13 (decide later; free-only — no paid
+    services/cards), and the manual Gate 5 firewall leg.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + iroh direct primary / signaling-tunnel fallback, SPAKE2 pairing) — Gates 1–3 + Gate 5 PC legs pass, Gate 4 closed by user decision 2026-12-13 (2 mobile completions + 1 incomplete, count waived), Wi-Fi 4 GiB longevity PASS (361.23 s); Phase 4 free hosting + manual Gate 5 firewall leg remaining
 - [ ] P4 — Browser receiver + 1→N swarm mode

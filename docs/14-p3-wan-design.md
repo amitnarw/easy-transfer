@@ -49,10 +49,12 @@ mobile direct transfers + 1 incomplete longevity attempt) and the
 "2 GB over mobile" gate are WAIVED by that decision.** Phase 4 is not
 started: its hosting shape is a pending free-tier/self-host (BYO)
 decision under the free-only constraint below — no paid hosting is
-planned. JNI-context hardening
-(`install_android_jni_context` via the Android-only `jni` crate +
-Application-context global ref) is IN PROGRESS as a separate
-implementation — designed there, not yet done.
+planned — and was PARKED by user decision 2026-12-13 (decide later;
+BYO URL support unchanged meanwhile). JNI-context hardening
+(`install_android_jni_context` via the Android-only `jni` 0.22.4 crate +
+Application-context global ref from Kotlin `NativeBridge`) is DONE
+and on-device verified 2026-12-13 (logcat "iroh Android JNI context
+installed"; Wi-Fi direct smoke PASS, 15.2 MB/s, hash-identical).
 
 **Adoption decision (2026-12-13): iroh PRIMARY behind the
 `BoxedStream`/`ConnMeta` seam** (feature `direct-iroh`; current

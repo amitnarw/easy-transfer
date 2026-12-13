@@ -16,3 +16,14 @@ uniffi = { version = "0.33.0", features = ["cli"] }
 anyhow.workspace = true
 tokio.workspace = true
 transfer-core = { path = "../transfer-core", features = ["direct-iroh"] }
+
+# Android JNI-context hardening (docs/15 JNI TODO): publish the JNI
+# Application context to iroh's DnsResolver at startup (see lib.rs
+# `Java_dev_easytransfer_NativeBridge_installIrohContext`). Android-only
+# so host builds stay jni-free. jni pinned to the 0.22.4 already used by
+# n0-dns-resolver 0.1.2 (iroh-dns' Android resolver) in Cargo.lock;
+# iroh mirrors transfer-core's exact spec (ring-only, never aws-lc) so
+# features unify instead of pulling a second TLS stack.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "=0.22.4"
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"] }
