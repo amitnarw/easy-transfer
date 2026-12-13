@@ -134,11 +134,16 @@ Sources: `core/transfer-core/src/crypto/pake.rs`, `tunnel.rs`,
      directory handle (same FileSystemDirectoryHandle surface):
      10 MiB file received from the Rust `--browser` sender at
      21.0 MB/s wire, OPFS read-back SHA-256 `e5b844cc…` = source,
-     sidecars cleaned. The native picker dialog itself and the
-     Blob/memory fallback path were NOT exercised live (Blob mode
-     is code-complete with a 256 MiB warn threshold).
-   - Remaining P4 work: native-picker smoke by a human, Blob-mode
-     live test, bounded inflow/backpressure in the web receiver,
+     sidecars cleaned. The native picker dialog itself was NOT
+     exercised live. The Blob/memory fallback WAS exercised live
+     2026-12-13: Chrome headless on an insecure LAN origin (no File
+     System Access API, no `crypto.subtle` — page unaffected, noble
+     is pure JS), Rust `--browser` sender delivered 10 MiB at
+     19.5 MB/s wire, browser-downloaded file SHA-256 `e5b844cc…` =
+     source. Known Blob limitation: downloads use basename only, so
+     nested manifest paths flatten (FS sink preserves directories).
+   - Remaining P4 work: native-picker smoke by a human, bounded
+     inflow/backpressure in the web receiver,
      QR display (needs a QR encoder dep), prepare prompt UX
      (currently auto-accept), and the 1→N swarm production
      integration (2-receiver logic spike PASS 2026-12-13 in
