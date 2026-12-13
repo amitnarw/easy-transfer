@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, ask } from "@tauri-apps/plugin-dialog";
 import QRCode from "qrcode";
 import "./App.css";
 
@@ -85,6 +85,26 @@ function loadInitialSignalingUrl(): string {
   }
 }
 
+// WAN (tunnel) sends relay the ENTIRE file through the signaling server,
+// base64-encoded on the wire (~1.33x). Warn sender-side above this total;
+// receive-side auto-accepts trusted senders, so sender is the effective
+// place. Direct (P2P) sends never warn here.
+const WAN_RELAY_WARN_BYTES = 100 * 1024 * 1024;
+
+/** Sum tracked file sizes; null when any size is unavailable (never guessed). */
+function totalKnownSize(
+  selected: string[],
+  sizes: Record<string, number | null>,
+): number | null {
+  let total = 0;
+  for (const p of selected) {
+    const s = sizes[p];
+    if (typeof s !== "number" || !Number.isFinite(s) || s < 0) return null;
+    total += s;
+  }
+  return total;
+}
+
 function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "0 B";
   if (n < 1024) return `${n} B`;
@@ -131,6 +151,8 @@ export default function App() {
   const [peer, setPeer] = useState<string>("");
   const [expectedFp, setExpectedFp] = useState<string | null>(null);
   const [files, setFiles] = useState<string[]>([]);
+  // Per-path byte sizes (null = unavailable) for the WAN relay-size warning.
+  const [fileSizes, setFileSizes] = useState<Record<string, number | null>>({});
   const [sendId, setSendId] = useState<string | null>(null);
   const [progressById, setProgressById] = useState<Record<string, TransferProgress>>({});
   const [lastProgress, setLastProgress] = useState<TransferProgress | null>(null);
@@ -369,6 +391,24 @@ export default function App() {
       if (strings.length > 0) {
         setFiles((prev) => [...prev, ...strings]);
         appendLog(`Selected ${strings.length} file(s) to send`);
+        // Best-effort sizes for the WAN relay-size warning. If the backend
+        // cannot stat a path, keep it unknown: the warning is then skipped
+        // rather than estimated.
+        try {
+          const sizes = await invoke<Array<number | null>>("file_sizes", {
+            paths: strings,
+          });
+          setFileSizes((prev) => {
+            const next = { ...prev };
+            strings.forEach((p, i) => {
+              const s = sizes[i];
+              next[p] = typeof s === "number" && Number.isFinite(s) && s >= 0 ? s : null;
+            });
+            return next;
+          });
+        } catch {
+          // Sizes unavailable; leave entries unknown (warning skipped).
+        }
       }
     } catch (e) {
       fail("File picker failed", e);
@@ -377,6 +417,11 @@ export default function App() {
 
   const removeFile = (path: string) => {
     setFiles((prev) => prev.filter((f) => f !== path));
+    setFileSizes((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
   };
 
   const sendProgress = sendId ? progressById[sendId] : undefined;
@@ -589,6 +634,35 @@ export default function App() {
         "Enter room + secret hex, or both typed digits and phrase, for the WAN send.",
       );
       return;
+    }
+    // Relay-size warning (WAN tunnel only; LAN and Direct are untouched):
+    // the whole file is relayed through the signaling server at ~1.33x
+    // (base64) on the wire. Sizes unknown => skip, never guess.
+    const totalBytes = totalKnownSize(files, fileSizes);
+    if (totalBytes !== null && totalBytes > WAN_RELAY_WARN_BYTES) {
+      const relayedBytes = Math.ceil((totalBytes * 4) / 3);
+      let proceed: boolean;
+      try {
+        proceed = await ask(
+          `These files total ${formatBytes(totalBytes)}. In WAN (tunnel) mode the entire transfer is relayed through the signaling server (base64 on the wire adds ~33%), so ≈ ${formatBytes(relayedBytes)} will be relayed through the signaling server. Large relayed transfers can be very slow — consider Direct (P2P) instead. Proceed?`,
+          {
+            title: "Large WAN relay transfer",
+            kind: "warning",
+            okLabel: "Proceed",
+            cancelLabel: "Cancel",
+          },
+        );
+      } catch (e) {
+        fail("relay-size warning dialog failed", e);
+        return;
+      }
+      if (!proceed) {
+        setStatus("WAN send cancelled: large relayed transfer declined.");
+        appendLog(
+          `WAN send cancelled by user at relay-size warning (${formatBytes(totalBytes)} selected, ≈${formatBytes(relayedBytes)} relayed)`,
+        );
+        return;
+      }
     }
     const expected = wanSendExpectedFp.trim();
     try {

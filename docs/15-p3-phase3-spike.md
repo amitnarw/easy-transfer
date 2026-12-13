@@ -531,7 +531,7 @@ in 13.82 s with phone SAF SHA-256
 behaviour: the resolver now reads the actual network's DNS via the
 installed context.
 
-### GUI direct-mode wiring (2026-12-13): wired, build-verified
+### GUI direct-mode wiring (2026-12-13): wired + on-device verified
 
 Desktop previously exposed only tunnel WAN (`serve_wan_once` /
 `send_files_wan`), so every GUI WAN transfer relayed all file bytes
@@ -547,15 +547,38 @@ signaling/room/secret settings. Verification (2026-12-13):
 `cargo check --offline` (MSVC override) PASS, `npm run build`
 (tsc + vite) PASS, MSVC release build links
 (`easy-transfer-desktop.exe`, 24,514,048 B), `aws-lc-sys` absent.
-On-device GUI smoke (GUI ↔ phone over Wi-Fi) is still pending — the
-wiring is compile/release-verified only. Still absent everywhere:
-a sender-side relay-size warning for tunnel-mode sends (planned in
-Phase 2, never implemented; matters once a free hosted default
-exists — parked with Phase 4).
+On-device GUI smoke now also PASS (2026-12-13): a proper
+`tauri build --no-bundle` binary (a raw `cargo build` exe loads the
+dev URL and fails with "localhost refused" — build via Tauri CLI),
+launched with WebView2 remote debugging, driven over CDP via
+`window.__TAURI_INTERNALS__.invoke('start_direct_send', ...)` (exact
+frontend payload keys) against a receiver-first phone on Wi-Fi/LAN
+signaling. GUI log: `sending 1 file(s) over direct (room …)` then
+`sent 209715200 bytes in 50 chunks (0 skipped via resume)` (task
+`direct-send-1`); phone SAF SHA-256 `0a271bb6…` = source; receiver
+logcat shows tunnel TLS → endpoint bound/offer → `decision=direct` →
+iroh accepted → peer `device_id` verified → direct TLS serving.
+(Desktop was in interactive use by other apps, so CDP was used
+instead of foreground mouse/keyboard automation; the invoked
+command and payload are exactly what the Direct card button sends.)
+
+Polish landed same day: sender-side relay-size warning in the GUI
+WAN (tunnel) send path — native Proceed/Cancel confirm when total
+selected size >100 MiB, showing estimated relayed volume (~1.33x
+base64 wire), fail-closed if unknown; sizes come from a new additive
+`file_sizes` Tauri command (frontend has no fs-stat API), recursive
+for directories. Explorer integration: NSIS installer hooks
+register an HKCU "Send with EasyTransfer" right-click verb (removed
+on uninstall); verified by a real `--bundles nsis` build
+(`EasyTransfer_0.1.0_x64-setup.exe`, generated `installer.nsi`
+includes the hooks). Limitation, documented in the hook file: the
+app does not yet consume argv (no single-instance plugin), so the
+clicked path is currently ignored — argv→prefill wiring is future
+work; multi-select passes only the first file.
 
 Next (2026-12-13): mobile Gate 4 is closed by user decision — no more
 mobile trials, all further transfer testing on Wi-Fi. Remaining: the
-manual firewall Gate 5 leg (elevated PowerShell commands above), the
-GUI on-device smoke, and Phase 4 free hosting, PARKED by user
-decision 2026-12-13 (decide later between BYO/self-host docs and a
-free-tier hosted default; BYO URL support works today).
+manual firewall Gate 5 leg (elevated PowerShell commands above), and
+Phase 4 free hosting, PARKED by user decision 2026-12-13 (decide
+later between BYO/self-host docs and a free-tier hosted default;
+BYO URL support works today).

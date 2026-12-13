@@ -204,8 +204,11 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     `NativeBridge` global ref; on-device proof + Wi-Fi smoke PASS).
     GUI direct-mode wiring DONE 2026-12-13 (`start_direct_receive`/
     `start_direct_send` Tauri commands + Direct (P2P) card,
-    `direct-iroh` enabled for desktop; cargo check + frontend build
-    + MSVC release link verified, on-device GUI smoke pending).
+    `direct-iroh` enabled for desktop; on-device GUI↔phone Wi-Fi
+    smoke PASS via CDP-driven embedded build, phone SAF hash
+    identical). Also landed: sender-side relay-size warning
+    (>100 MiB tunnel sends) and Explorer "Send with EasyTransfer"
+    verb (registry-only; argv prefill is future work).
     Remaining: Phase 4 free-tier/self-host hosting decision PARKED
     by user decision 2026-12-13 (decide later; free-only — no paid
     services/cards), and the manual Gate 5 firewall leg.

@@ -55,10 +55,12 @@ BYO URL support unchanged meanwhile). JNI-context hardening
 Application-context global ref from Kotlin `NativeBridge`) is DONE
 and on-device verified 2026-12-13 (logcat "iroh Android JNI context
 installed"; Wi-Fi direct smoke PASS, 15.2 MB/s, hash-identical).
-GUI direct-mode commands are wired (2026-12-13:
-`start_direct_receive`/`start_direct_send` + Direct (P2P) card,
-`direct-iroh` enabled for desktop; compile/frontend/release-link
-verified, on-device GUI smoke pending).
+GUI direct-mode commands are wired and on-device verified
+(2026-12-13: `start_direct_receive`/`start_direct_send` + Direct
+(P2P) card, `direct-iroh` enabled for desktop; GUI↔phone Wi-Fi
+smoke PASS via CDP-driven `tauri build` binary, phone SAF
+SHA-256 identical, receiver direct steps logged. Sender-side
+relay-size warning and Explorer verb also landed 2026-12-13.)
 
 **Adoption decision (2026-12-13): iroh PRIMARY behind the
 `BoxedStream`/`ConnMeta` seam** (feature `direct-iroh`; current

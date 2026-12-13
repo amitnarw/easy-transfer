@@ -465,6 +465,42 @@ async fn hash_file(path: String) -> Result<String, String> {
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Byte size of a file (recursive sum for a directory); None when the path
+/// cannot be stat'ed. Used by the GUI's WAN relay-size warning so it can
+/// skip (never guess) when sizes are unavailable.
+fn path_size(path: &Path) -> Option<u64> {
+    let md = std::fs::metadata(path).ok()?;
+    if md.is_file() {
+        return Some(md.len());
+    }
+    if md.is_dir() {
+        let mut total: u64 = 0;
+        let mut stack = vec![path.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).ok()?.flatten() {
+                let p = entry.path();
+                let m = std::fs::metadata(&p).ok()?;
+                if m.is_dir() {
+                    stack.push(p);
+                } else {
+                    total = total.checked_add(m.len())?;
+                }
+            }
+        }
+        return Some(total);
+    }
+    None
+}
+
+#[tauri::command]
+async fn file_sizes(paths: Vec<String>) -> Result<Vec<Option<u64>>, String> {
+    tokio::task::spawn_blocking(move || {
+        paths.iter().map(|p| path_size(Path::new(p))).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 fn validate_peer(peer: &str) -> Result<(), String> {
     let peer = peer.trim();
     if peer.is_empty() {
@@ -1616,6 +1652,7 @@ fn main() {
             engine_version,
             device_fingerprint,
             hash_file,
+            file_sizes,
             start_send,
             cancel_transfer,
             start_serve,
