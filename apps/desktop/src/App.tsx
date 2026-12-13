@@ -69,6 +69,21 @@ interface PeerFound {
   via: string;
 }
 
+// Mirror of the Rust `HotspotStatus` (Windows Mobile Hotspot control).
+interface HotspotStatus {
+  state: string; // "on" | "off" | "transition" | "unknown"
+  ssid: string;
+  passphrase: string;
+  band: string;
+  five_ghz_supported: boolean;
+  client_count: number;
+}
+
+/** Escape a field of a `WIFI:` QR payload (backslash before \ ; , : "). */
+function wifiQrEscape(s: string): string {
+  return s.replace(/([\\;,:""])/g, "\\$1");
+}
+
 function loadInitialAlias(): string {
   try {
     return localStorage.getItem(ALIAS_KEY) || "desktop";
@@ -204,6 +219,11 @@ export default function App() {
   const [wanSendId, setWanSendId] = useState<string | null>(null);
   const [directServeId, setDirectServeId] = useState<string | null>(null);
   const [directSendId, setDirectSendId] = useState<string | null>(null);
+
+  // Windows Mobile Hotspot (one-click "Hotspot direct" method).
+  const [hotspotStatus, setHotspotStatus] = useState<HotspotStatus | null>(null);
+  const [hotspotBusy, setHotspotBusy] = useState<boolean>(false);
+  const [hotspotQrDataUrl, setHotspotQrDataUrl] = useState<string>("");
 
   const [prepareQueue, setPrepareQueue] = useState<PrepareRequest[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
@@ -964,6 +984,83 @@ export default function App() {
     appendLog(`peer selected: ${found.alias} at ${found.ip}:${found.port}`);
   };
 
+  // --- Windows Mobile Hotspot (one-click hotspot-direct method) ---
+
+  const refreshHotspot = async () => {
+    try {
+      const s = await invoke<HotspotStatus>("hotspot_status");
+      setHotspotStatus(s);
+    } catch {
+      // Hotspot control unavailable (non-Windows / no profile): the card
+      // shows the manual fallback; poll retries stay silent.
+    }
+  };
+
+  // Initial read + light poll so the card reflects a hotspot toggled in
+  // Windows Settings as well as one started from this button, and shows
+  // the connected-client count while on.
+  useEffect(() => {
+    void refreshHotspot();
+    const timer = setInterval(() => {
+      void refreshHotspot();
+    }, 5000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const turnHotspotOn = async () => {
+    if (hotspotBusy) return;
+    clearStatus();
+    setHotspotBusy(true);
+    try {
+      const s = await invoke<HotspotStatus>("hotspot_start");
+      setHotspotStatus(s);
+      appendLog(`Hotspot on: ${s.ssid} (${s.band})`);
+      // The phone will appear via LAN discovery once it joins.
+      if (discoveryId === null) void startDiscovery();
+    } catch (e) {
+      fail("hotspot_start failed", e);
+    } finally {
+      setHotspotBusy(false);
+    }
+  };
+
+  const turnHotspotOff = async () => {
+    if (hotspotBusy) return;
+    clearStatus();
+    setHotspotBusy(true);
+    try {
+      const s = await invoke<HotspotStatus>("hotspot_stop");
+      setHotspotStatus(s);
+      appendLog("Hotspot off");
+    } catch (e) {
+      fail("hotspot_stop failed", e);
+    } finally {
+      setHotspotBusy(false);
+    }
+  };
+
+  // Scan-to-join QR for the phone's built-in Wi-Fi scanner / our Scan QR.
+  useEffect(() => {
+    let cancelled = false;
+    const s = hotspotStatus;
+    if (!s || s.state !== "on" || !s.ssid) {
+      setHotspotQrDataUrl("");
+      return;
+    }
+    const payload = `WIFI:T:WPA;S:${wifiQrEscape(s.ssid)};P:${wifiQrEscape(s.passphrase)};;`;
+    QRCode.toDataURL(payload, { width: 256, margin: 2 })
+      .then((url) => {
+        if (!cancelled) setHotspotQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setHotspotQrDataUrl("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hotspotStatus]);
+
   const pickHashFile = async () => {
     clearStatus();
     setHashResult("");
@@ -1107,19 +1204,86 @@ export default function App() {
       <section className="card">
         <h2>Connection methods</h2>
         <p className="hint">
-          <strong>Hotspot direct (fastest, same room):</strong> Turn on Windows
-          Mobile hotspot on this PC (Settings → Network &amp; Internet → Mobile
-          hotspot; choose the 5 GHz band if offered), connect the phone to that
-          hotspot Wi-Fi, then discover and send as usual. No router in the path.
+          <strong>Hotspot direct (fastest, same room):</strong> one click starts
+          this PC&apos;s mobile hotspot (5 GHz when supported); the other device
+          joins it directly — no router in the path, usually 2–4× faster than
+          same-router Wi-Fi.
         </p>
+        <div className="row">
+          <button
+            type="button"
+            onClick={() => void turnHotspotOn()}
+            disabled={hotspotBusy || hotspotStatus?.state === "on"}
+          >
+            Turn on hotspot (fastest)
+          </button>
+          <button
+            type="button"
+            onClick={() => void turnHotspotOff()}
+            disabled={hotspotBusy || hotspotStatus?.state !== "on"}
+          >
+            Turn off hotspot
+          </button>
+        </div>
+        {hotspotStatus ? (
+          <p className="discovery-status">
+            Hotspot: {hotspotStatus.state} — {hotspotStatus.ssid} (
+            {hotspotStatus.band}) · {hotspotStatus.client_count} client(s)
+            connected
+          </p>
+        ) : (
+          <p className="hint">
+            Hotspot control unavailable here — turn on Windows Mobile hotspot
+            manually (Settings → Network &amp; Internet → Mobile hotspot; 5 GHz
+            band if offered), then connect the other device as usual.
+          </p>
+        )}
+        {hotspotStatus?.state === "on" && hotspotStatus.ssid && (
+          <div className="qr-block">
+            <p className="hint">
+              On the phone, tap <strong>Join laptop hotspot</strong> (enter
+              network <strong>{hotspotStatus.ssid}</strong>, password{" "}
+              <strong>{hotspotStatus.passphrase}</strong>) or scan this with
+              the phone camera / Scan QR, then tap Discover peers here:
+            </p>
+            {hotspotQrDataUrl && (
+              <img
+                className="wan-qr-img"
+                src={hotspotQrDataUrl}
+                alt="Hotspot join QR code"
+              />
+            )}
+          </div>
+        )}
         <p className="hint">
-          <strong>Same Wi-Fi (default):</strong> Both devices on the same
+          <strong>Same Wi-Fi (default):</strong> both devices on the same
           Wi-Fi/LAN — discovery is automatic, nothing to configure.
+          <span className="row">
+            <button
+              type="button"
+              onClick={() => void startDiscovery()}
+              disabled={discoveryId !== null}
+            >
+              Use same Wi-Fi (start discovery)
+            </button>
+          </span>
         </p>
         <p className="hint">
-          <strong>Anywhere / mobile data:</strong> Set a signaling URL and pair
+          <strong>Anywhere / mobile data:</strong> set a signaling URL and pair
           with room + secret (or scan QR): works across networks including phone
           mobile data, direct P2P preferred with tunnel fallback.
+          <span className="row">
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById("wan-section")
+                  ?.scrollIntoView({ behavior: "smooth" })
+              }
+            >
+              Use anywhere / mobile data (WAN card below)
+            </button>
+          </span>
         </p>
       </section>
 
@@ -1256,7 +1420,7 @@ export default function App() {
         )}
       </section>
 
-      <section className="card">
+      <section className="card" id="wan-section">
         <h2>WAN (internet)</h2>
         <div className="row">
           <label htmlFor="wan-signaling-url">Signaling URL</label>

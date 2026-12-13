@@ -1102,6 +1102,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tokio",
  "transfer-core",
+ "windows",
 ]
 
 [[package]]

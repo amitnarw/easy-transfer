@@ -10,6 +10,16 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- One-click "join laptop hotspot" (WifiNetworkSpecifier): Android 13+
+         uses NEARBY_WIFI_DEVICES, older releases need fine location. The
+         specifier itself shows a system confirmation dialog (no silent join). -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <!-- Leanback/TV: both activities in one APK (phone + TV flavors in P1) -->
     <uses-feature android:name="android.software.leanback" android:required="false" />

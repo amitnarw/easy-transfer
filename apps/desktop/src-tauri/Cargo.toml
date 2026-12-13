@@ -20,5 +20,11 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 transfer-core = { path = "../../../core/transfer-core", features = ["direct-iroh"] }
 
+# Windows Mobile Hotspot control via WinRT (NetworkOperatorTetheringManager).
+# Version pinned to the 0.62.2 already resolved transitively (Tauri stack),
+# so the lockfile only gains feature gates, no new crates (offline-safe).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Networking_NetworkOperators", "Networking_Connectivity", "Win32_System_Com"] }
+
 # Standalone crate: keep it out of the root workspace (built with `cargo tauri build`).
 [workspace]

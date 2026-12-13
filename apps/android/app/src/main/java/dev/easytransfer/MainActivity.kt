@@ -5,10 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -225,6 +232,13 @@ private fun EasyTransferScreen() {
     var typedPhraseDisplay by remember { mutableStateOf("") }
     var wanQrPayload by remember { mutableStateOf<String?>(null) }
     val wanQrBitmap = remember(wanQrPayload) { wanQrPayload?.let { generateQrBitmap(it) } }
+    // Laptop-hotspot join fields (persisted so repeat joins are one tap).
+    var hotspotSsid by remember {
+        mutableStateOf(prefs.getString("hotspot_ssid", "").orEmpty())
+    }
+    var hotspotPass by remember {
+        mutableStateOf(prefs.getString("hotspot_pass", "").orEmpty())
+    }
     // Cache-copy local paths queued for a WAN send (populated by pick/share/
     // generated staging below, plus the WAN-only picker).
     val queuedFiles = remember { mutableStateListOf<File>() }
@@ -238,6 +252,13 @@ private fun EasyTransferScreen() {
             .putString(TransferService.KEY_SIGNALING_URL, signalingUrl)
             .putString(TransferService.KEY_WAN_ROOM_HEX, wanRoomHex)
             .putString(TransferService.KEY_WAN_SECRET_HEX, wanSecretHex)
+            .apply()
+    }
+
+    fun persistHotspotPrefs() {
+        prefs.edit()
+            .putString("hotspot_ssid", hotspotSsid)
+            .putString("hotspot_pass", hotspotPass)
             .apply()
     }
 
@@ -393,6 +414,88 @@ private fun EasyTransferScreen() {
         }
     }
 
+    /**
+     * One-click join of the laptop's hotspot via [WifiNetworkSpecifier]
+     * (Android 10+): the system shows a confirmation dialog (Android
+     * forbids silent joins), and on approval we bind this process to the
+     * local-only network so transfer sockets reach the PC, then start
+     * discovery automatically. Pre-10 devices fall back to the system
+     * Wi-Fi settings screen.
+     */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    fun joinHotspot() {
+        val ssid = hotspotSsid.trim()
+        if (ssid.isEmpty()) {
+            log("Enter the laptop hotspot network name first (or scan its QR)")
+            return
+        }
+        val builder = WifiNetworkSpecifier.Builder().setSsid(ssid)
+        if (hotspotPass.isNotEmpty()) builder.setWpa2Passphrase(hotspotPass)
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .setNetworkSpecifier(builder.build())
+            .build()
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        log("Joining laptop hotspot '$ssid' — confirm on the system dialog…")
+        try {
+            cm.requestNetwork(request, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    cm.bindProcessToNetwork(network)
+                    log("joined hotspot '$ssid'; discovering peers…")
+                    val intent = Intent(context, TransferService::class.java).apply {
+                        action = TransferService.ACTION_DISCOVER
+                    }
+                    ContextCompat.startForegroundService(context, intent)
+                }
+
+                override fun onLost(network: Network) {
+                    cm.bindProcessToNetwork(null)
+                    log("hotspot network lost")
+                }
+
+                override fun onUnavailable() {
+                    log("hotspot join unavailable (declined, or wrong network/password?)")
+                }
+            }, android.os.Handler(Looper.getMainLooper()))
+        } catch (t: Throwable) {
+            log("hotspot join failed: ${t.message}")
+        }
+    }
+
+    val hotspotPermLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    joinHotspot()
+                }
+            } else {
+                log("Wi-Fi permission denied — join the hotspot from system Wi-Fi settings instead")
+            }
+        }
+
+    fun requestJoinHotspot() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            log("In-app hotspot join needs Android 10+; opening Wi-Fi settings")
+            try {
+                context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+            } catch (t: Throwable) {
+                log("Wi-Fi settings open failed: ${t.message}")
+            }
+            return
+        }
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.NEARBY_WIFI_DEVICES
+        } else {
+            Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        if (ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED) {
+            joinHotspot()
+        } else {
+            hotspotPermLauncher.launch(perm)
+        }
+    }
+
     // Share-sheet entry: ACTION_SEND with EXTRA_STREAM (single file).
     // Standard launch mode -> each share opens a fresh instance whose
     // LaunchedEffect consumes the intent exactly once.
@@ -493,7 +596,13 @@ private fun EasyTransferScreen() {
                 GmsBarcodeScanning.getClient(context, options).startScan()
                     .addOnSuccessListener { barcode ->
                         val raw = barcode.rawValue.orEmpty()
-                        if (applyQrPayload(raw)) {
+                        val wifi = parseWifiQr(raw)
+                        if (wifi != null) {
+                            hotspotSsid = wifi.first
+                            hotspotPass = wifi.second
+                            persistHotspotPrefs()
+                            log("Laptop hotspot QR scanned: '${wifi.first}' — tap Join laptop hotspot below")
+                        } else if (applyQrPayload(raw)) {
                             log("QR peer applied")
                         } else {
                             log("QR rejected: not an EasyTransfer payload")
@@ -805,20 +914,49 @@ private fun EasyTransferScreen() {
         Text("Connection methods", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "• Hotspot direct (fastest, same room): Join the laptop's mobile-hotspot " +
-                "Wi-Fi first (laptop: Windows Mobile hotspot ON, 5 GHz band if offered), " +
-                "then discover and send as usual. No router in the path.",
+            "• Hotspot direct (fastest, same room): tap \"Turn on hotspot\" on the " +
+                "PC, then join its network here (type it, or Scan QR above). No " +
+                "router in the path.",
             style = MaterialTheme.typography.bodySmall
         )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = hotspotSsid,
+            onValueChange = { hotspotSsid = it; persistHotspotPrefs() },
+            label = { Text("Laptop hotspot network (SSID)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = hotspotPass,
+            onValueChange = { hotspotPass = it; persistHotspotPrefs() },
+            label = { Text("Hotspot password") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { requestJoinHotspot() }) { Text("Join laptop hotspot") }
         Spacer(Modifier.height(4.dp))
+        Button(
+            onClick = {
+                try {
+                    context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                } catch (t: Throwable) {
+                    log("Wi-Fi settings open failed: ${t.message}")
+                }
+            }
+        ) { Text("Open Wi-Fi settings instead") }
+        Spacer(Modifier.height(8.dp))
         Text(
-            "• Same Wi-Fi (default): Phone and PC on the same Wi-Fi/LAN — discovery is automatic.",
+            "• Same Wi-Fi (default): Phone and PC on the same Wi-Fi/LAN — tap " +
+                "Discover peers above; discovery is automatic.",
             style = MaterialTheme.typography.bodySmall
         )
         Spacer(Modifier.height(4.dp))
         Text(
             "• Anywhere / mobile data: Set the signaling URL and pair by room + secret " +
-                "(or scan QR) — works across networks incl. mobile data.",
+                "(or scan QR) in the WAN section above — works across networks incl. mobile data.",
             style = MaterialTheme.typography.bodySmall
         )
     }
@@ -865,6 +1003,41 @@ private fun EasyTransferScreen() {
             }
         )
     }
+}
+
+/**
+ * Parse a standard Wi-Fi join QR (`WIFI:T:WPA;S:<ssid>;P:<pass>;;`, as
+ * shown by the PC's one-click hotspot card) into (ssid, passphrase).
+ * Backslash-escaped separators (`\;`, `\,`, `\:`…) inside fields are
+ * honored. Returns null for non-WIFI payloads or a missing/blank S.
+ */
+private fun parseWifiQr(raw: String): Pair<String, String>? {
+    if (!raw.startsWith("WIFI:")) return null
+    val body = raw.removePrefix("WIFI:")
+    val tokens = mutableListOf<String>()
+    val current = StringBuilder()
+    var escaped = false
+    for (ch in body) {
+        when {
+            escaped -> { current.append(ch); escaped = false }
+            ch == '\\' -> escaped = true
+            ch == ';' -> { tokens.add(current.toString()); current.clear() }
+            else -> current.append(ch)
+        }
+    }
+    if (escaped) current.append('\\')
+    if (current.isNotEmpty()) tokens.add(current.toString())
+    var ssid = ""
+    var pass = ""
+    for (token in tokens) {
+        val idx = token.indexOf(':')
+        if (idx <= 0) continue
+        when (token.substring(0, idx)) {
+            "S" -> ssid = token.substring(idx + 1)
+            "P" -> pass = token.substring(idx + 1)
+        }
+    }
+    return if (ssid.isNotBlank()) ssid to pass else null
 }
 
 /**

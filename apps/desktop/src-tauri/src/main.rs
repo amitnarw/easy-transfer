@@ -1179,6 +1179,279 @@ async fn stop_serve(state: State<'_, AppState>, id: String) -> Result<(), String
     cancel_by_id(&state.shared(), &id)
 }
 
+// ---------- Windows Mobile Hotspot commands ----------
+//
+// One-click "Hotspot direct": drive Windows Mobile Hotspot through the
+// WinRT NetworkOperatorTetheringManager instead of sending the user to
+// Settings. Spike-verified 2026-12-13 from an unpackaged Rust binary
+// (experiments/hotspot-spike): manager creation, SSID/passphrase read,
+// 5 GHz band configure and start/stop all succeed; state On=1/Off=2,
+// operation Success=0/AlreadyOn=9. The phone then joins this hotspot
+// and the existing LAN discovery/send path runs unchanged over the
+// hotspot subnet (typically 192.168.137.0/24).
+
+#[derive(Debug, Clone, Serialize)]
+struct HotspotStatus {
+    state: String,
+    ssid: String,
+    passphrase: String,
+    band: String,
+    five_ghz_supported: bool,
+    client_count: u32,
+}
+
+#[cfg(windows)]
+mod hotspot {
+    use super::HotspotStatus;
+    use windows::Networking::Connectivity::{ConnectionProfile, NetworkInformation};
+    use windows::Networking::NetworkOperators::{
+        NetworkOperatorTetheringManager, TetheringOperationalState, TetheringWiFiBand,
+    };
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+    fn ensure_com() {
+        // Best-effort MTA init on the calling (command) thread. S_FALSE /
+        // RPC_E_CHANGED_MODE on re-init or a pre-initialized apartment are
+        // fine: the WinRT calls below are apartment-agnostic once COM is up.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    }
+
+    fn err_str(what: &str, e: &windows::core::Error) -> String {
+        format!("{what}: {e}")
+    }
+
+    fn manager() -> Result<NetworkOperatorTetheringManager, String> {
+        ensure_com();
+        // Prefer the internet connection profile (the uplink the hotspot
+        // shares); fall back to the first connection profile so a hotspot
+        // can still start on a machine whose uplink has no internet route
+        // (LAN-only transfer does not need one).
+        let profile: ConnectionProfile =
+            match NetworkInformation::GetInternetConnectionProfile() {
+                Ok(p) => p,
+                Err(_) => {
+                    let profiles = NetworkInformation::GetConnectionProfiles()
+                        .map_err(|e| err_str("hotspot profiles read failed", &e))?;
+                    let iter = profiles
+                        .First()
+                        .map_err(|e| err_str("hotspot profiles read failed", &e))?;
+                    let advanced = iter
+                        .MoveNext()
+                        .map_err(|e| err_str("hotspot profiles read failed", &e))?;
+                    if !advanced {
+                        return Err("no network connection profile for hotspot".into());
+                    }
+                    iter.Current()
+                        .map_err(|e| err_str("hotspot profile read failed", &e))?
+                }
+            };
+        NetworkOperatorTetheringManager::CreateFromConnectionProfile(&profile)
+            .map_err(|e| err_str("hotspot manager creation failed", &e))
+    }
+
+    fn band_name(band: i32) -> &'static str {
+        match band {
+            0 => "auto",
+            1 => "2.4 GHz",
+            2 => "5 GHz",
+            3 => "6 GHz",
+            _ => "unknown",
+        }
+    }
+
+    fn status_of(m: &NetworkOperatorTetheringManager) -> Result<HotspotStatus, String> {
+        let state = match m.TetheringOperationalState() {
+            Ok(TetheringOperationalState::On) => "on",
+            Ok(TetheringOperationalState::Off) => "off",
+            Ok(TetheringOperationalState::InTransition) => "transition",
+            _ => "unknown",
+        }
+        .to_string();
+        let cfg = m
+            .GetCurrentAccessPointConfiguration()
+            .map_err(|e| err_str("hotspot config read failed", &e))?;
+        let ssid = cfg
+            .Ssid()
+            .map(|s| s.to_string())
+            .map_err(|e| err_str("hotspot SSID read failed", &e))?;
+        let passphrase = cfg
+            .Passphrase()
+            .map(|s| s.to_string())
+            .map_err(|e| err_str("hotspot passphrase read failed", &e))?;
+        let band = cfg.Band().map(|b| b.0).unwrap_or(-1);
+        let five_ghz_supported = cfg
+            .IsBandSupported(TetheringWiFiBand::FiveGigahertz)
+            .unwrap_or(false);
+        Ok(HotspotStatus {
+            state,
+            ssid,
+            passphrase,
+            band: band_name(band).to_string(),
+            five_ghz_supported,
+            client_count: m.ClientCount().unwrap_or(0),
+        })
+    }
+
+    fn operation_error(what: &str, status: i32, extra: String) -> String {
+        let name = match status {
+            0 => "Success",
+            1 => "Unknown",
+            2 => "MobileBroadbandDeviceOff",
+            3 => "WiFiDeviceOff",
+            4 => "EntitlementCheckTimeout",
+            5 => "EntitlementCheckFailure",
+            6 => "OperationInProgress",
+            7 => "BluetoothDeviceOff",
+            8 => "NetworkLimitedConnectivity",
+            9 => "AlreadyOn",
+            10 => "RadioRestriction",
+            11 => "BandInterference",
+            _ => "Other",
+        };
+        if extra.is_empty() {
+            format!("{what} failed: {name} ({status})")
+        } else {
+            format!("{what} failed: {name} ({status}): {extra}")
+        }
+    }
+
+    // WinRT/COM objects are !Send, so the async work runs on a
+    // per-call current-thread runtime inside `spawn_blocking` (the
+    // same shape the spike used); the Tauri command futures only ever
+    // hold owned, Send results.
+    fn run_current_thread<F, Fut>(f: F) -> Result<HotspotStatus, String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<HotspotStatus, String>>,
+    {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("hotspot runtime init failed: {e}"))?;
+        rt.block_on(f())
+    }
+
+    pub fn status_blocking() -> Result<HotspotStatus, String> {
+        let m = manager()?;
+        status_of(&m)
+    }
+
+    pub fn start_blocking() -> Result<HotspotStatus, String> {
+        run_current_thread(start_async)
+    }
+
+    pub fn stop_blocking() -> Result<HotspotStatus, String> {
+        run_current_thread(stop_async)
+    }
+
+    async fn start_async() -> Result<HotspotStatus, String> {
+        let m = manager()?;
+        // Prefer 5 GHz when the band is still Auto: single-hop, wide
+        // channel, far faster than 2.4 GHz for a room-scale transfer.
+        // Best-effort: a configure failure must not block starting.
+        if let Ok(cfg) = m.GetCurrentAccessPointConfiguration() {
+            let band_now = cfg.Band().map(|b| b.0).unwrap_or(-1);
+            if band_now == 0
+                && cfg
+                    .IsBandSupported(TetheringWiFiBand::FiveGigahertz)
+                    .unwrap_or(false)
+            {
+                if cfg.SetBand(TetheringWiFiBand::FiveGigahertz).is_ok() {
+                    if let Ok(op) = m.ConfigureAccessPointAsync(&cfg) {
+                        let _ = op.await;
+                    }
+                }
+            }
+        }
+        let op = m
+            .StartTetheringAsync()
+            .map_err(|e| err_str("hotspot start failed", &e))?;
+        let result = op
+            .await
+            .map_err(|e| err_str("hotspot start failed", &e))?;
+        check_result("hotspot start", &result)?;
+        status_of(&m)
+    }
+
+    async fn stop_async() -> Result<HotspotStatus, String> {
+        let m = manager()?;
+        let op = m
+            .StopTetheringAsync()
+            .map_err(|e| err_str("hotspot stop failed", &e))?;
+        let result = op
+            .await
+            .map_err(|e| err_str("hotspot stop failed", &e))?;
+        check_result("hotspot stop", &result)?;
+        status_of(&m)
+    }
+
+    fn check_result(
+        what: &str,
+        result: &windows::Networking::NetworkOperators::NetworkOperatorTetheringOperationResult,
+    ) -> Result<(), String> {
+        let status = result.Status().map(|s| s.0).unwrap_or(-1);
+        // 0 = Success, 9 = AlreadyOn: both satisfy the caller's intent
+        // (on for start, off/idempotent for stop).
+        if status == 0 || status == 9 {
+            return Ok(());
+        }
+        let extra = result
+            .AdditionalErrorMessage()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        Err(operation_error(what, status, extra))
+    }
+}
+
+#[cfg(windows)]
+use hotspot::{start_blocking as hotspot_start_impl, status_blocking as hotspot_status_impl, stop_blocking as hotspot_stop_impl};
+
+#[cfg(not(windows))]
+fn hotspot_status_impl() -> Result<HotspotStatus, String> {
+    Err("hotspot control is Windows-only".into())
+}
+
+#[cfg(not(windows))]
+fn hotspot_start_impl() -> Result<HotspotStatus, String> {
+    Err("hotspot control is Windows-only".into())
+}
+
+#[cfg(not(windows))]
+fn hotspot_stop_impl() -> Result<HotspotStatus, String> {
+    Err("hotspot control is Windows-only".into())
+}
+
+async fn hotspot_via_blocking(
+    f: fn() -> Result<HotspotStatus, String>,
+) -> Result<HotspotStatus, String> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn hotspot_status() -> Result<HotspotStatus, String> {
+    hotspot_via_blocking(hotspot_status_impl).await
+}
+
+#[tauri::command]
+async fn hotspot_start(app: tauri::AppHandle) -> Result<HotspotStatus, String> {
+    let status = hotspot_via_blocking(hotspot_start_impl).await?;
+    emit_log(
+        &app,
+        format!(
+            "[easy-transfer] hotspot on: {} ({}, {} client(s))",
+            status.ssid, status.band, status.client_count
+        ),
+    );
+    Ok(status)
+}
+
+#[tauri::command]
+async fn hotspot_stop(app: tauri::AppHandle) -> Result<HotspotStatus, String> {
+    let status = hotspot_via_blocking(hotspot_stop_impl).await?;
+    emit_log(&app, "[easy-transfer] hotspot off");
+    Ok(status)
+}
+
 // ---------- WAN (internet) commands ----------
 
 #[tauri::command]
@@ -2020,7 +2293,10 @@ fn main() {
             start_wan_receive,
             start_wan_send,
             start_direct_receive,
-            start_direct_send
+            start_direct_send,
+            hotspot_status,
+            hotspot_start,
+            hotspot_stop
         ])
         .run(tauri::generate_context!())
         .expect("error while running EasyTransfer");
