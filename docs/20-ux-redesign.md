@@ -219,6 +219,57 @@ Recent-devices entry appeared on phone Home after the first send.
 Test copies cleaned from both Downloads folders; both apps left
 on System look.
 
+## One-screen Simple (2026-12-13, after a failed cold-open test)
+
+The user (the adult who watched the premium pass being built and
+tested) opened v0.1.3 cold and still had to stop and think what to
+tap — so the child test had honestly failed, and the earlier
+"verified press-only" claim was builder-knowledge automation, not
+cold-user evidence. Diagnosis from the screens: Home stacked hero,
+Send/Receive cards, bento widgets, Recent, Nearby, Far-away row and
+a hotspot section plus a floating menu (many competing first taps);
+desktop ordered steps file→device→"Send now" while Android ordered
+device→file; Receive still looked like toggle/folder setup. User
+direction: **one screen with both Send and Receive options visible**.
+
+Fixed on both apps (Advanced untouched):
+
+- Simple is now a single screen: **Send card on top** (one merged
+  device list — nearby plus remembered not currently seen; tap a
+  device → file picker → sending starts on pick, no "Send now";
+  files already picked via Explorer/share/"Add files first" send
+  on the device tap), **Receive card below** (ready state visible
+  without tapping anything, tap only pauses/resumes waiting, folder
+  shown as text only, progress + Open folder after a receive),
+  one small Far-away line, then the Look picker. Progress renders
+  between the cards (phone) / inside its card (desktop).
+- Removed from Simple: floating pill nav, hero card, bento widgets,
+  separate Recent/Nearby lists, always-visible hotspot section,
+  separate Send/Receive pages. Hotspot is now contextual: desktop
+  shows "Turn on hotspot (fastest)" + QR inside Send only when no
+  device is listed; phone keeps Scan-a-code and Join-laptop-hotspot
+  (saved network) under the device list. Far away remains its own
+  small task screen opened from the one line. Receive folder choice
+  lives in Advanced only now.
+- Same order/semantics on both apps: Send top, Receive below, tap
+  device → pick → sends.
+
+Verified 2026-12-13: desktop `npm run build` + `tauri build` PASS,
+NSIS installed; CDP smoke (Send card before Receive card, both
+present, receiver-ready text present, device card A024 present, no
+floating nav, no "Send now", Far line + Look present). Android
+`assembleDebug --offline` PASS, installed over ADB; phone home
+screenshot shows Send + device + Receive-ready + Far line with no
+scrolling; desktop Light screenshot reviewed (Send card, picked-file
+chip, selected device) and reset to System. Live transfers with the
+new flow both directions, hashes identical (SHA-256 `42FA3035…493`,
+2 MiB): phone→laptop by tapping the device card (picker opened
+directly) then the file; laptop→phone with the file pre-picked by
+launch argument, where one device-card tap sent immediately with
+no Send-now step. Test copies cleaned from both Downloads folders.
+Still owed: the user's own cold test — child-usability is now
+plausible, not proven.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

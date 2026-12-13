@@ -241,7 +241,14 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
       line-icon set (no emoji), and smooth motion — staggered
       entrances, radar pulse, counting % ring, glass hero +
       floating menu; live transfers both ways with no typing,
-      hashes identical.
+      hashes identical. Later same evening, after the owner's cold-open
+      test failed ("I myself won't be able to use it"), Simple was
+      collapsed to ONE screen on both apps: a Send card (tap the device,
+      pick a file, it sends — no separate Send page or "Send now") and a
+      Receive card under it (ready shown at a glance), with the floating
+      menu, hero and duplicate lists removed; live transfers both ways
+      with the new flow, hashes identical. The owner's own cold test is
+      still the real acceptance check.
 - [ ] P3 — WAN (signaling + iroh direct primary / signaling-tunnel fallback, SPAKE2 pairing) — Gates 1–3 + Gate 5 PC legs pass, Gate 4 closed by user decision 2026-12-13 (2 mobile completions + 1 incomplete, count waived), Wi-Fi 4 GiB longevity PASS (361.23 s); Gate 5 formal firewall leg PASS 2026-12-13 (offer-fallback fix + rerun); Phase 4 free hosting PARKED (BYO shipped, Vercel web config-ready)
 - [ ] P4 — Browser receiver + 1→N swarm mode — spikes 0–3 PASS 2026-12-13: JS interop + no-mTLS E2E + real-Rust resume + `web/receiver/` UI with FS-Access sink (`docs/16`); prepare prompt + bounded inflow + QR display PASS 2026-12-13; native-picker live test next (Blob mode live PASS 2026-12-13, hash-identical); swarm spikes PASS incl. signaling-mediated multi-peer rooms (production sender mode pending); Vercel static hosting config-ready (`vercel.json`), signaling stays BYO `wss://`
 - [ ] P5 — iOS (Compose Multiplatform) — DEFERRED by user 2026-12-13 (no macOS/Xcode host; with macOS/Linux Tauri targets)
