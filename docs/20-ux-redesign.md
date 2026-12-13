@@ -86,13 +86,45 @@ person say this out loud? If not, rewrite.
   respect. The full old console is unchanged under
   **Advanced tools** (same commands/handlers).
 - Verified: `npm run build` PASS; `npm run tauri build` PASS
-  (NSIS + MSI produced). Live click-through + Android parity next.
+  (NSIS + MSI produced). Live CDP click-through 2026-12-13 PASS:
+  home shows no Fingerprint/console text, Send view shows
+  "Tap the device" + Look button, Advanced tools restores the full
+  console. Screenshots reviewed (warm light theme renders as
+  intended). Installed GUI silently upgraded via the new NSIS.
+
+## Android Inc 2 (2026-12-13)
+
+Same staging and words as desktop:
+
+- Default screen: **Home (Send files / Receive files big buttons)
+  → Send (tap device → choose file; the pick sends) / Receive
+  ("Be ready to receive")**. Old console under **Advanced tools**.
+- Peer field now defaults empty (was a leftover hard-coded
+  developer IP). Device buttons show friendly name + Ready/Selected,
+  no addresses.
+- One shared scan handler: hotspot QR auto-joins (system dialog
+  still required by Android), device QR picks the device and jumps
+  to Send. Buttons read "Scan a code".
+- Receive prompt rewritten like desktop ("Receive files?",
+  who/what/total/where, "Always receive from this device",
+  Yes, receive / No). Fingerprint no longer shown.
+- Material light theme matching desktop (teal primary, warm
+  background). Bug caught by on-device screenshot: the light
+  colorScheme alone left the window background dark (black text on
+  black) — fixed by painting the theme background on the root
+  Column; re-screenshot verified readable.
+- Service status lines mapped to plain sentences for simple
+  screens (`humanStatus`); raw lines stay in the Advanced log.
+- Verified: `assembleDebug --offline` PASS; installed on the phone
+  over ADB; home/send screens driven live (Send tap → device step
+  rendered). Regression: phone→GUI generated 16 MiB over LAN
+  through the rewired UI, GUI auto-accepted (trusted), BLAKE3 of
+  received file (`10eda199…758b02`) identical to phone-side hash.
 
 ## Still to do
 
-- Android parity: same home/send/receive staging, same words,
-  Material light theme, prompt rewrite.
-- Live tests: first-time user with no help (same Wi-Fi send,
+- Live first-time-user test with no help (same Wi-Fi send,
   hotspot, anywhere QR, receive accept/decline); target <60s to
-  first send, ≤3 decisions, no typing.
+  first send, ≤3 decisions, no typing. Needs a person at the phone
+  for the file picker + hotspot system dialog.
 - Browser receiver gets the same words/theme when it is unparked.

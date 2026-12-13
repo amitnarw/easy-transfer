@@ -21,6 +21,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +40,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -99,7 +102,22 @@ class MainActivity : ComponentActivity() {
         // makes the cert fingerprint available before the service starts.
         TransferService.ensureIdentity(this)
         setContent {
-            MaterialTheme {
+            // Warm light theme, same feel as the desktop app.
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = Color(0xFF0F766E),
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xFFD7F2EA),
+                    onPrimaryContainer = Color(0xFF07332F),
+                    background = Color(0xFFF6F3EC),
+                    onBackground = Color(0xFF1C2521),
+                    surface = Color.White,
+                    onSurface = Color(0xFF1C2521),
+                    surfaceVariant = Color(0xFFFBFAF6),
+                    onSurfaceVariant = Color(0xFF68756E),
+                    error = Color(0xFFB91C1C),
+                ),
+            ) {
                 EasyTransferScreen()
             }
         }
@@ -211,10 +229,16 @@ private fun EasyTransferScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val logLines = remember { mutableStateListOf<String>() }
-    var peer by remember { mutableStateOf("192.168.29.103:53317") }
+    var peer by remember { mutableStateOf("") }
     var receiveFolder by remember { mutableStateOf(safFolderLabel(context)) }
     var sending by remember { mutableStateOf(false) }
     var lastServiceStatus by remember { mutableStateOf("") }
+
+    // Simple screens (default): home -> send / receive, one step at a
+    // time. The full console stays under "Advanced tools".
+    var screen by remember { mutableStateOf("home") }
+    var advanced by remember { mutableStateOf(false) }
+    var lanReceiving by remember { mutableStateOf(false) }
 
     val prefs = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
     var signalingUrl by remember {
@@ -247,6 +271,23 @@ private fun EasyTransferScreen() {
         logLines.add(msg)
     }
 
+    /** Plain-words version of a service status line for the simple screens. */
+    fun humanStatus(s: String): String {
+        val lower = s.lowercase(Locale.US)
+        return when {
+            s.isBlank() || s == "idle" -> "Ready when you are."
+            lower.contains("sent ") || lower.contains("complete") || lower.contains("done") ->
+                "Done. The file arrived."
+            lower.contains("sending") -> "Sending your file…"
+            lower.contains("discover") -> "Looking for devices…"
+            lower.contains("receiv") -> "Receiving…"
+            lower.contains("listen") || lower.contains("waiting") -> "Ready. Waiting for files."
+            lower.contains("fail") || lower.contains("error") || lower.contains("unavailable") ->
+                "Something went wrong. Try again."
+            else -> "Working…"
+        }
+    }
+
     fun persistWanPrefs() {
         prefs.edit()
             .putString(TransferService.KEY_SIGNALING_URL, signalingUrl)
@@ -267,6 +308,23 @@ private fun EasyTransferScreen() {
     val transferProgress by TransferService.progress.collectAsState()
     val wanReceiving by TransferService.wanServing.collectAsState()
     val wanSending by TransferService.wanSending.collectAsState()
+
+    // Shared plain progress block for the simple screens.
+    val simpleProgress: @Composable () -> Unit = {
+        if (transferProgress >= 0f) {
+            Spacer(Modifier.height(16.dp))
+            Text(humanStatus(serviceStatus), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { transferProgress },
+                modifier = Modifier.fillMaxWidth().height(12.dp),
+            )
+            Text(
+                "${(transferProgress * 100).toInt()}%",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
     LaunchedEffect(serviceStatus) {
         if (serviceStatus.isNotEmpty() && serviceStatus != lastServiceStatus) {
             lastServiceStatus = serviceStatus
@@ -289,8 +347,8 @@ private fun EasyTransferScreen() {
                 "load failed: ${t.message}"
             }
         }
-        log("engineVersion=$version")
-        log("Ready. Same Wi-Fi as PC required.")
+        log("engine $version")
+        log("Ready when you are.")
         // Needed so background receive prompts are visible in the shade.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -512,6 +570,34 @@ private fun EasyTransferScreen() {
         }
     }
 
+    /** Scan a code: a laptop hotspot code joins it; a device code picks that device. */
+    fun startQrScan() {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build()
+        GmsBarcodeScanning.getClient(context, options).startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue.orEmpty()
+                val wifi = parseWifiQr(raw)
+                when {
+                    wifi != null -> {
+                        hotspotSsid = wifi.first
+                        hotspotPass = wifi.second
+                        persistHotspotPrefs()
+                        log("Hotspot code read. Joining now…")
+                        requestJoinHotspot()
+                    }
+                    applyQrPayload(raw) -> {
+                        log("Code read. That device is picked.")
+                        screen = "send"
+                    }
+                    else -> log("That code didn't work. Try scanning it again.")
+                }
+            }
+            .addOnFailureListener { e -> log("Code scan didn't work: ${e.message}") }
+            .addOnCanceledListener { log("Code scan stopped.") }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             prepareAndQueueSend(
@@ -539,13 +625,174 @@ private fun EasyTransferScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp)
     ) {
+        if (!advanced) {
+            Row(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { advanced = true }) { Text("Advanced tools") }
+            }
+            when (screen) {
+                "send" -> {
+                    TextButton(onClick = { screen = "home" }) { Text("‹ Home") }
+                    Text("Send files", style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(12.dp))
+                    Text("1. Tap your laptop", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    if (discovered.isEmpty()) {
+                        Text(
+                            "No devices yet. Make sure both are on the same Wi-Fi, then tap below.",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                val intent = Intent(context, TransferService::class.java).apply {
+                                    action = TransferService.ACTION_DISCOVER
+                                }
+                                ContextCompat.startForegroundService(context, intent)
+                            },
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                        ) { Text("Look for devices") }
+                    } else {
+                        discovered.forEach { p ->
+                            val selected = peer == p.address
+                            val name = p.label.substringBefore(" (").ifBlank { p.label }
+                            Button(
+                                onClick = {
+                                    peer = p.address
+                                    setExpectedFp(context, p.fingerprint)
+                                    log("device picked: ${p.label}")
+                                },
+                                modifier = Modifier.fillMaxWidth().height(64.dp),
+                            ) {
+                                Text(
+                                    if (selected) "✓ $name · Selected" else "$name · Ready",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (peer.isBlank()) "You haven’t picked a device yet."
+                        else "Good — that device is picked.",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text("2. Choose a file", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { picker.launch(arrayOf("*/*")) },
+                        enabled = peer.isNotBlank() && !sending,
+                        modifier = Modifier.fillMaxWidth().height(64.dp),
+                    ) { Text("Choose a file to send", style = MaterialTheme.typography.titleMedium) }
+                    Text(
+                        "The file sends as soon as you pick it. If sending stops, choose it " +
+                            "again — it continues where it stopped.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = { startQrScan() },
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                    ) { Text("Scan a code") }
+                    if (hotspotSsid.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { requestJoinHotspot() },
+                            modifier = Modifier.fillMaxWidth().height(56.dp),
+                        ) { Text("Join laptop hotspot") }
+                        Text(
+                            "Fastest when your laptop is right here. No router in between.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    simpleProgress()
+                }
+                "receive" -> {
+                    TextButton(onClick = { screen = "home" }) { Text("‹ Home") }
+                    Text("Receive files", style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        if (lanReceiving) "● Ready. Waiting for files."
+                        else "○ Not ready yet",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Tap the big button. Then send from your laptop.",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    if (!lanReceiving) {
+                        Button(
+                            onClick = {
+                                val dir = File(context.filesDir, "incoming").apply { mkdirs() }
+                                val intent = Intent(context, TransferService::class.java).apply {
+                                    action = TransferService.ACTION_SERVE
+                                    putExtra(TransferService.EXTRA_DIR, dir.absolutePath)
+                                }
+                                ContextCompat.startForegroundService(context, intent)
+                                lanReceiving = true
+                                log("ready to receive")
+                            },
+                            modifier = Modifier.fillMaxWidth().height(64.dp),
+                        ) { Text("Be ready to receive", style = MaterialTheme.typography.titleMedium) }
+                    } else {
+                        Button(
+                            onClick = {
+                                context.stopService(
+                                    Intent(context, TransferService::class.java),
+                                )
+                                lanReceiving = false
+                                log("stopped waiting for files")
+                            },
+                            modifier = Modifier.fillMaxWidth().height(64.dp),
+                        ) { Text("Stop waiting for files", style = MaterialTheme.typography.titleMedium) }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Files go to: $receiveFolder", style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { treePicker.launch(null) },
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                    ) { Text("Choose where files go") }
+                    simpleProgress()
+                }
+                else -> {
+                    Text("EasyTransfer", style = MaterialTheme.typography.headlineLarge)
+                    Text(
+                        "Send files between your phone and your laptop.",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = { screen = "send" },
+                        modifier = Modifier.fillMaxWidth().height(72.dp),
+                    ) { Text("📤  Send files", style = MaterialTheme.typography.titleLarge) }
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { screen = "receive" },
+                        modifier = Modifier.fillMaxWidth().height(72.dp),
+                    ) { Text("📥  Receive files", style = MaterialTheme.typography.titleLarge) }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Nearby? Hotspot is fastest. Open Send files to join it.",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    simpleProgress()
+                }
+            }
+        } else {
+        TextButton(onClick = { advanced = false }) { Text("‹ Back to simple") }
         Text("EasyTransfer", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "P1 slice: phone ↔ PC CLI, manual IP",
+            "Advanced tools — every setting, in one place.",
             style = MaterialTheme.typography.bodyMedium
         )
         Spacer(Modifier.height(16.dp))
@@ -588,30 +835,7 @@ private fun EasyTransferScreen() {
             }
         ) { Text("Discover peers") }
         Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = {
-                val options = GmsBarcodeScannerOptions.Builder()
-                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                    .build()
-                GmsBarcodeScanning.getClient(context, options).startScan()
-                    .addOnSuccessListener { barcode ->
-                        val raw = barcode.rawValue.orEmpty()
-                        val wifi = parseWifiQr(raw)
-                        if (wifi != null) {
-                            hotspotSsid = wifi.first
-                            hotspotPass = wifi.second
-                            persistHotspotPrefs()
-                            log("Laptop hotspot QR scanned: '${wifi.first}' — tap Join laptop hotspot below")
-                        } else if (applyQrPayload(raw)) {
-                            log("QR peer applied")
-                        } else {
-                            log("QR rejected: not an EasyTransfer payload")
-                        }
-                    }
-                    .addOnFailureListener { e -> log("QR scan failed: ${e.message}") }
-                    .addOnCanceledListener { log("QR scan cancelled") }
-            }
-        ) { Text("Scan QR") }
+        Button(onClick = { startQrScan() }) { Text("Scan a code") }
         if (transferProgress >= 0f) {
             Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(
@@ -959,6 +1183,7 @@ private fun EasyTransferScreen() {
                 "(or scan QR) in the WAN section above — works across networks incl. mobile data.",
             style = MaterialTheme.typography.bodySmall
         )
+        }
     }
 
     // Receive confirmation prompt (engine blocks on the bridge latch).
@@ -967,38 +1192,35 @@ private fun EasyTransferScreen() {
         var remember by remember(p.request.transferId) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { PreparePromptBridge.answer(false, remember = false) },
-            title = { Text("Accept transfer?") },
+            title = { Text("Receive files?") },
             text = {
                 Column {
                     val who = p.request.senderAlias.ifBlank { "unknown device" }
                     val via = if (p.request.via == "wan") " · via WAN" else ""
-                    Text("From $who (${p.request.peer})$via")
-                    if (p.request.senderFingerprint.isNotBlank()) {
-                        Text("Fingerprint ${p.request.senderFingerprint.take(8)}…")
-                    }
+                    Text("$who wants to send you files$via.")
                     Spacer(Modifier.height(8.dp))
                     p.request.files.forEach { f ->
                         Text("• ${f.name} — ${String.format(Locale.US, "%.1f", f.size.toDouble() / 1_000_000.0)} MB")
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Total ${String.format(Locale.US, "%.1f", p.request.totalBytes.toDouble() / 1_000_000.0)} MB" +
-                            " · Auto-rejects in 2 minutes"
+                        "${String.format(Locale.US, "%.1f", p.request.totalBytes.toDouble() / 1_000_000.0)} MB in total. " +
+                            "Files go to the folder you chose. If nobody taps, this goes away in 2 minutes."
                     )
                     Row {
                         Checkbox(checked = remember, onCheckedChange = { remember = it })
-                        Text("Trust this device")
+                        Text("Always receive from this device")
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { PreparePromptBridge.answer(true, remember = remember) }) {
-                    Text("Accept")
+                    Text("Yes, receive")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { PreparePromptBridge.answer(false, remember = false) }) {
-                    Text("Reject")
+                    Text("No")
                 }
             }
         )

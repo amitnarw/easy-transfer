@@ -1356,7 +1356,7 @@ export default function App() {
           >
             {advanced ? "Back to simple" : "Advanced tools"}
           </button>
-          <p className="version">Version {version}</p>
+          {advanced && <p className="version">Version {version}</p>}
         </div>
       </header>
 
