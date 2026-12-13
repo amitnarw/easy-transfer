@@ -262,8 +262,10 @@ Status (2026-12-13): the list above is the original research target.
 Current shipped path is iroh direct (free public N0 relays) with the
 signaling tunnel as fallback; Cloudflare TURN is not in the shipped
 path (free-only constraint — reportedly requires a billing card), and
-the reference signaling hosting choice is the pending Phase 4
-free-tier/self-host decision (`docs/14`, `docs/15`).
+the BYO self-host guide has landed (`docs/17-self-hosting.md` +
+`server/signaling/README.md`); a shipped public default endpoint
+remains parked by user decision 2026-12-13 (free-tier hosting
+choice deferred, `docs/14`/`docs/15`).
 
 ## Differentiators vs incumbents
 

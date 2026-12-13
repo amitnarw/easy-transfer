@@ -49,8 +49,10 @@ mobile direct transfers + 1 incomplete longevity attempt) and the
 "2 GB over mobile" gate are WAIVED by that decision.** Phase 4 is not
 started: its hosting shape is a pending free-tier/self-host (BYO)
 decision under the free-only constraint below — no paid hosting is
-planned — and was PARKED by user decision 2026-12-13 (decide later;
-BYO URL support unchanged meanwhile). JNI-context hardening
+planned — and the public hosted default was PARKED by user decision
+2026-12-13 (decide later; BYO URL support unchanged meanwhile). The
+BYO path itself is DONE: self-host guide `docs/17-self-hosting.md`
+(+ `server/signaling/README.md`) landed 2026-12-13. JNI-context hardening
 (`install_android_jni_context` via the Android-only `jni` 0.22.4 crate +
 Application-context global ref from Kotlin `NativeBridge`) is DONE
 and on-device verified 2026-12-13 (logcat "iroh Android JNI context
