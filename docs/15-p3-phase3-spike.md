@@ -322,6 +322,35 @@ Path logging now prints a `conn.paths()` snapshot at connect because
 selection usually happens during the handshake, before the event
 stream is subscribed.
 
-Remaining M2 work: phone receiver on mobile data (Wi-Fi off) with the
-rebuilt `.so`/APK, then gates 4-5 (direction/session alternation,
-UDP-blocked relay leg) and the >=5 min longevity leg.
+### M2h mobile-data run #1 (2026-12-13): path works, 86%, stall
+
+Rebuilt the arm64 `.so`/APK with the accept fix and ran the
+receiver-first mobile-data trial (Wi-Fi off, data toggled, tap Start
+direct receive at T+31 s, PC sender at T+90 s). The sender reached the
+phone over its carrier-mapped public IPv4
+(`152.59.83.96:58519`, holepunched from the advertised candidates) and
+logged `[direct] selected path: Ip(...)`; the direct TLS+mTLS layer came
+up. 43 of 50 chunks (172 MiB) arrived at ~0.65 MB/s over ~4.4 min; then
+the path went silent for 30 s and the receiver's QUIC connection timed
+out (`connection lost: timed out`), while the *sender* stayed blocked in
+`write_all` indefinitely: noq's idle timeout guards the receive side,
+not a writer flushing into a black hole. The receiver kept its partial
++ bitmap, so the next run resumes from 43/50.
+
+The exact stall trigger is not proven yet (carrier NAT rebinding vs.
+mobile path handover); the safety invariants are now enforced:
+
+- every transfer read/write is bounded by a 120 s stall guard, so a
+  black-holed path returns an error instead of hanging the sender;
+- the sender logs progress every 8 chunks and timestamps each direct
+  step (`[direct +Nms] ...`);
+- receiver direct steps go to logcat tag `EasyTransfer` (Android app
+  stderr is not visible), and Kotlin status changes are logged with
+  logcat timestamps;
+- the trial keeps mobile data up until the SAF copy lands, because
+  restoring Wi-Fi mid-transfer fires the network-change callback and
+  tears down the direct endpoint.
+
+Next: rerun the same 200 MB trial to resume the missing 7 chunks,
+then gates 4-5 (direction/session alternation, UDP-blocked relay leg)
+and the >=5 min longevity leg.

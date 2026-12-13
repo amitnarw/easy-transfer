@@ -155,6 +155,61 @@ where
     Ok(buf)
 }
 
+// ---------- stalled-path guard + direct-path tracing ----------
+
+/// A peer that writes into a black-holed path can block a QUIC
+/// `write_all` forever: noq's idle timeout guards the receive side, but
+/// the sender kept flushing chunks after the path went silent (observed
+/// on mobile data, docs/15 M2h). Bound every transfer read/write so a
+/// stalled path surfaces as an error the caller can retry/resume.
+const STREAM_STALL_TIMEOUT_SECS: u64 = 120;
+
+async fn stall_guard<F, T>(what: &str, fut: F) -> anyhow::Result<T>
+where
+    F: std::future::Future<Output = anyhow::Result<T>>,
+{
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(STREAM_STALL_TIMEOUT_SECS),
+        fut,
+    )
+    .await
+    {
+        Ok(res) => res,
+        Err(_) => anyhow::bail!(
+            "{what} stalled for {STREAM_STALL_TIMEOUT_SECS}s (no progress); \
+             the network path may have changed"
+        ),
+    }
+}
+
+/// Log a direct-path step. Android app stderr is not visible in logcat,
+/// so route it through liblog there; desktop shells get stderr.
+#[cfg(feature = "direct-iroh")]
+fn log_direct(msg: &str) {
+    #[cfg(target_os = "android")]
+    {
+        #[link(name = "log")]
+        extern "C" {
+            fn __android_log_write(
+                prio: i32,
+                tag: *const std::ffi::c_char,
+                text: *const std::ffi::c_char,
+            ) -> i32;
+        }
+        use std::ffi::CString;
+        if let (Ok(tag), Ok(text)) = (CString::new("EasyTransfer"), CString::new(msg)) {
+            // 4 = ANDROID_LOG_INFO
+            unsafe {
+                __android_log_write(4, tag.as_ptr(), text.as_ptr());
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        eprintln!("{msg}");
+    }
+}
+
 // ---------- manifest building ----------
 
 fn safe_relative(p: &str) -> anyhow::Result<PathBuf> {
@@ -356,7 +411,7 @@ pub async fn serve_stream(
     // Chunk frames until FINISH.
     loop {
         check_cancelled(cancel)?;
-        let hdr_bytes = read_msg(&mut stream).await?;
+        let hdr_bytes = stall_guard("waiting for chunk header", read_msg(&mut stream)).await?;
         let hdr: ChunkHeader = serde_json::from_slice(&hdr_bytes)?;
         if hdr.file_id == FINISH_ID {
             break;
@@ -367,7 +422,13 @@ pub async fn serve_stream(
         partial.bitmap.set(hdr.index);
         // Read payload and hash-verify BEFORE trusting it.
         let mut payload = vec![0u8; hdr.len as usize];
-        stream.read_exact(&mut payload).await?;
+        stall_guard("reading chunk payload", async {
+            stream
+                .read_exact(&mut payload)
+                .await
+                .map_err(anyhow::Error::from)
+        })
+        .await?;
         let got = blake3::hash(&payload).to_hex().to_string();
         anyhow::ensure!(got == hdr.hash, "chunk {} hash mismatch", hdr.index);
 
@@ -620,9 +681,9 @@ async fn send_over_stream(
     };
 
     let mut stream = stream;
-    write_msg(&mut stream, &manifest).await?;
+    stall_guard("sending manifest", write_msg(&mut stream, &manifest)).await?;
 
-    let resp_bytes = read_msg(&mut stream).await?;
+    let resp_bytes = stall_guard("waiting for prepare response", read_msg(&mut stream)).await?;
     let resp: PrepareResponse = serde_json::from_slice(&resp_bytes)?;
     anyhow::ensure!(resp.accept, "receiver rejected transfer");
 
@@ -689,11 +750,19 @@ async fn send_over_stream(
                 len,
                 hash,
             };
-            write_msg(&mut stream, &hdr).await?;
-            stream.write_all(&payload).await?;
+            stall_guard("sending chunk header", write_msg(&mut stream, &hdr)).await?;
+            stall_guard("sending chunk payload", async {
+                stream
+                    .write_all(&payload)
+                    .await
+                    .map_err(anyhow::Error::from)
+            })
+            .await?;
             stats.bytes_sent += len;
             stats.chunks_sent += 1;
-            if stats.chunks_sent % 64 == 0 {
+            // Report every 8 chunks (32 MiB at the default chunk size) so
+            // slow mobile runs show progress instead of a silent gap.
+            if stats.chunks_sent % 8 == 0 {
                 eprintln!(
                     "[easy-transfer] sent {} MB ({} chunks)",
                     stats.bytes_sent / (1024 * 1024),
@@ -716,17 +785,20 @@ async fn send_over_stream(
         }
     }
 
-    write_msg(
-        &mut stream,
-        &ChunkHeader {
-            file_id: FINISH_ID.into(),
-            index: 0,
-            len: 0,
-            hash: String::new(),
-        },
+    stall_guard(
+        "sending finish",
+        write_msg(
+            &mut stream,
+            &ChunkHeader {
+                file_id: FINISH_ID.into(),
+                index: 0,
+                len: 0,
+                hash: String::new(),
+            },
+        ),
     )
     .await?;
-    let ack_bytes = read_msg(&mut stream).await?;
+    let ack_bytes = stall_guard("waiting for final ACK", read_msg(&mut stream)).await?;
     let ack: Ack = serde_json::from_slice(&ack_bytes)?;
     anyhow::ensure!(ack.ok, "receiver reported failure: {}", ack.message);
     Ok(stats)
@@ -1068,7 +1140,9 @@ async fn write_direct_offer<S: AsyncWrite + Unpin>(
 /// Read the receiver's offer: `None` = use the tunnel, `Some(json)` =
 /// dial the encoded `EndpointAddr`.
 #[cfg(feature = "direct-iroh")]
-async fn read_direct_offer<S: AsyncRead + Unpin>(stream: &mut S) -> anyhow::Result<Option<Vec<u8>>> {
+async fn read_direct_offer<S: AsyncRead + Unpin>(
+    stream: &mut S,
+) -> anyhow::Result<Option<Vec<u8>>> {
     let mut status = [0u8; 1];
     stream
         .read_exact(&mut status)
@@ -1129,7 +1203,9 @@ async fn read_direct_decision<S: AsyncRead + Unpin>(stream: &mut S) -> anyhow::R
 
 #[cfg(feature = "direct-iroh")]
 fn direct_disabled() -> bool {
-    std::env::var("ET_DIRECT_DISABLE").map(|v| v == "1").unwrap_or(false)
+    std::env::var("ET_DIRECT_DISABLE")
+        .map(|v| v == "1")
+        .unwrap_or(false)
 }
 
 /// Receive exactly one transfer over the direct transport: register,
@@ -1161,6 +1237,7 @@ pub async fn serve_direct_once(
         addr_summary, bind_direct_endpoint, endpoint_device_id, spawn_path_log, DirectStream,
     };
 
+    let t0 = std::time::Instant::now();
     tokio::fs::create_dir_all(&dir).await?;
     let room_hex = room_id_hex(room_id);
     let mut client =
@@ -1186,6 +1263,10 @@ pub async fn serve_direct_once(
             .accept(tunnel)
             .await
             .context("TLS handshake over WAN tunnel")?;
+        log_direct(&format!(
+            "[direct-recv +{}ms] tunnel TLS+mTLS ready",
+            t0.elapsed().as_millis()
+        ));
 
         if !direct_disabled() && !peer_device_id.is_empty() {
             match bind_direct_endpoint(identity).await {
@@ -1200,6 +1281,11 @@ pub async fn serve_direct_once(
                         _ => {}
                     }
                     eprintln!("[direct] offering {}", addr_summary(&addr));
+                    log_direct(&format!(
+                        "[direct-recv +{}ms] endpoint bound; offering {} addrs",
+                        t0.elapsed().as_millis(),
+                        addr.addrs.len()
+                    ));
                     let json = serde_json::to_vec(&addr).context("encoding direct address")?;
                     write_direct_offer(&mut tls_stream, Some(&json)).await?;
                     endpoint = Some(ep);
@@ -1243,21 +1329,36 @@ pub async fn serve_direct_once(
             )
             .await
             .context("waiting for direct decision")??;
+            log_direct(&format!(
+                "[direct-recv +{}ms] decision={}",
+                t0.elapsed().as_millis(),
+                if decision { "direct" } else { "tunnel" }
+            ));
             if decision {
                 // The sender already connected over iroh; this TLS
                 // session has served its purpose (offer + decision).
                 drop(tls_stream);
-                let conn = accept_task
-                    .await
-                    .context("direct accept task panicked")??;
+                let conn = accept_task.await.context("direct accept task panicked")??;
+                log_direct(&format!(
+                    "[direct-recv +{}ms] iroh connection accepted",
+                    t0.elapsed().as_millis()
+                ));
                 anyhow::ensure!(
                     endpoint_device_id(conn.remote_id()) == peer_device_id,
                     "direct peer device_id mismatch (remote {})",
                     conn.remote_id()
                 );
+                log_direct(&format!(
+                    "[direct-recv +{}ms] peer device_id verified",
+                    t0.elapsed().as_millis()
+                ));
                 spawn_path_log(conn.clone());
                 let (send_half, recv_half) =
                     conn.accept_bi().await.context("accept_bi over direct")?;
+                log_direct(&format!(
+                    "[direct-recv +{}ms] direct bi stream accepted",
+                    t0.elapsed().as_millis()
+                ));
                 let stream = DirectStream::new(send_half, recv_half);
                 let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(
                     server_config(identity, recorder.clone())
@@ -1267,20 +1368,27 @@ pub async fn serve_direct_once(
                     .accept(stream)
                     .await
                     .context("TLS handshake over direct transport")?;
+                log_direct(&format!(
+                    "[direct-recv +{}ms] direct TLS+mTLS ready; serving",
+                    t0.elapsed().as_millis()
+                ));
                 let meta = ConnMeta {
                     peer_label: format!("wan-p2p:{peer_device_id}"),
                     sender_fingerprint: recorded_fingerprint(&recorder),
                     via: "wan-p2p".to_string(),
                 };
-                let r = serve_stream(
-                    Box::pin(tls_direct),
-                    meta,
-                    dir,
-                    cancel,
-                    progress,
-                    prepare,
-                )
-                .await;
+                let r =
+                    serve_stream(Box::pin(tls_direct), meta, dir, cancel, progress, prepare).await;
+                match &r {
+                    Ok(()) => log_direct(&format!(
+                        "[direct-recv +{}ms] serve done (transfer complete)",
+                        t0.elapsed().as_millis()
+                    )),
+                    Err(e) => log_direct(&format!(
+                        "[direct-recv +{}ms] serve error: {e:#}",
+                        t0.elapsed().as_millis()
+                    )),
+                }
                 // Graceful completion: the sender closes after reading our
                 // final response; closing first can discard that response
                 // in flight (observed in phone trials, docs/15). Wait for
@@ -1294,6 +1402,10 @@ pub async fn serve_direct_once(
             // connection and serve on the already-authenticated TLS
             // stream.
             accept_task.abort();
+            log_direct(&format!(
+                "[direct-recv +{}ms] fallback: serving on the WAN tunnel",
+                t0.elapsed().as_millis()
+            ));
         }
 
         let meta = ConnMeta {
@@ -1343,6 +1455,7 @@ pub async fn send_files_direct(
     };
 
     anyhow::ensure!(!paths.is_empty(), "nothing to send");
+    let t0 = std::time::Instant::now();
     let room_hex = room_id_hex(room_id);
     let mut client =
         SignalingClient::connect_and_register(signaling_url, identity, alias, device_type, cancel)
@@ -1365,6 +1478,10 @@ pub async fn send_files_direct(
             .connect(server_name.clone(), tunnel)
             .await
             .context("TLS handshake over WAN tunnel")?;
+        log_direct(&format!(
+            "[direct +{}ms] tunnel TLS+mTLS ready",
+            t0.elapsed().as_millis()
+        ));
 
         // The receiver offers its live iroh address on the
         // authenticated control stream, so the dial does not depend on
@@ -1375,6 +1492,15 @@ pub async fn send_files_direct(
         )
         .await
         .context("waiting for direct address offer")??;
+        log_direct(&format!(
+            "[direct +{}ms] offer received: {}",
+            t0.elapsed().as_millis(),
+            if offer.is_some() {
+                "address present"
+            } else {
+                "tunnel-only"
+            }
+        ));
 
         if let Some(json) = offer.as_deref() {
             let conn = if direct_disabled() || peer_device_id.is_empty() {
@@ -1401,6 +1527,10 @@ pub async fn send_files_direct(
                                 .await
                                 {
                                     Ok(Ok(conn)) => {
+                                        log_direct(&format!(
+                                            "[direct +{}ms] iroh connected; sending decision",
+                                            t0.elapsed().as_millis()
+                                        ));
                                         endpoint = Some(ep);
                                         Some(conn)
                                     }
@@ -1424,7 +1554,9 @@ pub async fn send_files_direct(
                                 }
                             }
                             Err(e) => {
-                                eprintln!("[direct] endpoint bind failed ({e:#}); using WAN tunnel");
+                                eprintln!(
+                                    "[direct] endpoint bind failed ({e:#}); using WAN tunnel"
+                                );
                                 None
                             }
                         }
@@ -1446,15 +1578,26 @@ pub async fn send_files_direct(
                 // release the control stream, and run the transfer on
                 // the direct connection.
                 write_direct_decision(&mut tls_stream, true).await?;
+                log_direct(&format!(
+                    "[direct +{}ms] decision=direct sent; dropping tunnel",
+                    t0.elapsed().as_millis()
+                ));
                 drop(tls_stream);
                 spawn_path_log(conn.clone());
-                let (send_half, recv_half) =
-                    conn.open_bi().await.context("open_bi over direct")?;
+                let (send_half, recv_half) = conn.open_bi().await.context("open_bi over direct")?;
+                log_direct(&format!(
+                    "[direct +{}ms] direct bi stream open",
+                    t0.elapsed().as_millis()
+                ));
                 let stream = DirectStream::new(send_half, recv_half);
                 let tls_direct = connector
                     .connect(server_name, stream)
                     .await
                     .context("TLS handshake over direct transport")?;
+                log_direct(&format!(
+                    "[direct +{}ms] direct TLS+mTLS ready; sending file data",
+                    t0.elapsed().as_millis()
+                ));
                 let r = send_over_stream(
                     Box::pin(tls_direct),
                     identity,
@@ -1466,6 +1609,19 @@ pub async fn send_files_direct(
                     recorder,
                 )
                 .await;
+                match &r {
+                    Ok(stats) => log_direct(&format!(
+                        "[direct +{}ms] send done: {} MB, {} chunks sent, {} skipped",
+                        t0.elapsed().as_millis(),
+                        stats.bytes_sent / (1024 * 1024),
+                        stats.chunks_sent,
+                        stats.chunks_skipped_resume
+                    )),
+                    Err(e) => log_direct(&format!(
+                        "[direct +{}ms] send error: {e:#}",
+                        t0.elapsed().as_millis()
+                    )),
+                }
                 conn.close(0u32.into(), b"done");
                 return r;
             }
@@ -1473,6 +1629,10 @@ pub async fn send_files_direct(
             // Pre-connect failure: tell the receiver explicitly so it
             // serves on the same control stream (no second handshake).
             write_direct_decision(&mut tls_stream, false).await?;
+            log_direct(&format!(
+                "[direct +{}ms] decision=tunnel sent; falling back on the tunnel",
+                t0.elapsed().as_millis()
+            ));
         }
 
         send_over_stream(

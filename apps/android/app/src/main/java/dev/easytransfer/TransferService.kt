@@ -189,6 +189,9 @@ class TransferService : Service() {
     @Volatile
     private var lastShownPercent: Int = -1
 
+    /** Last status written to logcat (status changes only). */
+    private var lastLoggedStatus: String? = null
+
     @Volatile
     private var discoveryHandle: DiscoveryHandle? = null
 
@@ -653,9 +656,14 @@ class TransferService : Service() {
     }
 
     private fun notifyStatus() {
+        val text = status.value
+        if (text != lastLoggedStatus) {
+            lastLoggedStatus = text
+            android.util.Log.i("EasyTransfer", "status: $text")
+        }
         progress.value = if (progressPercent < 0) -1f else progressPercent / 100f
         getSystemService(NotificationManager::class.java)
-            .notify(1, buildNotification(status.value))
+            .notify(1, buildNotification(text))
     }
 
     /**
