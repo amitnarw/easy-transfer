@@ -26,9 +26,11 @@ guard + step tracing added. Gate 5 PC legs pass (relay-only/tunnel,
 hash-identical; formal firewall UDP-deny leg open — UAC attempts from
 the agent shell did not complete). 512 MB longevity attempt stalled
 at 19% (100 MiB) on a degraded carrier path; stall guard + bitmap
-resume behaved as designed, completion rerun pending. Next: completed
->=5 min transfer + more alternating mobile trials (Gate 4 >=8/10 not
-yet demonstrated). Design:
+resume behaved as designed. Longevity leg PASSED over Wi-Fi per user
+direction (mobile data limited, phone on weak 4G): 4 GiB direct LAN
+transfer completed in 361 s at 11.9 MB/s, hash-identical. Next: more
+alternating mobile trials when 5G returns (Gate 4 >=8/10 not yet
+demonstrated; small payloads). Design:
 `docs/14-p3-wan-design.md`. |
 | P4-P5 | Not started | Browser receiver is a static placeholder; iOS untouched. |
 

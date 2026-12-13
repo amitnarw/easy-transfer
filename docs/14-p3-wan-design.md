@@ -58,9 +58,12 @@ firewall UDP-deny leg remains open (elevated attempts from the agent
 shell never completed UAC). The 512 MB longevity attempt (2026-12-13)
 established the direct carrier path but stalled at 19% after ~14 min
 of slow bursty transfer; the 120 s stall guard exited cleanly and the
-receiver bitmap (25/128 chunks) survived for resume. Remaining:
-completed >=5 min transfer, more alternating mobile trials toward
-Gate 4's >=8/10, manual firewall leg.
+receiver bitmap (25/128 chunks) survived for resume. The >=5 min
+completed-transfer leg then passed over Wi-Fi (4 GiB direct LAN,
+361 s, 11.9 MB/s, hash-identical; mobile data is limited and the
+phone was on weak 4G vs 5G for M1/M2). Remaining: more alternating
+mobile trials toward Gate 4's >=8/10 when 5G returns (small
+payloads), manual firewall leg.
 
 P3 gate (unchanged, `12-roadmap.md`): **phone on 5G → laptop on home
 Wi-Fi, 2 GB, end-to-end, works with UDP blocked.**

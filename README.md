@@ -186,8 +186,10 @@ and **Tauri + React** (Windows, macOS, Linux). Headless CLI included.
     The 512 MB longevity attempt established the direct carrier path
     but stalled at 19% after ~14 min on a degraded mobile path; the
     120 s stall guard and bitmap resume worked as designed, with the
-    remaining chunks preserved. Next: completed >=5 min transfer and
-    more alternating mobile trials; Phase 4 (free hosting TBD)
+    remaining chunks preserved. The >=5 min longevity leg then passed
+    over Wi-Fi (4 GiB direct, 361 s, 11.9 MB/s, hash-identical).
+    Next: more alternating mobile trials when 5G returns (small
+    payloads; mobile data limited); Phase 4 (free hosting TBD)
     completes the roadmapped gate.
 - [x] P2 - Windows GUI (Tauri)
 - [ ] P3 — WAN (signaling + Cloudflare TURN, SPAKE2 pairing)

@@ -415,6 +415,29 @@ surviving resume state — but no completed >=5 min transfer yet. Gate
 Dec 12, M2 PC->phone Dec 13 via resume) plus this incomplete
 longevity attempt; >=8/10 is not yet demonstrated.
 
-Next: resume the 512 MB transfer when carrier conditions are faster,
-more alternating mobile trials toward the Gate 4 count, and the
-manual firewall Gate 5 leg.
+### Longevity over Wi-Fi (2026-12-13): PASS, 361 s direct
+
+Per user direction (mobile data limited; the phone was on weak 4G
+this afternoon vs 5G NR during M1/M2, which explains the longevity
+attempt's rates), the long-running leg moved to Wi-Fi. Receiver-first
+PC -> phone over LAN signaling (`ws://192.168.29.103:18787`),
+`long4.bin` 4 GiB fresh, direct TLS ready at +1.7 s
+(`ip:192.168.29.60`). Multipath switching was logged throughout
+(LAN IPv4, LAN IPv6 with rotating privacy addresses, and the public
+hairpin `49.43.145.219`) with no stall: send done at +361 s
+(6.0 min continuous), 1024 chunks, 11.9 MB/s wire, 0 skipped.
+Phone SAF SHA-256
+`8479e43911dc45e89f934fe48d01297e16f51d17aa561d4d1c216b1ae0fcddca`
+equals the source. This satisfies the >=5 min completed-transfer
+duration over a direct path on Wi-Fi; the CGNAT mapping-drop aspect
+was observed on mobile in M2 run #1 and the mobile longevity
+attempt (stall guard + bitmap resume). The 512 MB mobile partial
+(25/128 chunks) remains on the phone; completing it on mobile is
+deferred until 5G returns and should use a smaller payload.
+
+Next: more alternating mobile trials toward Gate 4's >=8/10 when 5G
+is available (small payloads; mobile data is limited), the manual
+firewall Gate 5 leg, and the JNI-context hardening TODO (route
+designed: Android-only `jni` crate, locked 0.21.1/0.22.4, explicit
+Application-context global ref from Kotlin; no `JNI_OnLoad`
+conflict since UniFFI uses JNA).
