@@ -761,6 +761,61 @@ class TransferService : Service() {
         multicastLock = null
     }
 
+    /**
+     * Plain-words notification title/body for an internal status line.
+     * The internal [status] text is written for logs and Advanced
+     * tools — it carries ports, absolute paths and room ids, and must
+     * never reach the notification shade. Anything unrecognised
+     * falls back to a generic line instead of the raw text.
+     */
+    private fun notificationTitleBody(text: String): Pair<String, String> {
+        val lower = text.lowercase()
+        val progress =
+            Regex("^(?:WAN |Direct )?(Sending|Receiving) (.+) (\\d+)% \\(").find(text)
+        return when {
+            progress != null -> {
+                val fileName = progress.groupValues[2]
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\')
+                val pct = progress.groupValues[3]
+                val title = if (progress.groupValues[1] == "Sending") {
+                    "Sending…"
+                } else {
+                    "Receiving…"
+                }
+                title to if (fileName.isBlank()) "$pct% done" else "$fileName · $pct%"
+            }
+            lower.contains("interrupted") || lower.contains("listening") ||
+                lower.startsWith("receiving on") ->
+                "Waiting for files" to "EasyTransfer is ready to receive."
+            lower.contains("failed") || lower.contains("error") ||
+                lower.contains("not configured") || lower.contains("unavailable") ->
+                "Something went wrong" to "Open EasyTransfer to try again."
+            lower.contains("discovering") ->
+                "EasyTransfer" to "Looking for nearby devices…"
+            lower.startsWith("received ") && lower.contains("-> saved") -> {
+                val name = Regex("^Received (.+?) ->").find(text)?.groupValues?.get(1)
+                    ?.substringAfterLast('/')
+                    ?.substringAfterLast('\\')
+                "Done" to (name?.let { "$it is saved." } ?: "Your file is saved.")
+            }
+            lower.contains("received transfer into") ->
+                "Done" to "Your file is saved."
+            lower.startsWith("sent ") || lower.startsWith("done") ||
+                lower.contains("complete") ->
+                "Done" to "Your file was sent."
+            lower.contains("cancelling") || lower.contains("stopped") ->
+                "EasyTransfer" to "Ready when you are."
+            lower.contains("sending") ->
+                "Sending…" to "Sending your file…"
+            lower.contains("receiving") ->
+                "Receiving…" to "Receiving your file…"
+            text.isBlank() || text == "idle" ->
+                "EasyTransfer" to "Ready when you are."
+            else -> "EasyTransfer" to "Working…"
+        }
+    }
+
     private fun buildNotification(text: String): Notification {
         val open = PendingIntent.getActivity(
             this, 0,
@@ -768,16 +823,25 @@ class TransferService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val prompt = PreparePromptBridge.pending.value
+        // Notification wording is plain words only (see
+        // [notificationTitleBody]); the raw internal status line
+        // stays in logs/Advanced tools where it belongs.
+        val (title, body) = if (prompt != null) {
+            val who = prompt.request.senderAlias.ifBlank { "A nearby device" }
+            "Receive files?" to "$who wants to send you files."
+        } else {
+            notificationTitleBody(text)
+        }
         val builder = Notification.Builder(this, "transfers")
-            .setContentTitle(if (prompt != null) "EasyTransfer — confirm receive" else "EasyTransfer")
-            .setContentText(
-                prompt?.let {
-                    val from = it.request.senderAlias.ifBlank { it.request.peer }
-                    val via = if (it.request.via == "wan") " via WAN" else ""
-                    "Accept ${it.request.files.size} file(s) from $from$via?"
-                } ?: text
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(
+                if (title.startsWith("Sending") || body.contains("was sent")) {
+                    android.R.drawable.stat_sys_upload
+                } else {
+                    android.R.drawable.stat_sys_download
+                }
             )
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentIntent(open)
             .setProgress(100, progressPercent.coerceIn(0, 100), progressPercent < 0)
             .setOngoing(true)
@@ -793,10 +857,10 @@ class TransferService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(
-                Notification.Action.Builder(android.R.drawable.stat_sys_download, "Accept", acceptPi).build()
+                Notification.Action.Builder(android.R.drawable.stat_sys_download, "Allow", acceptPi).build()
             )
             builder.addAction(
-                Notification.Action.Builder(android.R.drawable.stat_sys_upload, "Reject", rejectPi).build()
+                Notification.Action.Builder(android.R.drawable.stat_sys_upload, "No", rejectPi).build()
             )
         }
         return builder.build()

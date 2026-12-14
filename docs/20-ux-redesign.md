@@ -430,6 +430,22 @@ observed during development). Desktop: **not built or released**
 this round per owner instruction; release still held pending the
 owner's verdict on the phone look.
 
+**Notification follow-up (owner complaint, same day):** the
+foreground-service notification showed the raw internal status
+(`Receiving on :53317 → /data/user/0/.../incoming`) and, because
+the app auto-started the receiver + discovery on every launch,
+it never went away. Fixed on Android only: the notification now
+has its own plain-words text that never contains ports, paths or
+room ids ("Waiting for files — EasyTransfer is ready to receive.",
+"Sending… <file> · 42%", "Done", prompt buttons Allow/No matching
+the in-app dialog; raw status stays in logs/Advanced tools), and
+nothing auto-starts on open — Send tap starts discovery, Receive
+screen starts waiting, arriving Home stops leftovers unless
+explicitly waiting/sending. Verified on-device via
+`dumpsys notification`: no notification after launch or after
+backing out of an abandoned send; plain waiting text while
+receiving; gone after Stop waiting.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

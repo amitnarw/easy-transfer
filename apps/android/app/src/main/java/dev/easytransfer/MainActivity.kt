@@ -962,23 +962,11 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         }
         log("engine $version")
         log("Ready when you are.")
-        // Press-only on open: look for devices right away and be ready
-        // to receive. Opening the app is the only step.
-        try {
-            val dir = File(context.filesDir, "incoming").apply { mkdirs() }
-            val serveIntent = Intent(context, TransferService::class.java).apply {
-                action = TransferService.ACTION_SERVE
-                putExtra(TransferService.EXTRA_DIR, dir.absolutePath)
-            }
-            ContextCompat.startForegroundService(context, serveIntent)
-            lanReceiving = true
-            val discoverIntent = Intent(context, TransferService::class.java).apply {
-                action = TransferService.ACTION_DISCOVER
-            }
-            ContextCompat.startForegroundService(context, discoverIntent)
-        } catch (t: Throwable) {
-            log("auto-ready failed: ${t.message}")
-        }
+        // Nothing starts on open (SFTTV: tap Send or Receive first).
+        // Auto-starting the receiver/discovery here left a permanent
+        // foreground-service notification the user never asked for.
+        // The Send tap starts discovery; the Receive screen starts
+        // waiting (see the screen effect below).
         // Needed so background receive prompts are visible in the shade.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -1134,9 +1122,19 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         }
     }
 
-    // Entering the Receive screen starts waiting (SFTTV: tap Receive).
+    // Screen-entry service control (SFTTV: nothing runs unasked):
+    // Receive starts waiting, Device starts looking for devices, and
+    // arriving Home stops leftovers (e.g. discovery from an abandoned
+    // send) so no notification lingers — unless the user explicitly
+    // chose to keep waiting to receive or a send is still running.
     LaunchedEffect(screen) {
-        if (screen == "receive" && !lanReceiving) startLanReceive()
+        when (screen) {
+            "receive" -> if (!lanReceiving) startLanReceive()
+            "device" -> ensureDiscover()
+            "home" -> if (!lanReceiving && !wanReceiving && !sending) {
+                context.stopService(Intent(context, TransferService::class.java))
+            }
+        }
     }
 
     /** Open the most recently received file (staging dir) in its app. */
