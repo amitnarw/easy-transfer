@@ -1235,12 +1235,6 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         ?.substringBefore(" (")?.ifBlank { "Your laptop" } ?: "Your laptop"
                     // Temporary owner-selection switcher (top of Simple).
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Design preview",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.size(10.dp))
                         listOf("A" to "Orange", "B" to "Bento", "C" to "Minimal").forEach { (code, label) ->
                             val selected = designVariant == code
                             Button(
@@ -1262,7 +1256,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                 ),
-                            ) { Text("$code · $label", style = MaterialTheme.typography.bodySmall) }
+                            ) {
+                                Text(
+                                    "$code · $label",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(14.dp))

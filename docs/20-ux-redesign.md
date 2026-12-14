@@ -347,12 +347,17 @@ receive toggle, hotspot join/scan, Far away, Look picker):
 Desktop unchanged this round; the winner gets ported to desktop
 (A+dark treatment) and the switcher removed after the pick.
 **Verified:** `assembleDebug --offline` PASS (after FontWeight
-import fix). Phone install/screenshots PENDING at commit time:
-wireless ADB refused connections on 2026-12-14 (mDNS advertised
-192.168.29.60:33955, ping OK, port refused even after daemon
-restart — phone asleep/locked or wireless debugging stopped);
-owner to wake the phone and reconnect, then install + capture
-A/B/C for the pick. Release still held (approval gate).
+import fix). Wireless ADB refused connections earlier on
+2026-12-14 (mDNS 192.168.29.60:33955, port refused), but the phone
+reconnected the same day on a new mDNS port (35505, dual ADB
+entries — commands pinned with `-s`). APK installed over ADB;
+A/B/C screenshots captured and reviewed (A navy/white cards with
+orange bar below the fold, B huge Ready headline + gradient cards,
+C DeviceArt hero sheet). Switcher labels initially wrapped
+(“Oran/Bent”) — fixed to single-line A·Orange/B·Bento/C·Minimal,
+rebuilt/reinstalled, screenshot re-checked. App left open on
+Design A for the owner's live pick on the phone. Release still
+held (approval gate).
 
 ## Still to do
 
