@@ -113,6 +113,20 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.core.Animatable
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
@@ -998,6 +1012,59 @@ private fun DeviceCardRow(
     }
 }
 
+/** Flow depth per destination — decides forward vs back motion. */
+private fun navDepth(key: String): Int = when (key) {
+    "home" -> 0
+    "pick", "receive", "settings" -> 1
+    "device", "advanced" -> 2
+    "sending", "otherways" -> 3
+    "far" -> 4
+    else -> 0
+}
+
+/**
+ * Paired screen enter/exit: forward moves slide left, back moves
+ * mirror them right, Settings rises like a sheet from the bottom
+ * (and sinks away on return). Reduced motion = instant swap.
+ * In-place content changes (sending->done) never reach here.
+ */
+private fun screenTransitionSpec(
+    initial: String,
+    target: String,
+    reduceMotion: Boolean,
+): ContentTransform {
+    if (reduceMotion) {
+        return EnterTransition.None togetherWith ExitTransition.None
+    }
+    val spec = tween<Float>(380, easing = FastOutSlowInEasing)
+    fun slideSpec() = tween<androidx.compose.ui.unit.IntOffset>(
+        380, easing = FastOutSlowInEasing,
+    )
+    return when {
+        target == "settings" -> {
+            (slideInVertically(slideSpec()) { it / 3 } + fadeIn(spec)) togetherWith
+                (fadeOut(tween(240, easing = FastOutSlowInEasing)) +
+                    scaleOut(tween<Float>(380, easing = FastOutSlowInEasing), 0.98f))
+        }
+        initial == "settings" -> {
+            (slideInHorizontally(slideSpec()) { -it / 10 } + fadeIn(spec)) togetherWith
+                (slideOutVertically(slideSpec()) { it / 3 } + fadeOut(spec))
+        }
+        navDepth(target) >= navDepth(initial) -> {
+            (slideInHorizontally(slideSpec()) { (it * 0.10f).toInt() } + fadeIn(spec)) togetherWith
+                (slideOutHorizontally(slideSpec()) { -(it * 0.10f).toInt() } +
+                    fadeOut(spec) +
+                    scaleOut(tween<Float>(380, easing = FastOutSlowInEasing), 0.985f))
+        }
+        else -> {
+            (slideInHorizontally(slideSpec()) { -(it * 0.10f).toInt() } + fadeIn(spec)) togetherWith
+                (slideOutHorizontally(slideSpec()) { (it * 0.10f).toInt() } +
+                    fadeOut(spec) +
+                    scaleOut(tween<Float>(380, easing = FastOutSlowInEasing), 0.985f))
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) -> Unit) {
@@ -1123,17 +1190,6 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             false
         }
     }
-    var screenEntered by remember(screen, advanced) { mutableStateOf(reduceMotion) }
-    LaunchedEffect(screen, advanced) {
-        screenEntered = reduceMotion
-        delay(16)
-        screenEntered = true
-    }
-    val enterP by animateFloatAsState(
-        targetValue = if (screenEntered) 1f else 0f,
-        animationSpec = tween(420, easing = FastOutSlowInEasing),
-        label = "screen",
-    )
 
     fun log(msg: String) {
         logLines.add(msg)
@@ -1516,6 +1572,34 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         }
     }
 
+    // System Back follows the on-screen Back buttons (stepwise flow).
+    // During an active send/receive Back does nothing — the visible
+    // buttons own leaving those screens; transfers keep running.
+    BackHandler(
+        enabled = advanced || screen != "home" &&
+            !(screen == "sending" && sendOutcome == null) &&
+            !(screen == "receive" && recvDoneText == null),
+    ) {
+        when {
+            advanced -> advanced = false
+            screen == "pick" -> when {
+                pickKind == "Bucket" -> pickKind = "Folders"
+                pickKind != null -> pickKind = null
+                else -> screen = "home"
+            }
+            screen == "device" ->
+                screen = if (queuedFiles.isEmpty()) "home" else "pick"
+            screen == "sending" -> {
+                if (sendOutcome == "done") queuedFiles.clear()
+                screen = "home"
+            }
+            screen == "settings" -> screen = "home"
+            screen == "otherways" -> screen = "device"
+            screen == "far" -> screen = farBack
+            else -> screen = "home"
+        }
+    }
+
     /** Open the most recently received file (staging dir) in its app. */
     fun openLatestReceived() {
         scope.launch(Dispatchers.IO) {
@@ -1839,17 +1923,24 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     // Fixed dot-grid backdrop (concept glass field); the scrollable
     // column below is transparent so tiles float over it.
     DotGridBackdrop(Modifier.fillMaxSize())
+    // Paired enter/exit screen transitions (forward / back / sheet),
+    // direction from flow depth. Each destination gets its own
+    // scroll state so positions never leak between screens.
+    val navKey = if (advanced) "advanced" else screen
+    AnimatedContent(
+        targetState = navKey,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            screenTransitionSpec(initialState, targetState, reduceMotion)
+        },
+        label = "screenNav",
+    ) { key ->
+    val screenScroll = remember(key) { ScrollState(0) }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .graphicsLayer {
-                alpha = enterP
-                translationY = (1f - enterP) * 48f
-                scaleX = 0.99f + 0.01f * enterP
-                scaleY = 0.99f + 0.01f * enterP
-            }
+            .verticalScroll(screenScroll)
             .padding(
                 start = 24.dp,
                 end = 24.dp,
@@ -1857,8 +1948,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 bottom = 24.dp,
             )
     ) {
-        if (!advanced) {
-            when (screen) {
+        if (key != "advanced") {
+            when (key) {
                 // SFTTV-style stepwise flow; "far" opens only from the
                 // device screen's Other ways line.
 
@@ -3078,6 +3169,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             style = MaterialTheme.typography.bodySmall
         )
         }
+    }
     }
     }
     }

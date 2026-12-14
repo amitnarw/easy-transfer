@@ -526,6 +526,44 @@ waiting (notification clears on Stop waiting). Theme reset to
 System; desktop GUI stopped. Owner verdict on the whole set
 still pending; desktop port remains gated on it.
 
+**Screen transitions + system Back (owner: "still each screen
+doesn't have enter and exit animation", 2026-12-14):** root
+cause was structural — screens swapped via a plain
+`when (screen)` inside one scrolling column with a whole-column
+`graphicsLayer` entrance (`enterP`), so an exit animation was
+impossible (old content deleted the instant state changed), there
+was no direction, no `BackHandler`, and one shared scroll state
+leaked positions between screens. Rebuilt navigation (Increment
+A of the Settings/Nothing-fidelity pass):
+
+- `AnimatedContent(targetState = navKey)` wraps all destinations
+  (simple screens + Advanced as its own destination) with
+  **paired enter+exit** specs (`screenTransitionSpec`): forward
+  (depth increases: home→pick→device→sending/otherways→far)
+  slides in from the right 10% + fades while the old screen
+  slides out left, fades and scales 0.985; back moves mirror it.
+  Settings is a sheet: rises from the bottom over the scaling/
+  fading home screen, sinks away on return. 380ms
+  FastOutSlowIn; reduced-motion (animator scale 0) = instant.
+  In-place swaps (sending→done, receive→done) are not navigation
+  and keep their own animations.
+- Each destination gets its own `ScrollState` (keyed `remember`),
+  so pick/device scroll positions no longer leak across screens.
+- System Back (`BackHandler`) now follows the on-screen backs:
+  files→categories→home (Bucket→Folders first), device→pick/home,
+  settings→home, otherways→device, far→farBack, advanced→simple,
+  done screens→home. During an active send/receive Back is
+  disabled (visible buttons own leaving; transfers keep running
+  in the service). Home = default exit.
+- Whole-column `enterP` entrance deleted (AnimatedContent owns
+  screen motion now; per-element `StaggerIn` unchanged).
+
+Verified on-device: mid-transition frames show both screens
+crossfading/sliding (home→pick, home→settings sheet); Back walk
+pick-categories→home, files→categories, settings→home; live
+phone→desktop send (Keep_Warm.mp4, SHA-256 `9DA63706…E24`
+identical), Done→Home. Desktop untouched.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
