@@ -204,9 +204,11 @@ class MainActivity : ComponentActivity() {
                 "light" -> false
                 else -> isSystemInDarkTheme()
             }
-            // Nothing OS palette: strict monochrome (pure white / pure
-            // black grounds, white/grey surfaces) with red as the only
-            // accent — recording-light red, used sparingly (tertiary).
+            // Nothing OS palette: strict monochrome (warm off-white
+            // Light ground with white widget surfaces / pure black
+            // Dark) with red as the only accent — recording-light
+            // red, used sparingly (tertiary). The grey scale carries
+            // the hierarchy: primary ink, then muted secondary.
             val nothingRed = Color(0xFFD71921)
             val scheme = if (dark) {
                 darkColorScheme(
@@ -214,7 +216,7 @@ class MainActivity : ComponentActivity() {
                     onPrimary = Color.Black,
                     primaryContainer = Color(0xFF171717),
                     onPrimaryContainer = Color.White,
-                    secondary = Color(0xFF9E9E9E),
+                    secondary = Color(0xFFADADAD),
                     onSecondary = Color.Black,
                     tertiary = nothingRed,
                     background = Color.Black,
@@ -222,7 +224,7 @@ class MainActivity : ComponentActivity() {
                     surface = Color(0xFF0A0A0A),
                     onSurface = Color.White,
                     surfaceVariant = Color(0xFF171717),
-                    onSurfaceVariant = Color(0xFF9E9E9E),
+                    onSurfaceVariant = Color(0xFFADADAD),
                     outline = Color(0xFF2A2A2A),
                     error = Color(0xFFFF453A),
                 )
@@ -230,18 +232,18 @@ class MainActivity : ComponentActivity() {
                 lightColorScheme(
                     primary = Color(0xFF111111),
                     onPrimary = Color.White,
-                    primaryContainer = Color(0xFFF5F5F5),
+                    primaryContainer = Color.White,
                     onPrimaryContainer = Color(0xFF111111),
-                    secondary = Color(0xFF757575),
+                    secondary = Color(0xFF63615A),
                     onSecondary = Color.White,
                     tertiary = nothingRed,
-                    background = Color.White,
+                    background = Color(0xFFF4F3EF),
                     onBackground = Color(0xFF111111),
                     surface = Color.White,
                     onSurface = Color(0xFF111111),
-                    surfaceVariant = Color(0xFFF5F5F5),
-                    onSurfaceVariant = Color(0xFF757575),
-                    outline = Color(0xFFE3E3E3),
+                    surfaceVariant = Color(0xFFEAE8E1),
+                    onSurfaceVariant = Color(0xFF63615A),
+                    outline = Color(0xFFDCD9D0),
                     error = nothingRed,
                 )
             }
@@ -311,10 +313,12 @@ private val DotoFamily = FontFamily(
 )
 
 /**
- * Typography: Geist everywhere except headlineLarge/headlineMedium,
- * which carry Doto for screen titles, big percentages and pairing
- * codes (Nothing reserves its dot font for exactly those roles;
- * Doto is only used at >=30sp, where the dots read as letters).
+ * Typography: Geist everywhere (Nothing OS 3.0 dropped its dot
+ * font from screen titles for readability). Doto — our OFL stand-in
+ * for NDot — is set explicitly only for hero moments: the giant
+ * SEND/RECEIVE tile words, big ring percentages, the Done word and
+ * the wordmark. Doto is only used at >=30sp, where dots read as
+ * letters.
  */
 private val EasyTypography = Typography(
     displayLarge = TextStyle(
@@ -322,11 +326,11 @@ private val EasyTypography = Typography(
         fontSize = 44.sp, lineHeight = 50.sp,
     ),
     headlineLarge = TextStyle(
-        fontFamily = DotoFamily, fontWeight = FontWeight.Bold,
+        fontFamily = GeistFamily, fontWeight = FontWeight.SemiBold,
         fontSize = 38.sp, lineHeight = 44.sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = DotoFamily, fontWeight = FontWeight.Bold,
+        fontFamily = GeistFamily, fontWeight = FontWeight.SemiBold,
         fontSize = 30.sp, lineHeight = 36.sp,
     ),
     headlineSmall = TextStyle(
@@ -787,24 +791,52 @@ private fun HomeTile(
                         }
                     }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    EtIcon(icon, size = 46, tint = ink)
-                    Spacer(Modifier.height(18.dp))
+                // Nothing-widget anatomy: icon chip + dot trio on
+                // top, giant word bottom-left, one muted sublabel.
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(22.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(52.dp)
+                                .border(1.5.dp, ink.copy(alpha = 0.45f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            EtIcon(icon, size = 24, tint = ink)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            repeat(3) {
+                                Box(
+                                    Modifier
+                                        .size(5.dp)
+                                        .background(ink.copy(alpha = 0.55f), CircleShape),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
                     Text(
                         title,
                         style = MaterialTheme.typography.headlineLarge.copy(
+                            fontFamily = DotoFamily,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 44.sp,
                             lineHeight = 48.sp,
                         ),
                         color = ink,
-                        textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         sub,
                         style = MaterialTheme.typography.bodyMedium,
                         color = muted,
-                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -884,6 +916,24 @@ private fun GlyphRing(progress: Float?, sizeDp: Int = 230) {
                 center = pos,
             )
         }
+        // Sparse hour ticks (12 / 4 / 8), like the reference timer.
+        for (tick in listOf(-PI / 2, PI / 6, 5 * PI / 6)) {
+            val a = tick.toFloat()
+            val dir = Offset(cos(a), sin(a))
+            drawLine(
+                color = ink.copy(alpha = 0.55f),
+                start = Offset(
+                    center.x + dir.x * (ringRadius - 13.dp.toPx()),
+                    center.y + dir.y * (ringRadius - 13.dp.toPx()),
+                ),
+                end = Offset(
+                    center.x + dir.x * (ringRadius - 4.dp.toPx()),
+                    center.y + dir.y * (ringRadius - 4.dp.toPx()),
+                ),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+        }
         // Centre recording dot.
         drawCircle(color = NOTHING_RED, radius = 5.dp.toPx(), center = center)
     }
@@ -958,13 +1008,18 @@ private fun DotMatrixCheck(sizeDp: Int = 124) {
     }
 }
 
-/** "Done" in Doto (headlineMedium) with per-letter staggered rise. */
+/** "Done" in Doto with per-letter staggered rise. */
 @Composable
 private fun DoneWord() {
     Row {
         "Done".forEachIndexed { i, ch ->
             Box(Modifier.StaggerIn(i)) {
-                Text(ch.toString(), style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    ch.toString(),
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFamily = DotoFamily, fontWeight = FontWeight.Bold,
+                    ),
+                )
             }
         }
     }
@@ -981,17 +1036,21 @@ private fun DeviceCardRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         // Translucent over the dot-grid backdrop (concept glass),
         // hairline border instead of shadow.
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
         contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 0.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(
+            if (selected) 1.5.dp else 1.dp,
+            if (selected) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.outline,
+        ),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconTile(kind)
@@ -1057,7 +1116,12 @@ private fun SettingsRow(
             IconTile(icon, size = 22, tile = 46)
             Spacer(Modifier.size(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    label,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     sub,
@@ -2169,7 +2233,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     pickBucket = ""
                                     pickKind = kind
                                 },
-                                shape = RoundedCornerShape(24.dp),
+                                shape = RoundedCornerShape(28.dp),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                                 shadowElevation = 0.dp,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -2513,7 +2577,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 if (transferProgress >= 0f) {
                                     Text(
                                         "${(transferProgress * 100).toInt()}%",
-                                        style = MaterialTheme.typography.headlineLarge,
+                                        style = MaterialTheme.typography.headlineLarge.copy(fontFamily = DotoFamily),
                                     )
                                 }
                             }
@@ -2614,7 +2678,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     )
                                     Text(
                                         "${(transferProgress * 100).toInt()}%",
-                                        style = MaterialTheme.typography.headlineLarge,
+                                        style = MaterialTheme.typography.headlineLarge.copy(fontFamily = DotoFamily),
                                     )
                                 }
                                 Text(

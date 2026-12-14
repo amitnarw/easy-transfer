@@ -606,6 +606,54 @@ returns to Settings; waiting screen bottom line shows the full
 path and Stop waiting clears the notification. Theme left on
 System. Desktop untouched.
 
+**Nothing-fidelity pass (Increment C, 2026-12-14):** owner
+asked whether the UI truly copies Nothing OS and to research
+more. Honest audit: it did not — it was *inspired* (dot grid,
+Doto titles everywhere, Material buttons). Verified against
+Nothing OS 3.0 coverage and the brand reference (NDot55 is for
+logotype/product names only; OS 3.0 removed the dot font from
+Settings/app headers for readability, headers became a clean
+sans/serif; dots moved into animations and widgets; circular
+QS toggles; palette pure black/white with warm greys, widget
+red `#D71921`) and against the owner's reference images
+(Kornilov concept = glass cards over photos — a concept, not
+the OS; official settings = flat hairline list, two-tone type).
+Owner approved the plan's recommendations ("go"): hybrid
+target — official Nothing OS 3.0 structure + concept touches
+where they fit a file app; full-height home tiles kept;
+warm-off-white Light ground. Changes (Android only):
+
+- **Type rule:** headlineLarge/Medium are now Geist SemiBold
+  (all screen titles). Doto is set explicitly only for hero
+  moments where the dot font is legitimate: wordmark, giant
+  SEND/RECEIVE tile words, ring percentages, and the Done word.
+  Pairing digits in Advanced now Geist (readable).
+- **Palette:** Light ground is warm off-white `#F4F3EF` with
+  pure-white widget surfaces (like the reference home screen),
+  warm grey secondary text `#63615A` and hairline `#DCD9D0`;
+  Dark stays pure black with secondary text raised to
+  `#ADADAD`. Grey scale carries hierarchy; red stays the only
+  accent, used sparsely.
+- **Home tiles → widget anatomy** (still full-height):
+  centred icon+word deleted. Top row: icon in a circular
+  outline chip + dot trio; bottom-left: giant Doto word + one
+  muted sublabel. Press burst/haptics unchanged.
+- **Ring:** sparse 12/4/8 hour ticks inside the dot ring, from
+  the owner's timer reference; comet chase unchanged.
+- **Cards:** device + pick-category tiles radius 24→28dp,
+  device padding 16dp, real selected state on device rows
+  (heavier ink border); settings row labels semibold.
+
+Verified on-device: Home/Pick/Device/Waiting/Settings/Done in
+Dark, Home + Settings in Light (warm ground, white widgets);
+waiting ring ticks visible; Done word still Doto (screenshot);
+two live phone→desktop sends (Keep_Warm.mp4, SHA-256
+`9DA63706…E24` identical). Ring percent in Doto is explicit in
+code but the settled mid-send frame is sub-second on LAN and
+was not capturable — noted, not faked. Theme reset to System;
+desktop GUI stopped; no notification. Desktop port still
+gated on the owner's verdict on the phone look.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
