@@ -392,18 +392,24 @@ class TransferService : Service() {
                 startDiscovery()
             }
             ACTION_SEND -> {
-                val path = intent.getStringExtra(EXTRA_PATH).orEmpty()
+                val paths = intent.getStringArrayListExtra(EXTRA_PATHS)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: intent.getStringExtra(EXTRA_PATH)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { arrayListOf(it) }
+                    ?: arrayListOf()
                 val peer = intent.getStringExtra(EXTRA_PEER).orEmpty()
                 val expectedFp = intent.getStringExtra(EXTRA_EXPECTED_FP)
                     ?.takeIf { it.isNotBlank() }
                 scope.launch {
-                    status.value = "Sending ${File(path).name} -> $peer"
+                    status.value =
+                        "Sending ${paths.firstOrNull()?.let { File(it).name } ?: ""} -> $peer"
                     progressPercent = -1
                     lastShownPercent = -1
                     notifyStatus()
                     try {
                         val handle = startSend(
-                            listOf(path), peer,
+                            paths, peer,
                             Build.MODEL ?: "Android", expectedFp
                         )
                         currentHandle = handle
@@ -514,7 +520,10 @@ class TransferService : Service() {
                 }
             }
             ACTION_PREPARE_ACCEPT -> {
-                PreparePromptBridge.answer(true, remember = false)
+                // Confirm-first-time-only flow: accepting from the
+                // notification remembers this device (engine trust store),
+                // so later files arrive without a prompt.
+                PreparePromptBridge.answer(true, remember = true)
             }
             ACTION_PREPARE_REJECT -> {
                 PreparePromptBridge.answer(false, remember = false)

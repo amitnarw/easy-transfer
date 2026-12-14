@@ -20,6 +20,14 @@
         android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- In-app file picker (Photos/Videos categories via MediaStore):
+         the simple Send flow lists recent media itself, SFTTV-style,
+         instead of depending on the system picker. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <!-- Android 17 specifier check: requestNetwork with a
          WifiNetworkSpecifier requires CHANGE_NETWORK_STATE (or
          WRITE_SETTINGS); without it the call throws SecurityException. -->

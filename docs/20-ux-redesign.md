@@ -359,6 +359,77 @@ rebuilt/reinstalled, screenshot re-checked. App left open on
 Design A for the owner's live pick on the phone. Release still
 held (approval gate).
 
+## SFTTV flow + Nothing OS look on Android (2026-12-14, owner judging)
+
+Owner verdicts: the A/B/C previews were rejected ("really really
+bad ... AI slop", 1/10), and a straight SFTTV-flow rebuild was then
+also judged "really ugly still". Owner direction: **Android only
+first** (desktop port only if the phone look is approved), Nothing
+OS latest look filling the whole screen, with beautiful animation
+(Rive suggested).
+
+Research first: the owner's reference app is Yablio "Send Files to
+TV" (com.yablio.sendfilestotv). Its whole flow is five screens —
+home (Send/Receive only) → in-app file list → device list (tap =
+send) → progress → "Succeeded"; receiver taps Receive once and
+waits; settings (incl. folder) live in a separate panel. Four taps
+to send, zero typing.
+
+Android Simple rebuilt to that flow (desktop deliberately
+untouched this round — the brief desktop port was reverted):
+
+- **Home:** wordmark + red dot, settings sliders icon top-right;
+  animated dot-wave hero fills the screen; two huge buttons —
+  **Send** (filled) / **Receive** (outline) — with spring press
+  scale. Nothing else.
+- **Pick a file:** in-app category list (Photos / Videos /
+  Downloads / Documents / All folders) over MediaStore (latest
+  200/category, photo/video thumbnails; READ_MEDIA_* requested on
+  Send tap), tap file (or ○ multi-pick + Next) → device screen.
+  Tiny **Browse any file…** (system picker) is the fallback if
+  permission is denied or a file is missing from the lists — the
+  flow never depends on a system picker existing. Share-sheet
+  entry stages the file and lands on the device list (SFTTV-style).
+- **Choose device:** full-width flat rows (discovered + recent);
+  tap = send starts, no second button. The *“Laptop not showing?
+  Other ways to connect”* line (hotspot join/scan + Far away)
+  appears only when no device is listed.
+- **Sending…:** Nothing glyph-style segmented dot ring (fills
+  clockwise with progress, leading dot red, % in the centre) →
+  **Done** ✓ screen.
+- **Receive:** waiting screen with slowly rotating glyph dot ring;
+  first-time sender gets one **Allow / No** prompt — Allow
+  remembers the device in the engine trust store (dialog AND
+  notification action), later files arrive with no prompt.
+  Done + **Open** (opens the received file).
+- **Settings** behind the gear: Look (System/Light/Dark), receive
+  folder, Advanced tools (full old console unchanged there).
+- **Look:** Nothing palette — pure white Light / pure black Dark,
+  monochrome tiles/buttons, red (#D71921) as the only accent
+  (wordmark dot, ring centre/leader). Status-bar icons follow the
+  scheme. Same layout in both modes.
+- **Animation:** live Canvas dot animations instead of a Rive
+  file (Glyph-matrix-style dot-wave ripple on Home, rotating
+  segmented glyph ring while waiting/sending, press springs,
+  existing fade/rise screen entrances) — same motion language,
+  no new dependency, offline/free-safe. A/B/C preview switcher
+  and all variant branches removed.
+
+**Verified on-device 2026-12-14:** `assembleDebug --offline`
+PASS; APK installed over wireless ADB (`-s 192.168.29.60:35505`).
+Home / Pick / Downloads list / Choose device / Waiting screenshots
+reviewed in Dark, Home in Light (inversion correct). Live
+phone→laptop transfer through the new flow (Downloads pick →
+device tap): SHA-256 identical both sides
+(`944CB044…F682`). First-time-confirm proof (laptop trust entry
+for the phone removed, GUI restarted): the new Allow/No prompt
+appeared, Allow re-added the phone to the trust store
+(`trusted_v2.json`, new `first_seen`) and the transfer completed;
+trusted repeat sends auto-accept with no prompt (both directions
+observed during development). Desktop: **not built or released**
+this round per owner instruction; release still held pending the
+owner's verdict on the phone look.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

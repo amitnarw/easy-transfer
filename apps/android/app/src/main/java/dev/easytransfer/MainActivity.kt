@@ -11,27 +11,38 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiNetworkSpecifier
+import android.content.ContentUris
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Size
+import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +54,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -51,6 +63,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -65,6 +78,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -76,11 +90,23 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -140,42 +166,57 @@ class MainActivity : ComponentActivity() {
                 "light" -> false
                 else -> isSystemInDarkTheme()
             }
-            // Sample-matched schemes: warm beige + white cards + orange
-            // accent in Light; near-black + vivid tinted cards in Dark.
+            // Nothing OS palette: strict monochrome (pure white / pure
+            // black grounds, white/grey surfaces) with red as the only
+            // accent — recording-light red, used sparingly (tertiary).
+            val nothingRed = Color(0xFFD71921)
             val scheme = if (dark) {
                 darkColorScheme(
-                    primary = Color(0xFFFB923C),
-                    onPrimary = Color(0xFF431407),
-                    primaryContainer = Color(0xFF3A2413),
-                    onPrimaryContainer = Color(0xFFFFEDD5),
-                    secondary = Color(0xFF60A5FA),
-                    onSecondary = Color(0xFF0B1E3A),
-                    background = Color(0xFF08080D),
-                    onBackground = Color(0xFFF6F1EA),
-                    surface = Color(0xFF16161F),
-                    onSurface = Color(0xFFF6F1EA),
-                    surfaceVariant = Color(0xFF232331),
-                    onSurfaceVariant = Color(0xFFA89C90),
-                    outline = Color(0xFF3A3A4A),
-                    error = Color(0xFFFF6B6B),
+                    primary = Color.White,
+                    onPrimary = Color.Black,
+                    primaryContainer = Color(0xFF171717),
+                    onPrimaryContainer = Color.White,
+                    secondary = Color(0xFF9E9E9E),
+                    onSecondary = Color.Black,
+                    tertiary = nothingRed,
+                    background = Color.Black,
+                    onBackground = Color.White,
+                    surface = Color(0xFF0A0A0A),
+                    onSurface = Color.White,
+                    surfaceVariant = Color(0xFF171717),
+                    onSurfaceVariant = Color(0xFF9E9E9E),
+                    outline = Color(0xFF2A2A2A),
+                    error = Color(0xFFFF453A),
                 )
             } else {
                 lightColorScheme(
-                    primary = Color(0xFFF97316),
+                    primary = Color(0xFF111111),
                     onPrimary = Color.White,
-                    primaryContainer = Color(0xFFFFEAD9),
-                    onPrimaryContainer = Color(0xFF7C2D12),
-                    secondary = Color(0xFF2563EB),
+                    primaryContainer = Color(0xFFF5F5F5),
+                    onPrimaryContainer = Color(0xFF111111),
+                    secondary = Color(0xFF757575),
                     onSecondary = Color.White,
-                    background = Color(0xFFF3EDE6),
-                    onBackground = Color(0xFF211A15),
+                    tertiary = nothingRed,
+                    background = Color.White,
+                    onBackground = Color(0xFF111111),
                     surface = Color.White,
-                    onSurface = Color(0xFF211A15),
-                    surfaceVariant = Color(0xFFFBF4EC),
-                    onSurfaceVariant = Color(0xFF8A7A6D),
-                    outline = Color(0xFFE9DCCF),
-                    error = Color(0xFFDC2626),
+                    onSurface = Color(0xFF111111),
+                    surfaceVariant = Color(0xFFF5F5F5),
+                    onSurfaceVariant = Color(0xFF757575),
+                    outline = Color(0xFFE3E3E3),
+                    error = nothingRed,
                 )
+            }
+            // Status bar icons follow the scheme (dark icons on the
+            // white Light ground, light icons on pure black Dark).
+            androidx.compose.runtime.SideEffect {
+                val controller = androidx.core.view.WindowCompat.getInsetsController(
+                    window, window.decorView,
+                )
+                controller.isAppearanceLightStatusBars = !dark
+                controller.isAppearanceLightNavigationBars = !dark
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
             }
             MaterialTheme(colorScheme = scheme) {
                 EasyTransferScreen(
@@ -202,6 +243,21 @@ private fun startSendService(
     val intent = Intent(context, TransferService::class.java).apply {
         action = TransferService.ACTION_SEND
         putExtra(TransferService.EXTRA_PATH, path)
+        putExtra(TransferService.EXTRA_PEER, peer)
+        if (!expectedFingerprint.isNullOrBlank()) {
+            putExtra(TransferService.EXTRA_EXPECTED_FP, expectedFingerprint)
+        }
+    }
+    ContextCompat.startForegroundService(context, intent)
+}
+
+/** Send several staged files in one engine send (device-screen tap). */
+private fun startSendPathsService(
+    context: Context, paths: List<String>, peer: String, expectedFingerprint: String? = null
+) {
+    val intent = Intent(context, TransferService::class.java).apply {
+        action = TransferService.ACTION_SEND
+        putStringArrayListExtra(TransferService.EXTRA_PATHS, ArrayList(paths))
         putExtra(TransferService.EXTRA_PEER, peer)
         if (!expectedFingerprint.isNullOrBlank()) {
             putExtra(TransferService.EXTRA_EXPECTED_FP, expectedFingerprint)
@@ -312,6 +368,10 @@ private fun iconRes(kind: String): Int = when (kind) {
     "chevron-right" -> R.drawable.et_chevron_right
     "x" -> R.drawable.et_x
     "file" -> R.drawable.et_file
+    "image" -> R.drawable.et_image
+    "video" -> R.drawable.et_video
+    "gear" -> R.drawable.et_gear
+    "download" -> R.drawable.et_receive
     else -> R.drawable.et_laptop
 }
 
@@ -338,29 +398,21 @@ private fun EtIcon(
     )
 }
 
-/** Soft rounded tile behind an icon (device cards, widgets, hero).
- *  Sample-style: each kind gets its own saturated tint (orange send,
- *  blue receive, amber Wi-Fi/hotspot, green shield/check, violet globe). */
+/** Nothing-style icon tile: monochrome circle outline, no colour fill.
+ *  One vocabulary everywhere (categories, devices, file rows). */
 @Composable
 private fun IconTile(kind: String, size: Int = 26, tile: Int = 54) {
-    val tint = when (kind) {
-        "send", "radar", "phone", "laptop", "tv" -> Color(0xFFF97316)
-        "receive", "folder" -> Color(0xFF3B82F6)
-        "wifi", "hotspot" -> Color(0xFFF59E0B)
-        "shield", "check" -> Color(0xFF22C55E)
-        "globe" -> Color(0xFFA855F7)
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
     Box(
         modifier = Modifier
             .size(tile.dp)
-            .background(
-                tint.copy(alpha = 0.16f),
-                RoundedCornerShape(17.dp),
+            .border(
+                1.5.dp,
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                CircleShape,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        EtIcon(kind, size = size, tint = tint)
+        EtIcon(kind, size = size)
     }
 }
 
@@ -455,6 +507,90 @@ private fun RadarPulse() {
     }
 }
 
+private val NOTHING_RED = Color(0xFFD71921)
+
+/** Nothing-style dot wave: a dot grid whose dots swell in a slow ripple
+ *  outward from the centre. Glyph-matrix energy, drawn live on Canvas
+ *  (no Rive file needed — same motion, zero new dependencies). */
+@Composable
+private fun DotWave(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "dotwave")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat() * 2f,
+        animationSpec = infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Restart),
+        label = "wave",
+    )
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(modifier) {
+        val spacing = 26.dp.toPx()
+        val cols = (size.width / spacing).toInt().coerceAtLeast(1)
+        val rows = (size.height / spacing).toInt().coerceAtLeast(1)
+        val cx = (cols - 1) / 2f
+        val cy = (rows - 1) / 2f
+        for (gx in 0 until cols) {
+            for (gy in 0 until rows) {
+                val dist = sqrt((gx - cx) * (gx - cx) + (gy - cy) * (gy - cy))
+                val wave = (sin(phase - dist * 0.55f) + 1f) / 2f
+                val radius = 2.2.dp.toPx() + wave * 4.6.dp.toPx()
+                drawCircle(
+                    color = ink.copy(alpha = 0.10f + wave * 0.38f),
+                    radius = radius,
+                    center = Offset(
+                        x = gx * spacing + spacing / 2,
+                        y = gy * spacing + spacing / 2,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/** Glyph-style segmented dot ring. Determinate: dots fill clockwise with
+ *  progress, the leading dot is red. Indeterminate (null): the ring of
+ *  lit dots rotates slowly, Nothing Glyph-progress style. */
+@Composable
+private fun GlyphRing(progress: Float?, sizeDp: Int = 230) {
+    val transition = rememberInfiniteTransition(label = "glyphring")
+    val spin by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        label = "spin",
+    )
+    val ink = MaterialTheme.colorScheme.onSurface
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    val dotCount = 48
+    val filled = progress?.let { (it * dotCount).toInt().coerceIn(0, dotCount) }
+    Canvas(Modifier.size(sizeDp.dp)) {
+        val center = Offset(size.width / 2, size.height / 2)
+        val ringRadius = minOf(size.width, size.height) / 2 - 14.dp.toPx()
+        rotate(if (progress == null) spin else 0f, center) {
+            for (i in 0 until dotCount) {
+                val angle = (2 * PI * i / dotCount - PI / 2).toFloat()
+                val pos = Offset(
+                    x = center.x + ringRadius * cos(angle),
+                    y = center.y + ringRadius * sin(angle),
+                )
+                val isCurrent = filled != null && i == filled && filled < dotCount
+                val isFilled = filled != null && i < filled
+                val isLit = progress == null && i % 3 == 0
+                drawCircle(
+                    color = when {
+                        isCurrent -> NOTHING_RED
+                        isFilled || isLit -> ink
+                        else -> dim
+                    },
+                    radius = if (isCurrent) 7.5.dp.toPx() else 5.5.dp.toPx(),
+                    center = pos,
+                )
+            }
+        }
+        // Centre recording dot.
+        drawCircle(color = NOTHING_RED, radius = 5.dp.toPx(), center = center)
+    }
+}
+
 /** One discovered/recent device as a tappable premium card row. */
 @Composable
 private fun DeviceCardRow(
@@ -466,18 +602,11 @@ private fun DeviceCardRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 3.dp,
-        border = BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outline
-            },
-        ),
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -491,18 +620,15 @@ private fun DeviceCardRow(
                 Text(sub, style = MaterialTheme.typography.bodyMedium)
             }
             EtIcon(
-                if (selected) "check" else "chevron-right",
+                "chevron-right",
                 size = 24,
-                tint = if (selected) {
-                    Color(0xFF22C55E)
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) -> Unit) {
     val context = LocalContext.current
@@ -520,14 +646,20 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     var lanReceiving by remember { mutableStateOf(false) }
 
     val prefs = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
-    // Design-preview selection (owner picks among A/B/C on the phone;
-    // temporary switcher, removed once the winner is ported everywhere).
-    var designVariant by remember {
-        mutableStateOf(
-            prefs.getString("design_variant", "A")
-                ?.takeIf { it == "A" || it == "B" || it == "C" } ?: "A",
-        )
-    }
+
+    // SFTTV-style flow: home -> pick -> device -> sending; receive is a
+    // waiting screen. "far" opens only from Other ways; "settings" is
+    // behind the gear on Home.
+    var pickKind by remember { mutableStateOf<String?>(null) }
+    var pickBucket by remember { mutableStateOf("") }
+    val pickEntries = remember { mutableStateListOf<PickEntry>() }
+    val pickChecked = remember { mutableStateListOf<Uri>() }
+    var pickLoading by remember { mutableStateOf(false) }
+    var permTick by remember { mutableStateOf(0) }
+    var staging by remember { mutableStateOf(false) }
+    var sendOutcome by remember { mutableStateOf<String?>(null) }
+    var recvDoneText by remember { mutableStateOf<String?>(null) }
+    var farBack by remember { mutableStateOf("device") }
     var signalingUrl by remember {
         mutableStateOf(prefs.getString(TransferService.KEY_SIGNALING_URL, "").orEmpty())
     }
@@ -776,6 +908,36 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             }
         }
     }
+    // Load a picker list (MediaStore) whenever the category changes.
+    LaunchedEffect(pickKind, pickBucket, permTick) {
+        val kind = pickKind ?: return@LaunchedEffect
+        pickLoading = true
+        val entries = withContext(Dispatchers.IO) { pickEntriesFor(context, kind, pickBucket) }
+        pickEntries.clear()
+        pickEntries.addAll(entries)
+        pickLoading = false
+    }
+
+    // Sticky send/receive outcomes for the Sending + Receive screens:
+    // the service status line moves on quickly after finishing.
+    LaunchedEffect(serviceStatus, transferProgress, screen) {
+        val lower = serviceStatus.lowercase(Locale.US)
+        if (screen == "sending" && sendOutcome == null) {
+            when {
+                lower.startsWith("send failed") -> sendOutcome = "failed"
+                lower.startsWith("sent ") -> sendOutcome = "done"
+                transferProgress >= 1f && lower.contains("sending") -> sendOutcome = "done"
+            }
+        }
+        if (transferProgress in 0f..1f && transferProgress > 0f) recvDoneText = null
+        if (lower.contains("received transfer into") ||
+            (lower.startsWith("received ") && lower.contains("-> saved"))
+        ) {
+            val m = Regex("^Received (.+?) ->").find(serviceStatus)
+            recvDoneText = m?.groupValues?.get(1) ?: "Your files arrived."
+        }
+    }
+
     LaunchedEffect(serviceStatus) {
         if (serviceStatus.isNotEmpty() && serviceStatus != lastServiceStatus) {
             lastServiceStatus = serviceStatus
@@ -863,6 +1025,147 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 log("WAN queue failed: ${t.message}")
             } finally {
                 sending = false
+            }
+        }
+    }
+
+    // --- SFTTV flow helpers (pick -> device -> sending) ---
+
+    fun mediaPerms(): Array<String> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+
+    fun hasMediaPerms(): Boolean = mediaPerms().all {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val mediaPermLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            permTick++
+        }
+
+    fun ensureMediaPerms() {
+        if (!hasMediaPerms()) mediaPermLauncher.launch(mediaPerms())
+    }
+
+    fun ensureDiscover() {
+        val intent = Intent(context, TransferService::class.java).apply {
+            action = TransferService.ACTION_DISCOVER
+        }
+        try {
+            ContextCompat.startForegroundService(context, intent)
+        } catch (t: Throwable) {
+            log("discovery restart failed: ${t.message}")
+        }
+    }
+
+    /** Copy picked content uris to cache staging, then (usually) go to
+     *  the device screen. Multi-pick stages every checked file. */
+    fun stageUris(uris: List<Uri>, goToDevice: Boolean = true) {
+        if (staging || uris.isEmpty()) return
+        scope.launch {
+            staging = true
+            try {
+                for (uri in uris) {
+                    val file = withContext(Dispatchers.IO) { copyPicked(context, uri) }
+                    if (queuedFiles.none { it.absolutePath == file.absolutePath }) {
+                        queuedFiles.add(file)
+                    }
+                    log("staged ${file.name} (${file.length()} bytes)")
+                }
+                if (goToDevice && queuedFiles.isNotEmpty()) screen = "device"
+            } catch (t: Throwable) {
+                log("file copy failed: ${t.message}")
+            } finally {
+                staging = false
+            }
+        }
+    }
+
+    fun tapPickEntry(entry: PickEntry) {
+        if (staging) return
+        if (entry.isDir) {
+            pickBucket = entry.path ?: entry.name
+            pickKind = "Bucket"
+            return
+        }
+        val uri = entry.uri ?: return
+        stageUris(listOf(uri))
+    }
+
+    fun togglePickChecked(entry: PickEntry) {
+        val uri = entry.uri ?: return
+        if (pickChecked.contains(uri)) pickChecked.remove(uri) else pickChecked.add(uri)
+    }
+
+    /** Device-screen tap: sending starts immediately, no second button. */
+    fun sendStagedTo(p: PeerUi) {
+        pickPeer(p)
+        if (queuedFiles.isEmpty()) {
+            screen = "pick"
+            return
+        }
+        sendOutcome = null
+        screen = "sending"
+        startSendPathsService(
+            context,
+            queuedFiles.map { it.absolutePath },
+            peer.trim(),
+            expectedFp(context),
+        )
+        log("send queued -> ${peer.trim()} (service, ${queuedFiles.size} file(s))")
+    }
+
+    fun startLanReceive() {
+        val dir = File(context.filesDir, "incoming").apply { mkdirs() }
+        val intent = Intent(context, TransferService::class.java).apply {
+            action = TransferService.ACTION_SERVE
+            putExtra(TransferService.EXTRA_DIR, dir.absolutePath)
+        }
+        try {
+            ContextCompat.startForegroundService(context, intent)
+            lanReceiving = true
+            log("ready to receive")
+        } catch (t: Throwable) {
+            log("receive start failed: ${t.message}")
+        }
+    }
+
+    // Entering the Receive screen starts waiting (SFTTV: tap Receive).
+    LaunchedEffect(screen) {
+        if (screen == "receive" && !lanReceiving) startLanReceive()
+    }
+
+    /** Open the most recently received file (staging dir) in its app. */
+    fun openLatestReceived() {
+        scope.launch(Dispatchers.IO) {
+            val dir = File(context.filesDir, "incoming")
+            val latest = dir.listFiles()
+                ?.filter { it.isFile && !it.name.endsWith(".et-partial") && !it.name.endsWith(".et-bitmap") }
+                ?.maxByOrNull { it.lastModified() }
+            withContext(Dispatchers.Main) {
+                if (latest == null) {
+                    log("No file to open here — check your receive folder")
+                    return@withContext
+                }
+                try {
+                    val uri = FileProvider.getUriForFile(
+                        context, "dev.easytransfer.fileprovider", latest,
+                    )
+                    val mime = MimeTypeMap.getSingleton()
+                        .getMimeTypeFromExtension(latest.extension.lowercase(Locale.US))
+                        ?: "*/*"
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, mime)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(intent)
+                } catch (t: Throwable) {
+                    log("open failed: ${t.message}")
+                }
             }
         }
     }
@@ -1028,13 +1331,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     LaunchedEffect(Unit) {
         val uri = (context as? ComponentActivity)?.intent?.let { sharedStreamUri(it) }
         if (uri != null) {
-            prepareAndQueueSend(
-                work = {
-                    withContext(Dispatchers.IO) { copyPicked(context, uri) }
-                        .also { log("shared ${it.name} (${it.length()} bytes)") }
-                },
-                label = "shared"
-            )
+            // Share entry (SFTTV-style): stage the shared file, then the
+            // device list — the file is already picked, tap the laptop.
+            stageUris(listOf(uri))
         }
     }
 
@@ -1057,7 +1356,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     }
                     applyQrPayload(raw) -> {
                         log("Code read. That device is picked.")
-                        screen = "home"
+                        screen = if (queuedFiles.isNotEmpty()) "device" else "home"
                     }
                     else -> log("That code didn't work. Try scanning it again.")
                 }
@@ -1068,13 +1367,20 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            prepareAndQueueSend(
-                work = {
-                    withContext(Dispatchers.IO) { copyPicked(context, uri) }
-                        .also { log("picked ${it.name} (${it.length()} bytes)") }
-                },
-                label = "picked"
-            )
+            // Browse fallback / Advanced pick: stage the file. In Simple
+            // flow the device list follows; in Advanced tools with a peer
+            // already set, sending starts right away (old behavior).
+            if (advanced && peer.isNotBlank()) {
+                prepareAndQueueSend(
+                    work = {
+                        withContext(Dispatchers.IO) { copyPicked(context, uri) }
+                            .also { log("picked ${it.name} (${it.length()} bytes)") }
+                    },
+                    label = "picked"
+                )
+            } else {
+                stageUris(listOf(uri))
+            }
         }
     }
 
@@ -1096,17 +1402,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
      * callback already sends on pick). A file staged by the share sheet
      * sends on the tap instead of opening the picker.
      */
-    fun tapDeviceSend(p: PeerUi) {
-        pickPeer(p)
-        if (queuedFiles.isNotEmpty()) {
-            queuedFiles.toList().forEach { file ->
-                startSendService(context, file.absolutePath, peer.trim(), expectedFp(context))
-            }
-            log("send queued -> ${peer.trim()} (service)")
-        } else {
-            picker.launch(arrayOf("*/*"))
-        }
-    }
+    fun tapDeviceSend(p: PeerUi) = sendStagedTo(p)
 
     val farPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -1181,450 +1477,803 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             )
     ) {
         if (!advanced) {
-            Row(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { advanced = true }) { Text("Advanced tools") }
-            }
             when (screen) {
-                // One-screen Simple: Send and Receive live together in
-                // this branch; "far" is the only separate simple task.
+                // SFTTV-style stepwise flow; "far" opens only from the
+                // device screen's Other ways line.
+
+
                 "home" -> {
-                    // Sample-style tinted gradient cards: warm Send,
-                    // cool Receive, on the themed background.
-                    val isDarkScheme =
-                        MaterialTheme.colorScheme.background == Color(0xFF08080D)
-                    // Card colors per design variant:
-                    // A = white/navy cards, B = vivid gradients, C = white sheet cards.
-                    val sendCardColors = when (designVariant) {
-                        "A" -> if (isDarkScheme) {
-                            listOf(Color(0xFF1E2942), Color(0xFF1E2942))
-                        } else {
-                            listOf(Color.White, Color.White)
-                        }
-                        "C" -> if (isDarkScheme) {
-                            listOf(Color(0xFF1B1B1E), Color(0xFF1B1B1E))
-                        } else {
-                            listOf(Color.White, Color.White)
-                        }
-                        else -> if (isDarkScheme) {
-                            listOf(Color(0xFF2B1A10), Color(0xFF17141C))
-                        } else {
-                            listOf(Color(0xFFFFE7D1), Color(0xFFFFD9EC))
-                        }
-                    }
-                    val recvCardColors = when (designVariant) {
-                        "A" -> if (isDarkScheme) {
-                            listOf(Color(0xFF1E2942), Color(0xFF1E2942))
-                        } else {
-                            listOf(Color.White, Color.White)
-                        }
-                        "C" -> if (isDarkScheme) {
-                            listOf(Color(0xFF1B1B1E), Color(0xFF1B1B1E))
-                        } else {
-                            listOf(Color.White, Color.White)
-                        }
-                        else -> if (isDarkScheme) {
-                            listOf(Color(0xFF101C2E), Color(0xFF14141C))
-                        } else {
-                            listOf(Color(0xFFDCE8FF), Color(0xFFE4DCFF))
-                        }
-                    }
-                    val heroDevices = discovered +
-                        recentPeers.filter { r -> discovered.none { it.address == r.address } }
-                    val heroDeviceName = heroDevices.firstOrNull()?.label
-                        ?.substringBefore(" (")?.ifBlank { "Your laptop" } ?: "Your laptop"
-                    // Temporary owner-selection switcher (top of Simple).
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        listOf("A" to "Orange", "B" to "Bento", "C" to "Minimal").forEach { (code, label) ->
-                            val selected = designVariant == code
-                            Button(
-                                onClick = {
-                                    designVariant = code
-                                    prefs.edit().putString("design_variant", code).apply()
-                                },
-                                modifier = Modifier.weight(1f).padding(horizontal = 3.dp).height(44.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (selected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                    contentColor = if (selected) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                ),
-                            ) {
-                                Text(
-                                    "$code · $label",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    softWrap = false,
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(10.dp)
+                                .background(NOTHING_RED, CircleShape),
+                        )
+                        Spacer(Modifier.size(10.dp))
+                        Text(
+                            "easytransfer",
+                            style = MaterialTheme.typography.titleMedium,
+                            letterSpacing = 2.sp,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .border(
+                                    1.5.dp,
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    CircleShape,
                                 )
-                            }
+                                .clip(CircleShape)
+                                .clickable { screen = "settings" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            EtIcon("gear", size = 24)
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    val rootBg = when (designVariant) {
-                        "A" -> if (isDarkScheme) Color(0xFF141B2D) else Color(0xFFF3EDE6)
-                        "C" -> if (isDarkScheme) Color(0xFF101012) else Color(0xFFEDEEF0)
-                        else -> MaterialTheme.colorScheme.background
-                    }
-                    Box(
+                    Spacer(Modifier.height(20.dp))
+                    DotWave(
                         Modifier
                             .fillMaxWidth()
-                            .background(rootBg, RoundedCornerShape(32.dp))
-                            .padding(12.dp),
-                    ) {
-                    Column {
-                    if (designVariant == "B") {
-                        Text(
-                            if (heroDevices.isEmpty()) "Looking…" else "Ready",
-                            fontSize = 52.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Text(
-                            if (heroDevices.isEmpty()) {
-                                "Make sure your other device is open."
+                            .height(330.dp),
+                    )
+                    Spacer(Modifier.height(90.dp))
+                    val sendInteraction = remember { MutableInteractionSource() }
+                    val sendPressed by sendInteraction.collectIsPressedAsState()
+                    val sendScale by animateFloatAsState(
+                        targetValue = if (sendPressed) 0.965f else 1f,
+                        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+                        label = "sendPress",
+                    )
+                    Button(
+                        onClick = {
+                            ensureDiscover()
+                            ensureMediaPerms()
+                            if (queuedFiles.isNotEmpty()) {
+                                screen = "device"
                             } else {
-                                "$heroDeviceName is here. Tap it below."
+                                pickKind = null
+                                pickChecked.clear()
+                                screen = "pick"
+                            }
+                        },
+                        interactionSource = sendInteraction,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .graphicsLayer {
+                                scaleX = sendScale
+                                scaleY = sendScale
                             },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(14.dp))
+                        shape = RoundedCornerShape(28.dp),
+                    ) {
+                        EtIcon("send", size = 28, tint = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(Modifier.size(14.dp))
+                        Text("Send", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    if (designVariant == "C") {
-                        Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            shadowElevation = 4.dp,
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                Modifier.padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                    Spacer(Modifier.height(16.dp))
+                    val recvInteraction = remember { MutableInteractionSource() }
+                    val recvPressed by recvInteraction.collectIsPressedAsState()
+                    val recvScale by animateFloatAsState(
+                        targetValue = if (recvPressed) 0.965f else 1f,
+                        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+                        label = "recvPress",
+                    )
+                    Button(
+                        onClick = {
+                            recvDoneText = null
+                            screen = "receive"
+                        },
+                        interactionSource = recvInteraction,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .graphicsLayer {
+                                scaleX = recvScale
+                                scaleY = recvScale
+                            },
+                        shape = RoundedCornerShape(28.dp),
+                        border = BorderStroke(
+                            1.5.dp,
+                            MaterialTheme.colorScheme.onSurface,
+                        ),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) {
+                        EtIcon("receive", size = 28)
+                        Spacer(Modifier.size(14.dp))
+                        Text("Receive", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(28.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        EtIcon(
+                            "phone", size = 20,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "  ···  ",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        EtIcon(
+                            "laptop", size = 20,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                "pick" -> {
+                    TextButton(onClick = {
+                        when {
+                            pickKind == null -> screen = "home"
+                            pickKind == "Bucket" -> pickKind = "Folders"
+                            else -> pickKind = null
+                        }
+                    }) {
+                        EtIcon("chevron", size = 20)
+                        Text("Back")
+                    }
+                    val pickScreenTitle = when (pickKind) {
+                        null -> "Pick a file"
+                        "Folders" -> "All folders"
+                        "Bucket" -> pickBucket
+                        else -> pickKind ?: "Pick a file"
+                    }
+                    Text(pickScreenTitle, style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(16.dp))
+                    if (pickKind == null) {
+                        listOf(
+                            Triple("image", "Photos", "Photos"),
+                            Triple("video", "Videos", "Videos"),
+                            Triple("download", "Downloads", "Downloads"),
+                            Triple("file", "Documents", "Documents"),
+                            Triple("folder", "All folders", "Folders"),
+                        ).forEach { (icon, label, kind) ->
+                            Surface(
+                                onClick = {
+                                    pickChecked.clear()
+                                    pickBucket = ""
+                                    pickKind = kind
+                                },
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 0.dp,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(
-                                    "EasyTransfer",
-                                    style = MaterialTheme.typography.titleLarge,
-                                )
-                                Spacer(Modifier.height(14.dp))
-                                DeviceArt(
-                                    left = "phone",
-                                    right = heroDevices.firstOrNull()
-                                        ?.let { deviceKind(it.label) } ?: "laptop",
-                                    leftLabel = "This phone",
-                                    rightLabel = heroDeviceName,
-                                )
-                                Spacer(Modifier.height(16.dp))
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .background(
-                                            MaterialTheme.colorScheme.surfaceVariant,
-                                            RoundedCornerShape(999.dp),
-                                        ),
+                                Row(
+                                    Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth(if (heroDevices.isEmpty()) 0.15f else 1f)
-                                            .height(5.dp)
-                                            .background(
-                                                Color(0xFF22C55E),
-                                                RoundedCornerShape(999.dp),
-                                            ),
+                                    IconTile(icon)
+                                    Spacer(Modifier.size(14.dp))
+                                    Text(
+                                        label,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    EtIcon(
+                                        "chevron-right", size = 24,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    if (heroDevices.isEmpty()) {
-                                        "Looking for your other device…"
-                                    } else {
-                                        "$heroDeviceName is here."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
+                            Spacer(Modifier.height(12.dp))
                         }
-                        Spacer(Modifier.height(14.dp))
+                    } else if (pickLoading) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator()
+                            Spacer(Modifier.size(12.dp))
+                            Text("Looking…", style = MaterialTheme.typography.bodyLarge)
+                        }
+                    } else if (pickEntries.isEmpty()) {
+                        if ((pickKind == "Photos" || pickKind == "Videos") && !hasMediaPerms()) {
+                            Text(
+                                "EasyTransfer needs permission to show your " +
+                                    "photos and videos. You can still use Browse below.",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Button(
+                                onClick = { ensureMediaPerms() },
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                                shape = RoundedCornerShape(18.dp),
+                            ) { Text("Allow") }
+                        } else {
+                            Text("No files here.", style = MaterialTheme.typography.bodyLarge)
+                        }
+                    } else {
+                        pickEntries.forEach { entry ->
+                            val checked = entry.uri != null && pickChecked.contains(entry.uri)
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 0.dp,
+                                border = BorderStroke(
+                                    if (checked) 2.dp else 1.dp,
+                                    if (checked) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = { tapPickEntry(entry) },
+                                        onLongClick = { togglePickChecked(entry) },
+                                    ),
+                            ) {
+                                Row(
+                                    Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if ((pickKind == "Photos" || pickKind == "Videos") &&
+                                        entry.uri != null && !entry.isDir
+                                    ) {
+                                        val thumb by produceState<ImageBitmap?>(
+                                            null, entry.uri,
+                                        ) {
+                                            value = try {
+                                                withContext(Dispatchers.IO) {
+                                                    context.contentResolver.loadThumbnail(
+                                                        entry.uri,
+                                                        Size(144, 144),
+                                                        null,
+                                                    )?.asImageBitmap()
+                                                }
+                                            } catch (t: Throwable) {
+                                                null
+                                            }
+                                        }
+                                        if (thumb != null) {
+                                            Image(
+                                                bitmap = thumb!!,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(54.dp)
+                                                    .clip(RoundedCornerShape(16.dp)),
+                                            )
+                                        } else {
+                                            IconTile("file")
+                                        }
+                                    } else {
+                                        IconTile(if (entry.isDir) "folder" else "file")
+                                    }
+                                    Spacer(Modifier.size(14.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            entry.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            if (entry.isDir) "Folder" else formatPickSize(entry.size),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (!entry.isDir) {
+                                        Box(
+                                            Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .border(
+                                                    2.dp,
+                                                    if (checked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                                                    CircleShape,
+                                                )
+                                                .clickable { togglePickChecked(entry) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (checked) {
+                                                EtIcon("check", size = 22)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        if (pickKind == "Photos" || pickKind == "Videos" ||
+                            pickKind == "Downloads" || pickKind == "Documents" || pickKind == "Bucket"
+                        ) {
+                            Text(
+                                "Tap a file to send it. Tap the circle to pick more than one.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                    Column(
-                        Modifier
-                            .background(Brush.linearGradient(sendCardColors))
-                            .padding(20.dp),
-                    ) {
-                    Text("Send", style = MaterialTheme.typography.headlineMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Tap your laptop, then pick a file. That’s it.",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    val sendDevices = discovered +
-                        recentPeers.filter { r -> discovered.none { it.address == r.address } }
-                    if (sendDevices.isEmpty()) {
-                        RadarPulse()
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Looking for devices near you. Make sure both are on the same Wi-Fi.",
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Spacer(Modifier.height(8.dp))
+                    if (staging) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator()
+                            Spacer(Modifier.size(12.dp))
+                            Text("Getting the file ready…", style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                    if (pickChecked.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
                         Button(
                             onClick = {
-                                val intent = Intent(context, TransferService::class.java).apply {
-                                    action = TransferService.ACTION_DISCOVER
-                                }
-                                ContextCompat.startForegroundService(context, intent)
+                                val uris = pickChecked.toList()
+                                pickChecked.clear()
+                                stageUris(uris)
                             },
+                            modifier = Modifier.fillMaxWidth().height(64.dp),
+                            shape = RoundedCornerShape(18.dp),
+                        ) { Text("Next (${pickChecked.size})", style = MaterialTheme.typography.titleMedium) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                            Text("Browse any file…")
+                        }
+                    }
+                }
+                "device" -> {
+                    TextButton(onClick = {
+                        screen = if (queuedFiles.isEmpty()) "home" else "pick"
+                    }) {
+                        EtIcon("chevron", size = 20)
+                        Text("Pick a file")
+                    }
+                    Text("Choose device", style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(8.dp))
+                    val totalBytes = queuedFiles.sumOf { it.length() }
+                    Text(
+                        (if (queuedFiles.size == 1) {
+                            queuedFiles.first().name
+                        } else {
+                            "${queuedFiles.size} files"
+                        }) + if (totalBytes > 0) " · ${formatPickSize(totalBytes)}" else "",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    val mergedDevices = discovered +
+                        recentPeers.filter { r -> discovered.none { it.address == r.address } }
+                    if (mergedDevices.isEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator()
+                            Spacer(Modifier.size(12.dp))
+                            Text(
+                                "Looking for devices… Make sure your laptop is " +
+                                    "open and on the same Wi-Fi.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = { ensureDiscover() },
                             modifier = Modifier.fillMaxWidth().height(56.dp),
+                            shape = RoundedCornerShape(18.dp),
                         ) { Text("Look again") }
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TextButton(onClick = { screen = "otherways" }) {
+                                Text("Laptop not showing? Other ways to connect")
+                            }
+                        }
                     } else {
-                        sendDevices.forEach { p ->
-                            val selected = peer == p.address
+                        mergedDevices.forEach { p ->
                             val name = p.label.substringBefore(" (").ifBlank { p.label }
                             DeviceCardRow(
                                 kind = deviceKind(p.label),
                                 name = name,
-                                sub = if (selected) "Selected" else "Ready",
-                                selected = selected,
-                                onClick = { tapDeviceSend(p) },
+                                sub = deviceKind(p.label).replaceFirstChar { it.uppercase() },
+                                selected = false,
+                                onClick = { sendStagedTo(p) },
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(10.dp))
                         }
                     }
-                    if (queuedFiles.isNotEmpty()) {
-                        Text(
-                            "Ready to send: ${queuedFiles.joinToString(", ") { it.name }}",
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Spacer(Modifier.height(8.dp))
+                }
+                "sending" -> {
+                    val peerName = (discovered + recentPeers)
+                        .firstOrNull { it.address == peer }
+                        ?.label?.substringBefore(" (")?.takeIf { it.isNotBlank() }
+                        ?: "your other device"
+                    val filesSummary = if (queuedFiles.size == 1) {
+                        queuedFiles.first().name
+                    } else {
+                        "${queuedFiles.size} files"
+                    }
+                    val isDarkScheme =
+                        MaterialTheme.colorScheme.background == Color(0xFF08080D)
+                    val doneGreen = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
+                    when (sendOutcome) {
+                        "done" -> {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Box(
+                                    Modifier
+                                        .size(96.dp)
+                                        .border(
+                                            1.5.dp,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            CircleShape,
+                                        )
+                                        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    EtIcon("check", size = 52)
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                "Done",
+                                style = MaterialTheme.typography.headlineMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                filesSummary,
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            Button(
+                                onClick = {
+                                    queuedFiles.clear()
+                                    screen = "home"
+                                },
+                                modifier = Modifier.fillMaxWidth().height(64.dp),
+                                shape = RoundedCornerShape(18.dp),
+                            ) { Text("Done", style = MaterialTheme.typography.titleMedium) }
+                        }
+                        "failed" -> {
+                            Text(
+                                "Didn’t finish",
+                                style = MaterialTheme.typography.headlineMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "You can tap Send again — it continues where it stopped.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            Button(
+                                onClick = { screen = "device" },
+                                modifier = Modifier.fillMaxWidth().height(64.dp),
+                                shape = RoundedCornerShape(18.dp),
+                            ) { Text("Try again", style = MaterialTheme.typography.titleMedium) }
+                            Spacer(Modifier.height(12.dp))
+                            Button(
+                                onClick = { screen = "home" },
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) { Text("Home") }
+                        }
+                        else -> {
+                            Text(
+                                "Sending…",
+                                style = MaterialTheme.typography.headlineMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "$filesSummary to $peerName" +
+                                    if (transferProgress >= 0f) {
+                                        " — ${(transferProgress * 100).toInt()}%"
+                                    } else {
+                                        ""
+                                    },
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            Box(
+                                Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                GlyphRing(
+                                    progress = if (transferProgress >= 0f) {
+                                        transferProgress.coerceIn(0f, 1f)
+                                    } else {
+                                        null
+                                    },
+                                )
+                                if (transferProgress >= 0f) {
+                                    Text(
+                                        "${(transferProgress * 100).toInt()}%",
+                                        style = MaterialTheme.typography.headlineLarge,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                "You can close this and come back.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = {
+                                    val intent = Intent(context, TransferService::class.java).apply {
+                                        action = TransferService.ACTION_CANCEL
+                                    }
+                                    ContextCompat.startForegroundService(context, intent)
+                                    log("cancel requested")
+                                }) { Text("Stop sending") }
+                            }
+                        }
+                    }
+                }
+                "receive" -> {
+                    TextButton(onClick = { screen = "home" }) {
+                        EtIcon("chevron", size = 20)
+                        Text("Home")
+                    }
+                    val isDarkScheme =
+                        MaterialTheme.colorScheme.background == Color(0xFF08080D)
+                    val doneGreen = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
+                    when {
+                        recvDoneText != null -> {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Box(
+                                    Modifier
+                                        .size(96.dp)
+                                        .border(
+                                            1.5.dp,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            CircleShape,
+                                        )
+                                        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    EtIcon("check", size = 52)
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                "Done",
+                                style = MaterialTheme.typography.headlineMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                recvDoneText!!,
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                "Files are in your receive folder.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            Button(
+                                onClick = { openLatestReceived() },
+                                modifier = Modifier.fillMaxWidth().height(64.dp),
+                                shape = RoundedCornerShape(18.dp),
+                            ) { Text("Open", style = MaterialTheme.typography.titleMedium) }
+                            Spacer(Modifier.height(12.dp))
+                            Button(
+                                onClick = { screen = "home" },
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) { Text("Home") }
+                        }
+                        transferProgress >= 0f -> {
+                            Text(
+                                "Receiving…",
+                                style = MaterialTheme.typography.headlineMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "${(transferProgress * 100).toInt()}%",
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            Box(
+                                Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                GlyphRing(
+                                    progress = transferProgress.coerceIn(0f, 1f),
+                                )
+                                Text(
+                                    "${(transferProgress * 100).toInt()}%",
+                                    style = MaterialTheme.typography.headlineLarge,
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                "You can close this and come back.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        else -> {
+                            Text(
+                                "Waiting for files…",
+                                style = MaterialTheme.typography.headlineMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "This phone: ${TransferService.deviceAlias(context)}",
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                if (lanReceiving) {
+                                    "Now send from your laptop. Files come here on their own."
+                                } else {
+                                    "Tap below, then send from your laptop."
+                                },
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(24.dp))
+                            Box(
+                                Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                GlyphRing(progress = null, sizeDp = 190)
+                            }
+                            Spacer(Modifier.height(24.dp))
+                            if (!lanReceiving) {
+                                Button(
+                                    onClick = { startLanReceive() },
+                                    modifier = Modifier.fillMaxWidth().height(64.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                ) { Text("Be ready to receive", style = MaterialTheme.typography.titleMedium) }
+                            } else {
+                                Button(
+                                    onClick = {
+                                        context.stopService(
+                                            Intent(context, TransferService::class.java),
+                                        )
+                                        lanReceiving = false
+                                        log("stopped waiting for files")
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                ) { Text("Stop waiting") }
+                            }
+                            Spacer(Modifier.height(20.dp))
+                            Text(
+                                "Files go to: $receiveFolder",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                "otherways" -> {
+                    TextButton(onClick = { screen = "device" }) {
+                        EtIcon("chevron", size = 20)
+                        Text("Back")
                     }
                     Text(
-                        "The file sends as soon as you pick it. If sending stops, tap your " +
-                            "laptop again — it continues where it stopped.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        "Other ways to connect",
+                        style = MaterialTheme.typography.headlineMedium,
                     )
                     Spacer(Modifier.height(16.dp))
-                    if (designVariant == "C") {
-                    Button(
-                        onClick = { startQrScan() },
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    ) { Text("Scan a code") }
-                    }
-                    if (hotspotSsid.isNotBlank() && designVariant != "B") {
+                    DeviceCardRow(
+                        kind = "globe",
+                        name = "Far away",
+                        sub = "Send over the internet — show a code, no typing",
+                        selected = false,
+                        onClick = {
+                            farBack = "otherways"
+                            screen = "far"
+                        },
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Text(
+                        "Fastest when your laptop is right here: turn on its " +
+                            "hotspot, then scan its code here or tap its name " +
+                            "when it appears.",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    if (hotspotSsid.isNotBlank()) {
+                        Text(
+                            "Laptop hotspot: $hotspotSsid",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = { requestJoinHotspot() },
                             modifier = Modifier.fillMaxWidth().height(56.dp),
                             shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            ),
                         ) { Text("Join laptop hotspot") }
-                        Text(
-                            "Fastest when your laptop is right here. No router in between.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        Spacer(Modifier.height(8.dp))
                     }
-                    simpleProgress()
-                    }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                    Column(
-                        Modifier
-                            .background(Brush.linearGradient(recvCardColors))
-                            .padding(20.dp),
-                    ) {
-                    Text("Receive", style = MaterialTheme.typography.headlineMedium)
-                    Spacer(Modifier.height(12.dp))
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (lanReceiving) {
-                            Color(0xFF22C55E).copy(alpha = 0.16f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                    ) {
-                        Text(
-                            if (lanReceiving) "● Ready. Waiting for files."
-                            else "○ Not ready yet",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (lanReceiving) {
-                                Color(0xFF22C55E)
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (lanReceiving) "Files come here on their own. Nothing to tap."
-                        else "Tap the button below. Then send from your laptop.",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    if (!lanReceiving) {
-                        Button(
-                            onClick = {
-                                val dir = File(context.filesDir, "incoming").apply { mkdirs() }
-                                val intent = Intent(context, TransferService::class.java).apply {
-                                    action = TransferService.ACTION_SERVE
-                                    putExtra(TransferService.EXTRA_DIR, dir.absolutePath)
-                                }
-                                ContextCompat.startForegroundService(context, intent)
-                                lanReceiving = true
-                                log("ready to receive")
-                            },
-                            modifier = Modifier.fillMaxWidth().height(64.dp),
-                            shape = RoundedCornerShape(18.dp),
-                        ) { Text("Be ready to receive", style = MaterialTheme.typography.titleMedium) }
-                    } else {
-                        Button(
-                            onClick = {
-                                context.stopService(
-                                    Intent(context, TransferService::class.java),
-                                )
-                                lanReceiving = false
-                                log("stopped waiting for files")
-                            },
-                            modifier = Modifier.fillMaxWidth().height(64.dp),
-                            shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            ),
-                        ) { Text("Stop waiting for files", style = MaterialTheme.typography.titleMedium) }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text("Files go to: $receiveFolder", style = MaterialTheme.typography.bodyLarge)
-                    }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    if (designVariant == "A") {
-                        val barTarget = heroDevices.firstOrNull { it.address == peer }
-                            ?: heroDevices.firstOrNull()
-                        Button(
-                            onClick = {
-                                if (barTarget != null) tapDeviceSend(barTarget) else startQrScan()
-                            },
-                            modifier = Modifier.fillMaxWidth().height(60.dp),
-                            shape = RoundedCornerShape(16.dp),
-                        ) {
-                            Text(
-                                if (barTarget == null) {
-                                    "Scan a code to send"
-                                } else {
-                                    "Send a file to ${barTarget.label.substringBefore(" (")}"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
-                        Spacer(Modifier.height(12.dp))
-                    }
-                    if (designVariant == "B") {
-                        Row(Modifier.fillMaxWidth()) {
-                            Surface(
-                                onClick = {
-                                    if (hotspotSsid.isNotBlank()) requestJoinHotspot() else startQrScan()
-                                },
-                                shape = RoundedCornerShape(22.dp),
-                                shadowElevation = 4.dp,
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Column(Modifier.padding(16.dp)) {
-                                    IconTile("hotspot", size = 24, tile = 48)
-                                    Spacer(Modifier.height(8.dp))
-                                    Text("Hotspot", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        if (hotspotSsid.isNotBlank()) "Join your laptop's" else "Scan its code",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.size(12.dp))
-                            Surface(
-                                onClick = { screen = "far" },
-                                shape = RoundedCornerShape(22.dp),
-                                shadowElevation = 4.dp,
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Column(Modifier.padding(16.dp)) {
-                                    IconTile("globe", size = 24, tile = 48)
-                                    Spacer(Modifier.height(8.dp))
-                                    Text("Far away", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        "Send over the internet",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                shadowElevation = 8.dp,
-                            ) {
-                                Row(Modifier.padding(8.dp)) {
-                                    TextButton(onClick = { startQrScan() }) { Text("Scan a code") }
-                                    TextButton(onClick = { screen = "far" }) { Text("Far away") }
-                                    TextButton(onClick = { advanced = true }) { Text("Advanced") }
-                                }
-                            }
-                        }
-                    } else {
-                        DeviceCardRow(
-                            kind = "globe",
-                            name = "Far away?",
-                            sub = "Send over the internet — show a code, no typing",
-                            selected = false,
-                            onClick = { screen = "far" },
-                        )
-                    }
-                    Spacer(Modifier.height(20.dp))
-                    Text("Look", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Same screens either way.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    appearancePicker()
-                    }
-                    }
+                    Button(
+                        onClick = { startQrScan() },
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) { Text("Scan a code") }
                 }
-                "far" -> {
+                "settings" -> {
                     TextButton(onClick = { screen = "home" }) {
                         EtIcon("chevron", size = 20)
                         Text("Home")
+                    }
+                    Text("Settings", style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(16.dp))
+                    Text("Look", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    appearancePicker()
+                    Spacer(Modifier.height(20.dp))
+                    Text("Files go to", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(receiveFolder, style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { treePicker.launch(null) },
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) { Text("Choose folder") }
+                    Spacer(Modifier.height(20.dp))
+                    Text("More tools", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { advanced = true },
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) { Text("Advanced tools") }
+                }
+                "far" -> {
+                    TextButton(onClick = { screen = farBack }) {
+                        EtIcon("chevron", size = 20)
+                        Text("Back")
                     }
                     Text("Far away", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(8.dp))
@@ -2113,7 +2762,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     // Receive confirmation prompt (engine blocks on the bridge latch).
     val prompt by PreparePromptBridge.pending.collectAsState()
     prompt?.let { p ->
-        var remember by remember(p.request.transferId) { mutableStateOf(false) }
+        // Confirm-first-time-only: Allow remembers this device in the
+        // engine trust store, so later files arrive without a prompt.
         AlertDialog(
             onDismissRequest = { PreparePromptBridge.answer(false, remember = false) },
             title = { Text("Receive files?") },
@@ -2131,15 +2781,11 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         "${String.format(Locale.US, "%.1f", p.request.totalBytes.toDouble() / 1_000_000.0)} MB in total. " +
                             "Files go to the folder you chose. If nobody taps, this goes away in 2 minutes."
                     )
-                    Row {
-                        Checkbox(checked = remember, onCheckedChange = { remember = it })
-                        Text("Always receive from this device")
-                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { PreparePromptBridge.answer(true, remember = remember) }) {
-                    Text("Yes, receive")
+                TextButton(onClick = { PreparePromptBridge.answer(true, remember = true) }) {
+                    Text("Allow")
                 }
             },
             dismissButton = {
@@ -2258,6 +2904,129 @@ private fun generateTestFile(context: Context): File {
         }
     }
     return file
+}
+
+/** One row of the in-app file picker. [path] is the bucket name for
+ *  folder rows (All folders), unused for media/file rows (uri set). */
+private data class PickEntry(
+    val name: String,
+    val size: Long,
+    val uri: Uri?,
+    val path: String?,
+    val isDir: Boolean,
+)
+
+private const val PICK_LIMIT = 200
+
+private fun queryMediaEntries(context: Context, collection: Uri): List<PickEntry> {
+    val out = mutableListOf<PickEntry>()
+    try {
+        context.contentResolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE),
+            null, null,
+            "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+        )?.use { c ->
+            val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val nameIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val sizeIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            while (c.moveToNext() && out.size < PICK_LIMIT) {
+                out.add(
+                    PickEntry(
+                        name = c.getString(nameIdx) ?: "file",
+                        size = c.getLong(sizeIdx),
+                        uri = ContentUris.withAppendedId(collection, c.getLong(idIdx)),
+                        path = null,
+                        isDir = false,
+                    ),
+                )
+            }
+        }
+    } catch (t: Throwable) {
+        // Permission denied etc.: empty list; the UI points at Browse…
+    }
+    return out
+}
+
+private fun queryBucketEntries(context: Context, bucket: String): List<PickEntry> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+    val out = mutableListOf<PickEntry>()
+    try {
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        context.contentResolver.query(
+            collection,
+            arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE,
+            ),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+            arrayOf("$bucket/%"),
+            "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+        )?.use { c ->
+            val idIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val nameIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val sizeIdx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            while (c.moveToNext() && out.size < PICK_LIMIT) {
+                out.add(
+                    PickEntry(
+                        name = c.getString(nameIdx) ?: "file",
+                        size = c.getLong(sizeIdx),
+                        uri = ContentUris.withAppendedId(collection, c.getLong(idIdx)),
+                        path = null,
+                        isDir = false,
+                    ),
+                )
+            }
+        }
+    } catch (t: Throwable) {
+        // See queryMediaEntries.
+    }
+    return out
+}
+
+private fun queryFolderBuckets(context: Context): List<PickEntry> {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+    val seen = LinkedHashSet<String>()
+    try {
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        context.contentResolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns.RELATIVE_PATH),
+            null, null, null,
+        )?.use { c ->
+            val idx = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+            while (c.moveToNext()) {
+                val rel = c.getString(idx) ?: continue
+                val top = rel.split('/').firstOrNull()?.takeIf { it.isNotBlank() } ?: continue
+                seen.add(top)
+            }
+        }
+    } catch (t: Throwable) {
+        // Empty: All folders just shows nothing; Browse… still works.
+    }
+    val preferred = listOf("DCIM", "Pictures", "Download", "Movies", "Music", "Documents")
+    val ordered = preferred.filter { it in seen } +
+        seen.filter { it !in preferred }.sorted()
+    return ordered.map { PickEntry(it, 0, null, it, true) }
+}
+
+private fun pickEntriesFor(context: Context, kind: String, bucket: String): List<PickEntry> =
+    when (kind) {
+        "Photos" -> queryMediaEntries(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+        "Videos" -> queryMediaEntries(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+        "Downloads" -> queryBucketEntries(context, "Download")
+        "Documents" -> queryBucketEntries(context, "Documents")
+        "Folders" -> queryFolderBuckets(context)
+        "Bucket" -> queryBucketEntries(context, bucket)
+        else -> emptyList()
+    }
+
+private fun formatPickSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    bytes < 1024 * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024))
+    else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
 }
 
 private fun copyPicked(context: Context, uri: Uri): File {
