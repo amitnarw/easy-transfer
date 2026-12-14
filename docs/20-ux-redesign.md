@@ -484,6 +484,48 @@ System, desktop GUI stopped again, no notification lingering.
 Desktop port still gated on the owner's verdict on the phone
 look.
 
+**Animation + layout rebuild (owner rejected the first
+animations, same day):** owner verdicts — the Canvas dot-wave
+hero and rigidly rotating waiting ring were "really bad", the
+Done screen "really really ugly", the waiting screen only
+occupied the top half, and Home's Send/Receive had to be
+full-height like Send Files to TV. Decisions (owner picks):
+stacked full-height tiles, Doto tile words, native Compose
+motion (no Rive — quality `.riv` files need the Rive editor),
+all screens then judge. Rebuilt on Android:
+
+- **Home:** dot-wave block and bottom row deleted. Two stacked
+  tiles flex to fill the viewport height (explicit
+  screen-height-based sizing inside the scroll column): SEND
+  filled, RECEIVE outlined over the dot grid; icon + Doto word
+  (44sp) + one Geist sublabel each. Entry staggered; press =
+  spring scale + one-shot dot-burst ripple from centre +
+  haptic tick.
+- **Motion system:** `StaggerIn` (70ms/index rise+fade,
+  reduced-motion aware) on home tiles, pick categories, file
+  rows, device tiles; stronger keyed screen entrance.
+- **Ring:** indeterminate is now a clockwise comet chase over
+  dim dots + faint outward ripple rings (calm, no rigid spin);
+  determinate leading dot pops (spring) on each filled-count
+  tick. Searching on the device screen pulses expanding rings
+  (`SearchPulse`) instead of a spinner.
+- **Done (both send and receive):** bordered circle + icon
+  replaced by `DotMatrixCheck` — dots pop in along the tick
+  path order; block vertically centered (170dp top spacer);
+  Doto "Done" letters stagger; send-done button relabelled
+  "Done" → "Home". Haptic tick on send-done and receive-done.
+- **Waiting/Receiving screens full-height:** title block top,
+  250dp ring centered in the flexible middle, Stop waiting /
+  folder line pinned at the bottom (was top-half only).
+
+Verified on-device: Dark + Light Home tiles, Pick, Downloads,
+device discovery, sending chase frames (head moves between
+captures), two live phone→desktop sends (Keep_Warm.mp4,
+SHA-256 `9DA63706…E24` identical), new Done, full-height
+waiting (notification clears on Stop waiting). Theme reset to
+System; desktop GUI stopped. Owner verdict on the whole set
+still pending; desktop port remains gated on it.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

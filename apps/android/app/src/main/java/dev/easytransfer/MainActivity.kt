@@ -112,6 +112,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
@@ -639,85 +648,303 @@ private fun DotGridBackdrop(modifier: Modifier = Modifier) {
     }
 }
 
-/** Nothing-style dot wave: a dot grid whose dots swell in a slow ripple
- *  outward from the centre. Glyph-matrix energy, drawn live on Canvas
- *  (no Rive file needed — same motion, zero new dependencies). */
+/**
+ * Percussive staggered entrance for list/screen elements: each item
+ * rises and fades in with an index-based delay (70ms per step).
+ * Respects the system animator scale (reduced motion = instant).
+ */
 @Composable
-private fun DotWave(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "dotwave")
-    val phase by transition.animateFloat(
+private fun Modifier.StaggerIn(index: Int): Modifier {
+    val context = LocalContext.current
+    val reduceMotion = remember {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (t: Throwable) {
+            false
+        }
+    }
+    val progress = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) {
+            delay(index * 70L)
+            progress.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+        }
+    }
+    return graphicsLayer {
+        val p = progress.value
+        alpha = p
+        translationY = (1f - p) * 30f
+        scaleX = 0.985f + 0.015f * p
+        scaleY = 0.985f + 0.015f * p
+    }
+}
+
+/**
+ * SFTTV-style full-height home tile. Press: spring scale + a
+ * one-shot ring of dots bursting from the centre + haptic tick.
+ * Entry: staggered rise (see StaggerIn via staggerIndex).
+ */
+@Composable
+private fun HomeTile(
+    title: String,
+    sub: String,
+    icon: String,
+    filled: Boolean,
+    staggerIndex: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        label = "tilePress",
+    )
+    val ripple = remember { Animatable(0f) }
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            ripple.snapTo(0f)
+            ripple.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
+        }
+    }
+    val ink = if (filled) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val muted = if (filled) {
+        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(modifier = modifier.StaggerIn(staggerIndex)) {
+        Surface(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            },
+            interactionSource = interaction,
+            shape = RoundedCornerShape(28.dp),
+            color = if (filled) MaterialTheme.colorScheme.primary else Color.Transparent,
+            contentColor = ink,
+            border = if (filled) {
+                null
+            } else {
+                BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface)
+            },
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                },
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (ripple.value > 0f && ripple.value < 1f) {
+                    Canvas(Modifier.size(280.dp)) {
+                        val t = ripple.value
+                        val maxR = size.minDimension / 2
+                        for (i in 0 until 12) {
+                            val a = (2 * PI * i / 12).toFloat()
+                            val r = maxR * t
+                            drawCircle(
+                                color = ink.copy(alpha = (1f - t) * 0.5f),
+                                radius = 4.dp.toPx(),
+                                center = Offset(
+                                    x = center.x + r * cos(a),
+                                    y = center.y + r * sin(a),
+                                ),
+                            )
+                        }
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    EtIcon(icon, size = 46, tint = ink)
+                    Spacer(Modifier.height(18.dp))
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 44.sp,
+                            lineHeight = 48.sp,
+                        ),
+                        color = ink,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        sub,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = muted,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Segmented dot ring, Nothing Glyph-progress style.
+ * Determinate: dots fill clockwise in discrete ticks; the leading
+ * dot is red and pops (spring scale) each time the count ticks.
+ * Indeterminate (waiting): a lit comet segment chases clockwise
+ * over dim dots while faint rings ripple outward every few
+ * seconds — calm, mostly still, no rigid spinning.
+ */
+@Composable
+private fun GlyphRing(progress: Float?, sizeDp: Int = 230) {
+    val transition = rememberInfiniteTransition(label = "glyphring")
+    val chase by transition.animateFloat(
         initialValue = 0f,
-        targetValue = (2 * PI).toFloat() * 2f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "chase",
+    )
+    val ripplePhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(3600, easing = LinearEasing), RepeatMode.Restart),
-        label = "wave",
+        label = "ripple",
     )
     val ink = MaterialTheme.colorScheme.onSurface
-    Canvas(modifier) {
-        val spacing = 26.dp.toPx()
-        val cols = (size.width / spacing).toInt().coerceAtLeast(1)
-        val rows = (size.height / spacing).toInt().coerceAtLeast(1)
-        val cx = (cols - 1) / 2f
-        val cy = (rows - 1) / 2f
-        for (gx in 0 until cols) {
-            for (gy in 0 until rows) {
-                val dist = sqrt((gx - cx) * (gx - cx) + (gy - cy) * (gy - cy))
-                val wave = (sin(phase - dist * 0.55f) + 1f) / 2f
-                val radius = 2.2.dp.toPx() + wave * 4.6.dp.toPx()
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    val dotCount = 48
+    val filled = progress?.let { (it * dotCount).toInt().coerceIn(0, dotCount) }
+    val leadPulse = remember { Animatable(1f) }
+    var lastFilled by remember { mutableStateOf(-1) }
+    LaunchedEffect(filled) {
+        if (filled != null && lastFilled >= 0 && filled != lastFilled) {
+            leadPulse.snapTo(1.8f)
+            leadPulse.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 700f))
+        }
+        if (filled != null) lastFilled = filled
+    }
+    Canvas(Modifier.size(sizeDp.dp)) {
+        val center = Offset(size.width / 2, size.height / 2)
+        val ringRadius = minOf(size.width, size.height) / 2 - 14.dp.toPx()
+        if (progress == null) {
+            for (k in 0..1) {
+                val t = (ripplePhase + k * 0.5f) % 1f
                 drawCircle(
-                    color = ink.copy(alpha = 0.10f + wave * 0.38f),
-                    radius = radius,
-                    center = Offset(
-                        x = gx * spacing + spacing / 2,
-                        y = gy * spacing + spacing / 2,
-                    ),
+                    color = ink.copy(alpha = (1f - t) * 0.16f),
+                    radius = ringRadius * (0.45f + 0.62f * t),
+                    center = center,
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+            }
+        }
+        val head = chase * dotCount
+        for (i in 0 until dotCount) {
+            val angle = (2 * PI * i / dotCount - PI / 2).toFloat()
+            val pos = Offset(
+                x = center.x + ringRadius * cos(angle),
+                y = center.y + ringRadius * sin(angle),
+            )
+            val isCurrent = filled != null && i == filled && filled < dotCount
+            val isFilled = filled != null && i < filled
+            val behind = ((head - i) % dotCount + dotCount) % dotCount
+            val chaseAlpha = if (behind < 14f) 1f - behind / 14f else 0f
+            drawCircle(
+                color = when {
+                    isCurrent -> NOTHING_RED
+                    isFilled -> ink
+                    progress == null && chaseAlpha > 0f -> ink.copy(alpha = 0.12f + chaseAlpha * 0.88f)
+                    else -> dim
+                },
+                radius = if (isCurrent) 7.5.dp.toPx() * leadPulse.value else 5.5.dp.toPx(),
+                center = pos,
+            )
+        }
+        // Centre recording dot.
+        drawCircle(color = NOTHING_RED, radius = 5.dp.toPx(), center = center)
+    }
+}
+
+/** Expanding pulse rings while searching for devices. */
+@Composable
+private fun SearchPulse(sizeDp: Int = 54) {
+    val transition = rememberInfiniteTransition(label = "searchpulse")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
+        label = "pulse",
+    )
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(Modifier.size(sizeDp.dp)) {
+        val center = Offset(size.width / 2, size.height / 2)
+        for (k in 0..1) {
+            val t = (phase + k * 0.5f) % 1f
+            drawCircle(
+                color = ink.copy(alpha = (1f - t) * 0.5f),
+                radius = size.minDimension / 2 * t,
+                center = center,
+                style = Stroke(width = 2.dp.toPx()),
+            )
+        }
+        drawCircle(color = ink, radius = 4.dp.toPx(), center = center)
+    }
+}
+
+/**
+ * Done mark built from dots: a tick sampled along its polyline,
+ * dots popping in along the path order (dot-matrix assembly,
+ * like the concept's animations) then still. No container ring.
+ */
+@Composable
+private fun DotMatrixCheck(sizeDp: Int = 124) {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(750, easing = FastOutSlowInEasing))
+    }
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(Modifier.size(sizeDp.dp)) {
+        val corners = listOf(
+            Offset(size.width * 0.14f, size.height * 0.52f),
+            Offset(size.width * 0.42f, size.height * 0.78f),
+            Offset(size.width * 0.88f, size.height * 0.20f),
+        )
+        val samples = mutableListOf<Offset>()
+        for (i in 0 until corners.size - 1) {
+            val a = corners[i]
+            val b = corners[i + 1]
+            val steps = 7
+            for (step in 0 until steps) {
+                val t = step / steps.toFloat()
+                samples += Offset(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+            }
+        }
+        samples += corners.last()
+        val total = samples.size
+        samples.forEachIndexed { idx, pos ->
+            val local = (progress.value * total - idx).coerceIn(0f, 1f)
+            if (local > 0f) {
+                drawCircle(
+                    color = ink.copy(alpha = local),
+                    radius = 4.2.dp.toPx() * (0.4f + 0.6f * local),
+                    center = pos,
                 )
             }
         }
     }
 }
 
-/** Glyph-style segmented dot ring. Determinate: dots fill clockwise with
- *  progress, the leading dot is red. Indeterminate (null): the ring of
- *  lit dots rotates slowly, Nothing Glyph-progress style. */
+/** "Done" in Doto (headlineMedium) with per-letter staggered rise. */
 @Composable
-private fun GlyphRing(progress: Float?, sizeDp: Int = 230) {
-    val transition = rememberInfiniteTransition(label = "glyphring")
-    val spin by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "spin",
-    )
-    val ink = MaterialTheme.colorScheme.onSurface
-    val dim = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-    val dotCount = 48
-    val filled = progress?.let { (it * dotCount).toInt().coerceIn(0, dotCount) }
-    Canvas(Modifier.size(sizeDp.dp)) {
-        val center = Offset(size.width / 2, size.height / 2)
-        val ringRadius = minOf(size.width, size.height) / 2 - 14.dp.toPx()
-        rotate(if (progress == null) spin else 0f, center) {
-            for (i in 0 until dotCount) {
-                val angle = (2 * PI * i / dotCount - PI / 2).toFloat()
-                val pos = Offset(
-                    x = center.x + ringRadius * cos(angle),
-                    y = center.y + ringRadius * sin(angle),
-                )
-                val isCurrent = filled != null && i == filled && filled < dotCount
-                val isFilled = filled != null && i < filled
-                val isLit = progress == null && i % 3 == 0
-                drawCircle(
-                    color = when {
-                        isCurrent -> NOTHING_RED
-                        isFilled || isLit -> ink
-                        else -> dim
-                    },
-                    radius = if (isCurrent) 7.5.dp.toPx() else 5.5.dp.toPx(),
-                    center = pos,
-                )
+private fun DoneWord() {
+    Row {
+        "Done".forEachIndexed { i, ch ->
+            Box(Modifier.StaggerIn(i)) {
+                Text(ch.toString(), style = MaterialTheme.typography.headlineMedium)
             }
         }
-        // Centre recording dot.
-        drawCircle(color = NOTHING_RED, radius = 5.dp.toPx(), center = center)
     }
 }
 
@@ -775,6 +1002,7 @@ private fun DeviceCardRow(
 @Composable
 private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) -> Unit) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val logLines = remember { mutableStateListOf<String>() }
     var peer by remember { mutableStateOf("") }
@@ -1068,16 +1296,24 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         if (screen == "sending" && sendOutcome == null) {
             when {
                 lower.startsWith("send failed") -> sendOutcome = "failed"
-                lower.startsWith("sent ") -> sendOutcome = "done"
-                transferProgress >= 1f && lower.contains("sending") -> sendOutcome = "done"
+                lower.startsWith("sent ") -> {
+                    sendOutcome = "done"
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+                transferProgress >= 1f && lower.contains("sending") -> {
+                    sendOutcome = "done"
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
             }
         }
         if (transferProgress in 0f..1f && transferProgress > 0f) recvDoneText = null
-        if (lower.contains("received transfer into") ||
-            (lower.startsWith("received ") && lower.contains("-> saved"))
+        if (recvDoneText == null &&
+            (lower.contains("received transfer into") ||
+                (lower.startsWith("received ") && lower.contains("-> saved")))
         ) {
             val m = Regex("^Received (.+?) ->").find(serviceStatus)
             recvDoneText = m?.groupValues?.get(1) ?: "Your files arrived."
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }
 
@@ -1610,7 +1846,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             .verticalScroll(rememberScrollState())
             .graphicsLayer {
                 alpha = enterP
-                translationY = (1f - enterP) * 36f
+                translationY = (1f - enterP) * 48f
+                scaleX = 0.99f + 0.01f * enterP
+                scaleY = 0.99f + 0.01f * enterP
             }
             .padding(
                 start = 24.dp,
@@ -1662,98 +1900,44 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         }
                     }
                     Spacer(Modifier.height(20.dp))
-                    DotWave(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(330.dp),
-                    )
-                    Spacer(Modifier.height(90.dp))
-                    val sendInteraction = remember { MutableInteractionSource() }
-                    val sendPressed by sendInteraction.collectIsPressedAsState()
-                    val sendScale by animateFloatAsState(
-                        targetValue = if (sendPressed) 0.965f else 1f,
-                        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
-                        label = "sendPress",
-                    )
-                    Button(
-                        onClick = {
-                            ensureDiscover()
-                            ensureMediaPerms()
-                            if (queuedFiles.isNotEmpty()) {
-                                screen = "device"
-                            } else {
-                                pickKind = null
-                                pickChecked.clear()
-                                screen = "pick"
-                            }
-                        },
-                        interactionSource = sendInteraction,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(92.dp)
-                            .graphicsLayer {
-                                scaleX = sendScale
-                                scaleY = sendScale
+                    // SFTTV-style full-height tiles: the two buttons
+                    // ARE the screen. The wrapping column scrolls, so
+                    // the tiles get an explicit viewport-based height
+                    // and flex inside it.
+                    val tilesHeight = (LocalConfiguration.current.screenHeightDp.dp - 170.dp)
+                        .coerceAtLeast(300.dp)
+                    Column(Modifier.fillMaxWidth().height(tilesHeight)) {
+                        HomeTile(
+                            title = "SEND",
+                            sub = "Pick a file · tap a device",
+                            icon = "send",
+                            filled = true,
+                            staggerIndex = 0,
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            onClick = {
+                                ensureDiscover()
+                                ensureMediaPerms()
+                                if (queuedFiles.isNotEmpty()) {
+                                    screen = "device"
+                                } else {
+                                    pickKind = null
+                                    pickChecked.clear()
+                                    screen = "pick"
+                                }
                             },
-                        shape = RoundedCornerShape(28.dp),
-                    ) {
-                        EtIcon("send", size = 28, tint = MaterialTheme.colorScheme.onPrimary)
-                        Spacer(Modifier.size(14.dp))
-                        Text("Send", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    val recvInteraction = remember { MutableInteractionSource() }
-                    val recvPressed by recvInteraction.collectIsPressedAsState()
-                    val recvScale by animateFloatAsState(
-                        targetValue = if (recvPressed) 0.965f else 1f,
-                        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
-                        label = "recvPress",
-                    )
-                    Button(
-                        onClick = {
-                            recvDoneText = null
-                            screen = "receive"
-                        },
-                        interactionSource = recvInteraction,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(92.dp)
-                            .graphicsLayer {
-                                scaleX = recvScale
-                                scaleY = recvScale
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        HomeTile(
+                            title = "RECEIVE",
+                            sub = "Files come here",
+                            icon = "receive",
+                            filled = false,
+                            staggerIndex = 1,
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            onClick = {
+                                recvDoneText = null
+                                screen = "receive"
                             },
-                        shape = RoundedCornerShape(28.dp),
-                        border = BorderStroke(
-                            1.5.dp,
-                            MaterialTheme.colorScheme.onSurface,
-                        ),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.Transparent,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    ) {
-                        EtIcon("receive", size = 28)
-                        Spacer(Modifier.size(14.dp))
-                        Text("Receive", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Spacer(Modifier.height(28.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        EtIcon(
-                            "phone", size = 20,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            "  ···  ",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        EtIcon(
-                            "laptop", size = 20,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -1783,7 +1967,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             Triple("download", "Downloads", "Downloads"),
                             Triple("file", "Documents", "Documents"),
                             Triple("folder", "All folders", "Folders"),
-                        ).forEach { (icon, label, kind) ->
+                        ).forEachIndexed { index, (icon, label, kind) ->
                             Surface(
                                 onClick = {
                                     pickChecked.clear()
@@ -1794,7 +1978,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                                 shadowElevation = 0.dp,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().StaggerIn(index),
                             ) {
                                 Row(
                                     Modifier.padding(16.dp),
@@ -1838,7 +2022,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             Text("No files here.", style = MaterialTheme.typography.bodyLarge)
                         }
                     } else {
-                        pickEntries.forEach { entry ->
+                        pickEntries.forEachIndexed { index, entry ->
                             val checked = entry.uri != null && pickChecked.contains(entry.uri)
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
@@ -1854,6 +2038,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .StaggerIn(index)
                                     .combinedClickable(
                                         onClick = { tapPickEntry(entry) },
                                         onLongClick = { togglePickChecked(entry) },
@@ -1991,7 +2176,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         recentPeers.filter { r -> discovered.none { it.address == r.address } }
                     if (mergedDevices.isEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator()
+                            SearchPulse()
                             Spacer(Modifier.size(12.dp))
                             Text(
                                 "Looking for devices… Make sure your laptop is " +
@@ -2013,15 +2198,18 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             }
                         }
                     } else {
-                        mergedDevices.forEach { p ->
+                        mergedDevices.forEachIndexed { index, p ->
                             val name = p.label.substringBefore(" (").ifBlank { p.label }
-                            DeviceCardRow(
-                                kind = deviceKind(p.label),
-                                name = name,
-                                sub = deviceKind(p.label).replaceFirstChar { it.uppercase() },
-                                selected = false,
-                                onClick = { sendStagedTo(p) },
-                            )
+                            // Pop in staggered as devices are discovered.
+                            Box(Modifier.StaggerIn(index)) {
+                                DeviceCardRow(
+                                    kind = deviceKind(p.label),
+                                    name = name,
+                                    sub = deviceKind(p.label).replaceFirstChar { it.uppercase() },
+                                    selected = false,
+                                    onClick = { sendStagedTo(p) },
+                                )
+                            }
                             Spacer(Modifier.height(10.dp))
                         }
                     }
@@ -2041,28 +2229,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     val doneGreen = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
                     when (sendOutcome) {
                         "done" -> {
+                            Spacer(Modifier.height(170.dp))
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Box(
-                                    Modifier
-                                        .size(96.dp)
-                                        .border(
-                                            1.5.dp,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            CircleShape,
-                                        )
-                                        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    EtIcon("check", size = 52)
-                                }
+                                DotMatrixCheck(124)
                             }
                             Spacer(Modifier.height(12.dp))
-                            Text(
-                                "Done",
-                                style = MaterialTheme.typography.headlineMedium,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                DoneWord()
+                            }
                             Text(
                                 filesSummary,
                                 style = MaterialTheme.typography.bodyLarge,
@@ -2077,7 +2251,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 },
                                 modifier = Modifier.fillMaxWidth().height(64.dp),
                                 shape = RoundedCornerShape(18.dp),
-                            ) { Text("Done", style = MaterialTheme.typography.titleMedium) }
+                            ) { Text("Home", style = MaterialTheme.typography.titleMedium) }
                         }
                         "failed" -> {
                             Text(
@@ -2178,28 +2352,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     val doneGreen = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
                     when {
                         recvDoneText != null -> {
+                            Spacer(Modifier.height(170.dp))
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                Box(
-                                    Modifier
-                                        .size(96.dp)
-                                        .border(
-                                            1.5.dp,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            CircleShape,
-                                        )
-                                        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    EtIcon("check", size = 52)
-                                }
+                                DotMatrixCheck(124)
                             }
                             Spacer(Modifier.height(12.dp))
-                            Text(
-                                "Done",
-                                style = MaterialTheme.typography.headlineMedium,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                DoneWord()
+                            }
                             Text(
                                 recvDoneText!!,
                                 style = MaterialTheme.typography.bodyLarge,
@@ -2230,102 +2390,118 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             ) { Text("Home") }
                         }
                         transferProgress >= 0f -> {
-                            Text(
-                                "Receiving…",
-                                style = MaterialTheme.typography.headlineMedium,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "${(transferProgress * 100).toInt()}%",
-                                style = MaterialTheme.typography.bodyLarge,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(20.dp))
-                            Box(
-                                Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                GlyphRing(
-                                    progress = transferProgress.coerceIn(0f, 1f),
+                            // Full-screen receiving layout: title top,
+                            // ring centred in the flexible middle.
+                            val receivingHeight =
+                                (LocalConfiguration.current.screenHeightDp.dp - 170.dp)
+                                    .coerceAtLeast(360.dp)
+                            Column(Modifier.fillMaxWidth().height(receivingHeight)) {
+                                Text(
+                                    "Receiving…",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
+                                Spacer(Modifier.height(8.dp))
                                 Text(
                                     "${(transferProgress * 100).toInt()}%",
-                                    style = MaterialTheme.typography.headlineLarge,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
+                                Box(
+                                    Modifier.fillMaxWidth().weight(1f),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    GlyphRing(
+                                        progress = transferProgress.coerceIn(0f, 1f),
+                                        sizeDp = 250,
+                                    )
+                                    Text(
+                                        "${(transferProgress * 100).toInt()}%",
+                                        style = MaterialTheme.typography.headlineLarge,
+                                    )
+                                }
+                                Text(
+                                    "You can close this and come back.",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(4.dp))
                             }
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                "You can close this and come back.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
                         else -> {
-                            Text(
-                                "Waiting for files…",
-                                style = MaterialTheme.typography.headlineMedium,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "This phone: ${TransferService.deviceAlias(context)}",
-                                style = MaterialTheme.typography.bodyLarge,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                if (lanReceiving) {
-                                    "Now send from your laptop. Files come here on their own."
-                                } else {
-                                    "Tap below, then send from your laptop."
-                                },
-                                style = MaterialTheme.typography.bodyLarge,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(24.dp))
-                            Box(
-                                Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                GlyphRing(progress = null, sizeDp = 190)
-                            }
-                            Spacer(Modifier.height(24.dp))
-                            if (!lanReceiving) {
-                                Button(
-                                    onClick = { startLanReceive() },
-                                    modifier = Modifier.fillMaxWidth().height(64.dp),
-                                    shape = RoundedCornerShape(18.dp),
-                                ) { Text("Be ready to receive", style = MaterialTheme.typography.titleMedium) }
-                            } else {
-                                Button(
-                                    onClick = {
-                                        context.stopService(
-                                            Intent(context, TransferService::class.java),
-                                        )
-                                        lanReceiving = false
-                                        log("stopped waiting for files")
+                            // Full-screen waiting layout: title block at
+                            // the top, the ring centred in the flexible
+                            // middle, actions pinned to the bottom.
+                            val waitingHeight =
+                                (LocalConfiguration.current.screenHeightDp.dp - 170.dp)
+                                    .coerceAtLeast(360.dp)
+                            Column(Modifier.fillMaxWidth().height(waitingHeight)) {
+                                Text(
+                                    "Waiting for files…",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "This phone: ${TransferService.deviceAlias(context)}",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    if (lanReceiving) {
+                                        "Now send from your laptop. Files come here on their own."
+                                    } else {
+                                        "Tap below, then send from your laptop."
                                     },
-                                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                ) { Text("Stop waiting") }
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Box(
+                                    Modifier.fillMaxWidth().weight(1f),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    GlyphRing(progress = null, sizeDp = 250)
+                                }
+                                if (!lanReceiving) {
+                                    Button(
+                                        onClick = { startLanReceive() },
+                                        modifier = Modifier.fillMaxWidth().height(64.dp),
+                                        shape = RoundedCornerShape(18.dp),
+                                    ) { Text("Be ready to receive", style = MaterialTheme.typography.titleMedium) }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            context.stopService(
+                                                Intent(context, TransferService::class.java),
+                                            )
+                                            lanReceiving = false
+                                            log("stopped waiting for files")
+                                        },
+                                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                    ) { Text("Stop waiting") }
+                                }
+                                Spacer(Modifier.height(16.dp))
+                                Text(
+                                    "Files go to: $receiveFolder",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(4.dp))
                             }
-                            Spacer(Modifier.height(20.dp))
-                            Text(
-                                "Files go to: $receiveFolder",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
                 }
