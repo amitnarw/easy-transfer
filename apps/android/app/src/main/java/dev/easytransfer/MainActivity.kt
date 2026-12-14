@@ -78,6 +78,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -518,6 +520,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     var lanReceiving by remember { mutableStateOf(false) }
 
     val prefs = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
+    // Design-preview selection (owner picks among A/B/C on the phone;
+    // temporary switcher, removed once the winner is ported everywhere).
+    var designVariant by remember {
+        mutableStateOf(
+            prefs.getString("design_variant", "A")
+                ?.takeIf { it == "A" || it == "B" || it == "C" } ?: "A",
+        )
+    }
     var signalingUrl by remember {
         mutableStateOf(prefs.getString(TransferService.KEY_SIGNALING_URL, "").orEmpty())
     }
@@ -1183,15 +1193,165 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     // cool Receive, on the themed background.
                     val isDarkScheme =
                         MaterialTheme.colorScheme.background == Color(0xFF08080D)
-                    val sendCardColors = if (isDarkScheme) {
-                        listOf(Color(0xFF2B1A10), Color(0xFF17141C))
-                    } else {
-                        listOf(Color(0xFFFFF6EC), Color(0xFFFFEAD6))
+                    // Card colors per design variant:
+                    // A = white/navy cards, B = vivid gradients, C = white sheet cards.
+                    val sendCardColors = when (designVariant) {
+                        "A" -> if (isDarkScheme) {
+                            listOf(Color(0xFF1E2942), Color(0xFF1E2942))
+                        } else {
+                            listOf(Color.White, Color.White)
+                        }
+                        "C" -> if (isDarkScheme) {
+                            listOf(Color(0xFF1B1B1E), Color(0xFF1B1B1E))
+                        } else {
+                            listOf(Color.White, Color.White)
+                        }
+                        else -> if (isDarkScheme) {
+                            listOf(Color(0xFF2B1A10), Color(0xFF17141C))
+                        } else {
+                            listOf(Color(0xFFFFE7D1), Color(0xFFFFD9EC))
+                        }
                     }
-                    val recvCardColors = if (isDarkScheme) {
-                        listOf(Color(0xFF101C2E), Color(0xFF14141C))
-                    } else {
-                        listOf(Color(0xFFF2F6FF), Color(0xFFE2ECFD))
+                    val recvCardColors = when (designVariant) {
+                        "A" -> if (isDarkScheme) {
+                            listOf(Color(0xFF1E2942), Color(0xFF1E2942))
+                        } else {
+                            listOf(Color.White, Color.White)
+                        }
+                        "C" -> if (isDarkScheme) {
+                            listOf(Color(0xFF1B1B1E), Color(0xFF1B1B1E))
+                        } else {
+                            listOf(Color.White, Color.White)
+                        }
+                        else -> if (isDarkScheme) {
+                            listOf(Color(0xFF101C2E), Color(0xFF14141C))
+                        } else {
+                            listOf(Color(0xFFDCE8FF), Color(0xFFE4DCFF))
+                        }
+                    }
+                    val heroDevices = discovered +
+                        recentPeers.filter { r -> discovered.none { it.address == r.address } }
+                    val heroDeviceName = heroDevices.firstOrNull()?.label
+                        ?.substringBefore(" (")?.ifBlank { "Your laptop" } ?: "Your laptop"
+                    // Temporary owner-selection switcher (top of Simple).
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Design preview",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.size(10.dp))
+                        listOf("A" to "Orange", "B" to "Bento", "C" to "Minimal").forEach { (code, label) ->
+                            val selected = designVariant == code
+                            Button(
+                                onClick = {
+                                    designVariant = code
+                                    prefs.edit().putString("design_variant", code).apply()
+                                },
+                                modifier = Modifier.weight(1f).padding(horizontal = 3.dp).height(44.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    contentColor = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                ),
+                            ) { Text("$code · $label", style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    val rootBg = when (designVariant) {
+                        "A" -> if (isDarkScheme) Color(0xFF141B2D) else Color(0xFFF3EDE6)
+                        "C" -> if (isDarkScheme) Color(0xFF101012) else Color(0xFFEDEEF0)
+                        else -> MaterialTheme.colorScheme.background
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(rootBg, RoundedCornerShape(32.dp))
+                            .padding(12.dp),
+                    ) {
+                    Column {
+                    if (designVariant == "B") {
+                        Text(
+                            if (heroDevices.isEmpty()) "Looking…" else "Ready",
+                            fontSize = 52.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            if (heroDevices.isEmpty()) {
+                                "Make sure your other device is open."
+                            } else {
+                                "$heroDeviceName is here. Tap it below."
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    if (designVariant == "C") {
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            shadowElevation = 4.dp,
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                Modifier.padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    "EasyTransfer",
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                DeviceArt(
+                                    left = "phone",
+                                    right = heroDevices.firstOrNull()
+                                        ?.let { deviceKind(it.label) } ?: "laptop",
+                                    leftLabel = "This phone",
+                                    rightLabel = heroDeviceName,
+                                )
+                                Spacer(Modifier.height(16.dp))
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .background(
+                                            MaterialTheme.colorScheme.surfaceVariant,
+                                            RoundedCornerShape(999.dp),
+                                        ),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth(if (heroDevices.isEmpty()) 0.15f else 1f)
+                                            .height(5.dp)
+                                            .background(
+                                                Color(0xFF22C55E),
+                                                RoundedCornerShape(999.dp),
+                                            ),
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    if (heroDevices.isEmpty()) {
+                                        "Looking for your other device…"
+                                    } else {
+                                        "$heroDeviceName is here."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
                     }
                     Surface(
                         shape = RoundedCornerShape(28.dp),
@@ -1256,6 +1416,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.height(16.dp))
+                    if (designVariant == "C") {
                     Button(
                         onClick = { startQrScan() },
                         modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -1265,7 +1426,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     ) { Text("Scan a code") }
-                    if (hotspotSsid.isNotBlank()) {
+                    }
+                    if (hotspotSsid.isNotBlank() && designVariant != "B") {
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = { requestJoinHotspot() },
@@ -1361,13 +1523,92 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     }
                     }
                     Spacer(Modifier.height(16.dp))
-                    DeviceCardRow(
-                        kind = "globe",
-                        name = "Far away?",
-                        sub = "Send over the internet — show a code, no typing",
-                        selected = false,
-                        onClick = { screen = "far" },
-                    )
+                    if (designVariant == "A") {
+                        val barTarget = heroDevices.firstOrNull { it.address == peer }
+                            ?: heroDevices.firstOrNull()
+                        Button(
+                            onClick = {
+                                if (barTarget != null) tapDeviceSend(barTarget) else startQrScan()
+                            },
+                            modifier = Modifier.fillMaxWidth().height(60.dp),
+                            shape = RoundedCornerShape(16.dp),
+                        ) {
+                            Text(
+                                if (barTarget == null) {
+                                    "Scan a code to send"
+                                } else {
+                                    "Send a file to ${barTarget.label.substringBefore(" (")}"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    if (designVariant == "B") {
+                        Row(Modifier.fillMaxWidth()) {
+                            Surface(
+                                onClick = {
+                                    if (hotspotSsid.isNotBlank()) requestJoinHotspot() else startQrScan()
+                                },
+                                shape = RoundedCornerShape(22.dp),
+                                shadowElevation = 4.dp,
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(Modifier.padding(16.dp)) {
+                                    IconTile("hotspot", size = 24, tile = 48)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Hotspot", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        if (hotspotSsid.isNotBlank()) "Join your laptop's" else "Scan its code",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.size(12.dp))
+                            Surface(
+                                onClick = { screen = "far" },
+                                shape = RoundedCornerShape(22.dp),
+                                shadowElevation = 4.dp,
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(Modifier.padding(16.dp)) {
+                                    IconTile("globe", size = 24, tile = 48)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Far away", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "Send over the internet",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                shadowElevation = 8.dp,
+                            ) {
+                                Row(Modifier.padding(8.dp)) {
+                                    TextButton(onClick = { startQrScan() }) { Text("Scan a code") }
+                                    TextButton(onClick = { screen = "far" }) { Text("Far away") }
+                                    TextButton(onClick = { advanced = true }) { Text("Advanced") }
+                                }
+                            }
+                        }
+                    } else {
+                        DeviceCardRow(
+                            kind = "globe",
+                            name = "Far away?",
+                            sub = "Send over the internet — show a code, no typing",
+                            selected = false,
+                            onClick = { screen = "far" },
+                        )
+                    }
                     Spacer(Modifier.height(20.dp))
                     Text("Look", style = MaterialTheme.typography.titleMedium)
                     Text(
@@ -1376,6 +1617,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     )
                     Spacer(Modifier.height(8.dp))
                     appearancePicker()
+                    }
+                    }
                 }
                 "far" -> {
                     TextButton(onClick = { screen = "home" }) {

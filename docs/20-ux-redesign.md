@@ -321,6 +321,39 @@ identical; test copies cleaned; both apps left on System look.
 owner approves the screenshots/live look; iterate on their visual
 feedback first (the new approval gate).
 
+## Three design previews on the phone (2026-12-14, owner selection pending)
+
+Owner verdict on the sample-matched redesign: “still bad and ugly”,
+then direction: create all candidate designs, owner selects by
+seeing them on the phone. Three pure directions built into the
+Android Simple home behind a temporary persisted “Design preview”
+switcher row (A/B/C, prefs `design_variant`, default A) — same
+actions/flows in every variant (device tap → picker → sends,
+receive toggle, hotspot join/scan, Far away, Look picker):
+
+- **A · Orange File-Send** (file-send sample): warm beige / navy
+  sheet, white elevated cards, field device row, peach-orange
+  bottom send bar (“Send a file to …” / scan fallback when no
+  device), Scan button hidden (bar replaces it).
+- **B · Bento** (dark dashboard samples): huge Ready/Looking
+  headline, vivid gradient Send/Receive cards, Hotspot/Far-away
+  mini widget cards, floating glass dock (Scan / Far away /
+  Advanced — all real actions). Light mode gets pastel gradients.
+- **C · Minimal** (Smart WiFi Transfer sample): grey ground, white
+  hero sheet with large phone···Wi-Fi···laptop DeviceArt, title,
+  thin green status line, flat white Send/Receive cards, Scan
+  button kept.
+
+Desktop unchanged this round; the winner gets ported to desktop
+(A+dark treatment) and the switcher removed after the pick.
+**Verified:** `assembleDebug --offline` PASS (after FontWeight
+import fix). Phone install/screenshots PENDING at commit time:
+wireless ADB refused connections on 2026-12-14 (mDNS advertised
+192.168.29.60:33955, ping OK, port refused even after daemon
+restart — phone asleep/locked or wireless debugging stopped);
+owner to wake the phone and reconnect, then install + capture
+A/B/C for the pick. Release still held (approval gate).
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
