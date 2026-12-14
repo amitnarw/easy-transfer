@@ -72,6 +72,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -104,6 +105,12 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -218,7 +225,7 @@ class MainActivity : ComponentActivity() {
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
             }
-            MaterialTheme(colorScheme = scheme) {
+            MaterialTheme(colorScheme = scheme, typography = EasyTypography) {
                 EasyTransferScreen(
                     themeMode = themeMode,
                     onThemeModeChange = { mode ->
@@ -233,6 +240,105 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+/**
+ * Geist (all UI text) + Doto (dot-matrix titles/numbers/wordmark only).
+ * Both are variable fonts loaded via FontVariation (API 26+, our
+ * minSdk): Geist's wght axis; Doto's wght + ROND 100 for round dots
+ * like Nothing's NDot circles. OFL license texts ship in
+ * assets/fonts/ (geist_ofl.txt, doto_ofl.txt).
+ */
+@OptIn(ExperimentalTextApi::class)
+private val GeistFamily = FontFamily(
+    Font(
+        R.font.geist_variable, FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400)),
+    ),
+    Font(
+        R.font.geist_variable, FontWeight.Medium,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+    ),
+    Font(
+        R.font.geist_variable, FontWeight.SemiBold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(600)),
+    ),
+    Font(
+        R.font.geist_variable, FontWeight.Bold,
+        variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+    ),
+)
+
+@OptIn(ExperimentalTextApi::class)
+private val DotoFamily = FontFamily(
+    Font(
+        R.font.doto_variable, FontWeight.Bold,
+        variationSettings = FontVariation.Settings(
+            FontWeight.Bold, FontStyle.Normal,
+            FontVariation.Setting("ROND", 100f),
+        ),
+    ),
+)
+
+/**
+ * Typography: Geist everywhere except headlineLarge/headlineMedium,
+ * which carry Doto for screen titles, big percentages and pairing
+ * codes (Nothing reserves its dot font for exactly those roles;
+ * Doto is only used at >=30sp, where the dots read as letters).
+ */
+private val EasyTypography = Typography(
+    displayLarge = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.SemiBold,
+        fontSize = 44.sp, lineHeight = 50.sp,
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = DotoFamily, fontWeight = FontWeight.Bold,
+        fontSize = 38.sp, lineHeight = 44.sp,
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = DotoFamily, fontWeight = FontWeight.Bold,
+        fontSize = 30.sp, lineHeight = 36.sp,
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.SemiBold,
+        fontSize = 24.sp, lineHeight = 30.sp,
+    ),
+    titleLarge = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.Medium,
+        fontSize = 22.sp, lineHeight = 28.sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.Medium,
+        fontSize = 16.sp, lineHeight = 21.sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.Medium,
+        fontSize = 14.sp, lineHeight = 19.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.Normal,
+        fontSize = 16.sp, lineHeight = 23.sp,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.Normal,
+        fontSize = 14.sp, lineHeight = 20.sp,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.Normal,
+        fontSize = 12.sp, lineHeight = 17.sp,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp, lineHeight = 20.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.Medium,
+        fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.8.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = GeistFamily, fontWeight = FontWeight.Medium,
+        fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 1.4.sp,
+    ),
+)
 
 private const val TEST_FILE_MB = 16
 private const val TEST_FILE_NAME = "et-test.bin"
@@ -1493,8 +1599,12 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         Spacer(Modifier.size(10.dp))
                         Text(
                             "easytransfer",
-                            style = MaterialTheme.typography.titleMedium,
-                            letterSpacing = 2.sp,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = DotoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 19.sp,
+                            ),
+                            letterSpacing = 1.sp,
                         )
                         Spacer(Modifier.weight(1f))
                         Box(
@@ -2449,7 +2559,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             Text(typedDigitsDisplay, style = MaterialTheme.typography.headlineMedium)
         }
         if (typedPhraseDisplay.isNotBlank()) {
-            Text(typedPhraseDisplay, style = MaterialTheme.typography.headlineMedium)
+            Text(typedPhraseDisplay, style = MaterialTheme.typography.headlineSmall)
         }
         Spacer(Modifier.height(8.dp))
         Button(

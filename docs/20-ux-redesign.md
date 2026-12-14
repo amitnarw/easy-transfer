@@ -446,6 +446,27 @@ explicitly waiting/sending. Verified on-device via
 backing out of an abandoned send; plain waiting text while
 receiving; gone after Stop waiting.
 
+**Fonts (owner-specified, 2026-12-14): Geist for everything, Doto
+for titles.** Research: the referenced Behance concept (Geex
+Arts, Jul 2025) is dot-matrix + glassmorphism + widget-centric
+minimalism; official Nothing rules reserve the dot font (NDot)
+for product names/clocks/big numbers and keep body text in a
+clean sans, borders over shadows, one red accent. Implementation
+(Android first per owner decision): variable Geist[wght] and
+Doto[ROND,wght] bundled in `res/font/` (OFL texts in
+`assets/fonts/`); Compose `FontVariation` loads Geist weights
+and Doto at wght 700 + ROND 100 (round dots like NDot circles).
+Material typography is all-Geist except headlineLarge/Medium =
+Doto (30sp+ floor — below that the dots stop reading), which
+covers screen titles, the big % in the glyph ring, pairing codes
+and the wordmark; the long passphrase line in Advanced tools was
+moved to Geist headlineSmall. Verified on-device: wordmark and
+"Pick a file" / "Waiting for files…" titles render in Doto,
+buttons/body in Geist. Concept polish (dot-grid backdrop,
+translucent panels, widget tiles) and the desktop port follow
+only after the owner's verdict on the phone (docs/20 research in
+chat 2026-12-14; desktop still pre-SFTTV, untouched).
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
