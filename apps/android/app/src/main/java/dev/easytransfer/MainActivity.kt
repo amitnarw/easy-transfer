@@ -15,7 +15,9 @@ import android.content.ContentUris
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.os.storage.StorageManager
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Size
@@ -47,7 +49,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -63,6 +69,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -104,6 +111,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -1012,7 +1020,65 @@ private fun DeviceCardRow(
     }
 }
 
-/** Flow depth per destination — decides forward vs back motion. */
+/** Uppercase grey group label above a settings row group. */
+@Composable
+private fun SettingsGroupLabel(text: String) {
+    Text(
+        text.uppercase(),
+        style = MaterialTheme.typography.labelSmall.copy(
+            letterSpacing = 1.4.sp,
+            fontWeight = FontWeight.SemiBold,
+        ),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 26.dp, bottom = 6.dp),
+    )
+}
+
+/**
+ * Nothing OS settings row: flat and hairline-separated — thin
+ * outline icon in a circle chip, semibold label, grey sublabel,
+ * trailing chevron. The whole row is the tap target.
+ */
+@Composable
+private fun SettingsRow(
+    icon: String,
+    label: String,
+    sub: String,
+    onClick: () -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconTile(icon, size = 22, tile = 46)
+            Spacer(Modifier.size(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    sub,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            EtIcon(
+                "chevron-right",
+                size = 22,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+            modifier = Modifier.padding(start = 62.dp),
+        )
+    }
+}
+
+/** Flow depth per destination — decides forward vs back motion. *//** Flow depth per destination — decides forward vs back motion. */
 private fun navDepth(key: String): Int = when (key) {
     "home" -> 0
     "pick", "receive", "settings" -> 1
@@ -1073,7 +1139,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     val scope = rememberCoroutineScope()
     val logLines = remember { mutableStateListOf<String>() }
     var peer by remember { mutableStateOf("") }
-    var receiveFolder by remember { mutableStateOf(safFolderLabel(context)) }
+    var receiveFolder by remember { mutableStateOf(receiveFolderPath(context)) }
     var sending by remember { mutableStateOf(false) }
     var lastServiceStatus by remember { mutableStateOf("") }
 
@@ -1311,27 +1377,65 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     }
 
     // Appearance picker (System / Light / Dark), same row in both apps.
+    // Nothing-style segmented pill: sliding selected segment over a
+    // quiet track — no more chunky Material buttons.
     val appearancePicker: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth()) {
-            listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (value, label) ->
-                val selected = themeMode == value
-                Button(
-                    onClick = { onThemeModeChange(value) },
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp).height(52.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        contentColor = if (selected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+        val options = listOf("system" to "System", "light" to "Light", "dark" to "Dark")
+        val selectedIndex =
+            options.indexOfFirst { it.first == themeMode }.coerceAtLeast(0)
+        val indicator by animateFloatAsState(
+            targetValue = selectedIndex.toFloat(),
+            animationSpec = tween(300, easing = FastOutSlowInEasing),
+            label = "appearanceSlide",
+        )
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .background(
+                    MaterialTheme.colorScheme.surfaceVariant,
+                    RoundedCornerShape(26.dp),
+                )
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline,
+                    RoundedCornerShape(26.dp),
+                ),
+        ) {
+            val segW = maxWidth / 3
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(segW)
+                    .offset { androidx.compose.ui.unit.IntOffset(
+                        (segW.toPx() * indicator).roundToInt(), 0,
+                    ) }
+                    .background(
+                        MaterialTheme.colorScheme.primary,
+                        RoundedCornerShape(26.dp),
                     ),
-                ) { Text(if (selected) "✓ $label" else label) }
-                Spacer(Modifier.height(4.dp))
+            )
+            Row(Modifier.fillMaxSize()) {
+                options.forEach { (value, label) ->
+                    val selected = themeMode == value
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clickable { onThemeModeChange(value) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -1643,7 +1747,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         .edit()
                         .putString(TransferService.KEY_SAF_TREE, uri.toString())
                         .apply()
-                    receiveFolder = safFolderLabel(context)
+                    receiveFolder = receiveFolderPath(context)
                     log("receive folder: $receiveFolder")
                 } catch (t: Throwable) {
                     log("receive folder failed: ${t.message}")
@@ -2648,41 +2752,46 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     ) { Text("Scan a code") }
                 }
                 "settings" -> {
-                    TextButton(onClick = { screen = "home" }) {
-                        EtIcon("chevron", size = 20)
-                        Text("Home")
+                    // Nothing OS settings: circular back chip, big
+                    // title, flat hairline rows — no buttons/cards.
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .border(
+                                1.5.dp,
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                CircleShape,
+                            )
+                            .clip(CircleShape)
+                            .clickable { screen = "home" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        EtIcon("chevron", size = 24)
                     }
+                    Spacer(Modifier.height(20.dp))
                     Text("Settings", style = MaterialTheme.typography.headlineMedium)
-                    Spacer(Modifier.height(16.dp))
-                    Text("Look", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Look, folders and more tools.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SettingsGroupLabel("Appearance")
                     appearancePicker()
-                    Spacer(Modifier.height(20.dp))
-                    Text("Files go to", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    Text(receiveFolder, style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(12.dp))
-                    Button(
+                    SettingsGroupLabel("Files")
+                    SettingsRow(
+                        icon = "folder",
+                        label = "Files go to",
+                        sub = receiveFolder,
                         onClick = { treePicker.launch(null) },
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    ) { Text("Choose folder") }
-                    Spacer(Modifier.height(20.dp))
-                    Text("More tools", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(12.dp))
-                    Button(
+                    )
+                    SettingsGroupLabel("More")
+                    SettingsRow(
+                        icon = "gear",
+                        label = "Advanced tools",
+                        sub = "Every setting, in one place",
                         onClick = { advanced = true },
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    ) { Text("Advanced tools") }
+                    )
                 }
                 "far" -> {
                     TextButton(onClick = { screen = farBack }) {
@@ -3294,13 +3403,38 @@ private fun sharedStreamUri(intent: Intent?): Uri? {
     }
 }
 
-private fun safFolderLabel(context: Context): String {
+/**
+ * Where received files actually end up, as a real path: the SAF
+ * folder the user picked, decoded from the tree URI (e.g.
+ * /storage/emulated/0/Download/EasyTransfer; removable volumes
+ * resolved via StorageManager), or the internal staging dir when
+ * no folder was picked — files land there and stay (the service
+ * only copies out to a picked SAF folder).
+ */
+private fun receiveFolderPath(context: Context): String {
+    val fallback = File(context.filesDir, "incoming").absolutePath
     val uriStr = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
-        .getString(TransferService.KEY_SAF_TREE, null) ?: return "App folder (files/incoming)"
+        .getString(TransferService.KEY_SAF_TREE, null) ?: return fallback
     return try {
-        DocumentFile.fromTreeUri(context, Uri.parse(uriStr))?.name ?: "custom folder"
+        val docId = DocumentsContract.getTreeDocumentId(Uri.parse(uriStr))
+        val volume = docId.substringBefore(":", "")
+        val rest = docId.substringAfter(":", "")
+        val root = when {
+            volume.isBlank() || volume == "primary" -> "/storage/emulated/0"
+            else -> {
+                val sm = context.getSystemService(StorageManager::class.java)
+                val vol = sm?.storageVolumes?.firstOrNull { it.uuid == volume }
+                val dir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    vol?.directory?.absolutePath
+                } else {
+                    null
+                }
+                dir ?: "/storage/$volume"
+            }
+        }
+        if (rest.isBlank()) root else "$root/$rest"
     } catch (t: Throwable) {
-        "custom folder"
+        fallback
     }
 }
 

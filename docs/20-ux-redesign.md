@@ -564,6 +564,48 @@ pick-categories→home, files→categories, settings→home; live
 phone→desktop send (Keep_Warm.mp4, SHA-256 `9DA63706…E24`
 identical), Done→Home. Desktop untouched.
 
+**Settings redesign + real receive path (owner: Settings "really
+really bad and ugly", "Files Go to should also show the path",
+2026-12-14; Increment B):** old Settings was a text back-button,
+three chunky Material buttons and two full-width buttons, and
+the folder line showed only the folder *name*
+(`safFolderLabel` returned `DocumentFile.name`). Rebuilt on the
+Nothing OS 3.0 settings pattern (owner's reference image):
+
+- **Layout:** circular outlined back chip (top-left), large
+  title + grey subline, uppercase grey group labels
+  (APPEARANCE / FILES / MORE), flat hairline-separated rows —
+  outline icon in a circle chip, semibold label, grey sublabel,
+  trailing chevron (`SettingsRow`, reused pattern). No Material
+  buttons or cards on the screen; empty space stays empty.
+- **Appearance:** System/Light/Dark is now a segmented pill with
+  a sliding selected segment (300ms), replacing the three
+  buttons (also fixes the "✓ System" text wrapping onto two
+  lines). Same component reused in Advanced tools.
+- **Files go to:** the row sublabel is now the **full path** via
+  new `receiveFolderPath()`: SAF tree URI decoded to an absolute
+  path (`primary:Download/EasyTransfer` →
+  `/storage/emulated/0/Download/EasyTransfer`; removable volumes
+  resolved through `StorageManager`), or the internal staging
+  dir when no folder was picked — matching where the service
+  truly lands files (staging `files/incoming`, copied into the
+  picked SAF tree by `copyNewToSaf`, unchanged). Tapping the row
+  opens the existing folder picker (the separate "Choose folder"
+  button is gone). The waiting screen's bottom line and the
+  Advanced "Receive folder:" line use the same resolver.
+- **More tools:** folder/gear rows replace the "Advanced tools"
+  button; row tap opens Advanced tools as before.
+
+Verified on-device: Settings Dark + Light screenshots (segment
+slides System↔Light, theme switches); displayed path matches
+the stored tree URI exactly (`run-as` pref read:
+`primary%3ADownload%2FEasyTransfer`) and the system picker's
+breadcrumb/root; Files row opens the picker at the current
+folder; Advanced row opens Advanced tools and system Back
+returns to Settings; waiting screen bottom line shows the full
+path and Stop waiting clears the notification. Theme left on
+System. Desktop untouched.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
