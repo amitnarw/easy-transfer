@@ -467,6 +467,23 @@ translucent panels, widget tiles) and the desktop port follow
 only after the owner's verdict on the phone (docs/20 research in
 chat 2026-12-14; desktop still pre-SFTTV, untouched).
 
+**Concept polish, Phase 2 (same day, after owner chose:
+translucent-over-dot-grid, round Doto dots, Android first):**
+faint fixed dot-grid backdrop behind the scrolling column on
+every screen; device cards and pick-category tiles are
+translucent (surface 72% alpha + 1px border) so they float over
+the grid — translucent glass, deliberately no true backdrop
+blur (cost/compat); short device kinds under the name render as
+the Nothing micro-label (uppercase, letterspaced, muted —
+"desktop / LAPTOP"), longer helper sentences stay body text.
+Verified on-device: Dark + Light Home, Downloads list, Choose
+device with the desktop GUI discovered, live phone→desktop
+send (Keep_Warm.mp4, SHA-256 `9DA63706…E24` identical both
+sides) through the new screens, Done screen; theme reset to
+System, desktop GUI stopped again, no notification lingering.
+Desktop port still gated on the owner's verdict on the phone
+look.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

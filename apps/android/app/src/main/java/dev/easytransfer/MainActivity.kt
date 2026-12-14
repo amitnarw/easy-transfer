@@ -615,6 +615,30 @@ private fun RadarPulse() {
 
 private val NOTHING_RED = Color(0xFFD71921)
 
+/**
+ * Faint static dot grid behind all screens (Nothing OS lock-screen
+ * texture). Drawn once per frame size, no animation state — the
+ * scrolling content and translucent tiles float over it like the
+ * Behance concept's glass panels over its dot field.
+ */
+@Composable
+private fun DotGridBackdrop(modifier: Modifier = Modifier) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(modifier) {
+        val spacing = 30.dp.toPx()
+        val radius = 1.6.dp.toPx()
+        var x = spacing / 2
+        while (x < size.width) {
+            var y = spacing / 2
+            while (y < size.height) {
+                drawCircle(color = ink.copy(alpha = 0.07f), radius = radius, center = Offset(x, y))
+                y += spacing
+            }
+            x += spacing
+        }
+    }
+}
+
 /** Nothing-style dot wave: a dot grid whose dots swell in a slow ripple
  *  outward from the centre. Glyph-matrix energy, drawn live on Canvas
  *  (no Rive file needed — same motion, zero new dependencies). */
@@ -709,7 +733,9 @@ private fun DeviceCardRow(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
+        // Translucent over the dot-grid backdrop (concept glass),
+        // hairline border instead of shadow.
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
         contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 0.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -723,7 +749,18 @@ private fun DeviceCardRow(
             Spacer(Modifier.size(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleMedium)
-                Text(sub, style = MaterialTheme.typography.bodyMedium)
+                // Short kinds ("Laptop"/"Phone") render as the Nothing
+                // micro-label: uppercase, wide tracking, muted. Longer
+                // helper sentences stay normal body text.
+                if (sub.length <= 12) {
+                    Text(
+                        sub.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(sub, style = MaterialTheme.typography.bodyMedium)
+                }
             }
             EtIcon(
                 "chevron-right",
@@ -1563,10 +1600,12 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         color = MaterialTheme.colorScheme.background,
     ) {
     Box(modifier = Modifier.fillMaxSize()) {
+    // Fixed dot-grid backdrop (concept glass field); the scrollable
+    // column below is transparent so tiles float over it.
+    DotGridBackdrop(Modifier.fillMaxSize())
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .graphicsLayer {
@@ -1752,7 +1791,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     pickKind = kind
                                 },
                                 shape = RoundedCornerShape(24.dp),
-                                color = MaterialTheme.colorScheme.surface,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                                 shadowElevation = 0.dp,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier.fillMaxWidth(),
