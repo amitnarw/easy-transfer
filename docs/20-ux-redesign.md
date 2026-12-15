@@ -726,6 +726,66 @@ ghost only); Other-ways/Far chips are the same component
 present). Theme reset to System, desktop GUI stopped, no
 notification. Desktop port still gated on the owner's verdict.
 
+**Owner feedback round 2 (Increment E, 2026-12-15):** five
+complaints + device names/art, all fixed on Android (+ desktop
+identity default only; desktop UI port still gated).
+
+- **Receive Back cancels waiting (no more "Stop waiting"):**
+  the waiting screen's Stop waiting button is gone. `leaveReceive()`
+  (chip + system Back) stops the receive service immediately when
+  idle; mid-file it arms `stopWaitingAfterReceive` and the sticky
+  outcome effect stops waiting once that transfer settles, so Back
+  never kills a file in flight. Re-entering Receive clears the flag.
+- **SEND always opens Pick a file:** a stale `queuedFiles` queue
+  left over from an abandoned/failed send made SEND jump straight
+  to Choose device (and its Back then went to Pick). The SEND tile
+  now clears the queue + picker state and always lands on Pick;
+  single-tap and multi-pick (Next) selections also replace the
+  staged queue ("back to change the file" semantics).
+- **New logo:** dot-matrix "E" whose middle-right dot breaks free
+  as the red file dot (+ faint trail). Canvas `EtLogo` glides the
+  dot out once on Home entry (static under reduced motion);
+  adaptive launcher foreground (+ monochrome), notification vector
+  regenerated to match. Replaces the owner-rejected ring/arrow mark.
+- **Real gear icon:** `et_gear.xml` was three slider lines, not a
+  gear. Now eight rotated teeth around a centre ring; used by the
+  Home chip and the Settings "Advanced tools" row.
+- **Home tile dot trios removed** (decorative "···" read as a menu).
+- **Real device names everywhere:** Android `deviceAlias()` =
+  saved alias pref → system `device_name` ("Nothing Phone (3)")
+  → model fallback; all `Build.MODEL` hardcodings removed (LAN
+  discovery, LAN send prompt alias, TV QR). Desktop defaults its
+  alias to the machine name via a new `machine_name` Tauri command
+  (`COMPUTERNAME`/`HOSTNAME`/`hostname`), migrating the stored
+  literal "desktop" once; desktop UI untouched (identity-only
+  rebuild, installed over the previous exe).
+- **Device art on Sending/Receiving:** proper phone/laptop
+  outline illustrations (camera pill, laptop base trapezoid, TV
+  variant) with a dotted Wi-Fi link (dots travel while active)
+  and real names underneath — phone-left on Sending
+  ("Nothing Phone (3)" → peer), laptop-left on Receive. Sending
+  already showed % (ring centre Doto + "— NN%" line); confirmed
+  live and now labelled with the real names.
+- Progress block (Far/Advanced) "This phone" → real device name.
+
+Verified on-device 2026-12-15: clean Home screenshot (new logo,
+cog chip, tile trios gone — a floating YouTube PiP covered early
+shots; later frames clean); Settings gear row cog; launcher
+search shows dot-E icon (renders tight in the adaptive safe
+zone — owner to judge); Receive waiting (art + real name, no
+Stop waiting) → Back → Home; SEND → Pick (not device); 400 MB
+phone->desktop send with Sending screenshots at 3% and 24%
+(art + names + %), Done screen, SHA-256 `F9C8FFE7…4FA`
+identical; phone device list shows live `DESKTOP-LE4H363`;
+desktop localStorage holds the migrated alias; CLI->phone
+400 MB receive: first-time prompt reads "DESKTOP-LE4H363 wants
+to send you files", Allow at 26% then physical Back mid-transfer
+-> Home, file completed in Download/EasyTransfer hash-identical,
+waiting auto-stopped (services dump empty; shade keeps the
+normal "Done" completion notice). Desktop rebuilt + installed
+(identity only), GUI left stopped; test big400 files deleted
+both sides. Desktop UI port still gated on the owner's verdict.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

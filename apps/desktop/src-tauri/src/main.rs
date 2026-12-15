@@ -1998,6 +1998,29 @@ async fn start_direct_send(
     Ok(id)
 }
 
+// ---------- identity ----------
+
+/// This machine's real name (Windows COMPUTERNAME / `hostname`), used
+/// as the default device alias so peers see e.g. DESKTOP-LE4H363.
+#[tauri::command]
+fn machine_name() -> String {
+    for var in ["COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(value) = std::env::var(var) {
+            let value = value.trim();
+            if !value.is_empty() {
+                return value.to_string();
+            }
+        }
+    }
+    if let Ok(output) = std::process::Command::new("hostname").output() {
+        let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    "desktop".to_string()
+}
+
 // ---------- discovery (multicast + mDNS browse/register, subnet sweep) ----------
 
 #[tauri::command]
@@ -2310,6 +2333,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             engine_version,
             device_fingerprint,
+            machine_name,
             hash_file,
             file_sizes,
             take_pending_files,

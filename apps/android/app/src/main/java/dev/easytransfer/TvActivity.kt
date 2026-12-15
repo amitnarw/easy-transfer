@@ -90,7 +90,7 @@ private fun TvScreen() {
 
     val fingerprint = remember { runCatching { deviceFingerprint() }.getOrDefault("") }
     val ip = remember { lanIpv4(context) }
-    val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
+    val deviceName = TransferService.deviceAlias(context)
     val qrBitmap = remember(ip, fingerprint, deviceName) {
         ip?.let { generateQrBitmap(payloadJson(deviceName, it, fingerprint)) }
     }

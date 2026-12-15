@@ -138,12 +138,26 @@ class TransferService : Service() {
         /** A WAN send is in flight (collected by the UI). */
         val wanSending = MutableStateFlow(false)
 
-        /** Device alias pref, falling back to the model name (as LAN uses). */
-        fun deviceAlias(context: Context): String =
+        /**
+         * User-visible device name: saved alias pref, else the system
+         * device name (e.g. "Nothing Phone (3)"), else the model code.
+         * Used for LAN discovery, send prompts and QR payloads so the
+         * other device sees the name the owner knows their device by.
+         */
+        fun deviceAlias(context: Context): String {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_DEVICE_ALIAS, null)?.takeIf { it.isNotBlank() }
-                ?: Build.MODEL?.takeIf { it.isNotBlank() }
-                ?: "Android"
+                .getString(KEY_DEVICE_ALIAS, null)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+            val systemName = runCatching {
+                android.provider.Settings.Global.getString(
+                    context.contentResolver,
+                    android.provider.Settings.Global.DEVICE_NAME,
+                )
+            }.getOrNull()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            if (!systemName.isNullOrBlank()) return systemName
+            return Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
+        }
 
         @Volatile
         private var cachedFingerprint: String = ""
@@ -410,7 +424,7 @@ class TransferService : Service() {
                     try {
                         val handle = startSend(
                             paths, peer,
-                            Build.MODEL ?: "Android", expectedFp
+                            deviceAlias(this@TransferService), expectedFp
                         )
                         currentHandle = handle
                         val outcome = pollHandle(handle, "Sending")
@@ -707,7 +721,7 @@ class TransferService : Service() {
     private fun startDiscovery() {
         if (discoveryHandle?.isRunning() == true) return
         acquireMulticastLock()
-        val handle = startDiscovery(Build.MODEL ?: "Android", "mobile")
+        val handle = startDiscovery(deviceAlias(this@TransferService), "mobile")
         discoveryHandle = handle
         status.value = "Discovering peers…"
         notifyStatus()

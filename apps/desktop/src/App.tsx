@@ -294,6 +294,37 @@ function takeLatePendingFilesOnce(): Promise<string[]> {
 export default function App() {
   const [version, setVersion] = useState<string>("…");
   const [alias, setAlias] = useState<string>(loadInitialAlias);
+
+  // First run (or a leftover literal "desktop"): adopt this machine's
+  // real name so other devices see e.g. DESKTOP-LE4H363, not "desktop".
+  useEffect(() => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(ALIAS_KEY);
+    } catch {
+      /* ignore */
+    }
+    if (stored !== null && stored.trim() !== "" && stored !== "desktop") return;
+    let cancelled = false;
+    invoke<string>("machine_name")
+      .then((name) => {
+        const clean = (name || "").trim();
+        if (!cancelled && clean && clean !== "desktop") {
+          setAlias(clean);
+          try {
+            localStorage.setItem(ALIAS_KEY, clean);
+          } catch {
+            /* ignore */
+          }
+        }
+      })
+      .catch(() => {
+        /* keep the "desktop" fallback */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [fingerprint, setFingerprint] = useState<string>("…");
 
   const [peer, setPeer] = useState<string>("");

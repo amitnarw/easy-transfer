@@ -683,55 +683,69 @@ private fun BackChip(onClick: () -> Unit) {
 }
 
 /**
- * App mark: ring + red file dot on the ring (top-right) + centre
- * arrow. Same motif as the launcher icon (res/drawable/
- * ic_launcher_foreground.xml); ink follows the theme so it reads
- * on both the warm Light ground and pure-black Dark.
+ * App mark: a dot-matrix "E" whose middle-right dot breaks free
+ * as the red file dot — the file leaving the E. Ink follows the
+ * theme; on Home entry the red dot glides out once (static under
+ * reduced motion). Same motif as the launcher icon
+ * (res/drawable/ic_launcher_foreground.xml).
  */
 @Composable
 private fun EtLogo(sizeDp: Int = 28) {
+    val context = LocalContext.current
     val ink = MaterialTheme.colorScheme.onSurface
+    val reduceMotion = remember {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (t: Throwable) {
+            false
+        }
+    }
+    val escape = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) {
+            escape.animateTo(1f, tween(700, easing = FastOutSlowInEasing))
+        }
+    }
     Canvas(Modifier.size(sizeDp.dp)) {
-        val stroke = size.minDimension * 0.13f
-        val radius = size.minDimension / 2f - stroke
+        val cell = size.minDimension / 4.8f
+        val dotR = cell * 0.30f
+        val x0 = center.x - cell * 1.65f
+        val y0 = center.y - cell * 2f
+        val eCells = listOf(
+            0 to 0, 1 to 0, 2 to 0,
+            0 to 1,
+            0 to 2, 1 to 2,
+            0 to 3,
+            0 to 4, 1 to 4, 2 to 4,
+        )
+        eCells.forEach { (cx, cy) ->
+            drawCircle(
+                color = ink,
+                radius = dotR,
+                center = Offset(x0 + cx * cell, y0 + cy * cell),
+            )
+        }
+        val t = escape.value
+        // Motion trail between the E and the escaping dot.
         drawCircle(
-            color = ink,
-            style = Stroke(width = stroke),
-            radius = radius,
-            center = center,
+            color = ink.copy(alpha = 0.30f * t),
+            radius = dotR * 0.55f,
+            center = Offset(x0 + cell * 2.45f, y0 + cell * 2f),
         )
-        val angle = -0.7853982f
-        val dotCenter = Offset(
-            center.x + radius * cos(angle),
-            center.y + radius * sin(angle),
+        drawCircle(
+            color = ink.copy(alpha = 0.55f * t),
+            radius = dotR * 0.75f,
+            center = Offset(x0 + cell * 2.75f, y0 + cell * 2f),
         )
+        val escX = x0 + cell * (2.45f + 0.85f * t)
         drawCircle(
             color = NOTHING_RED,
-            radius = size.minDimension * 0.15f,
-            center = dotCenter,
-        )
-        val arm = size.minDimension * 0.17f
-        val w = stroke * 0.8f
-        drawLine(
-            ink,
-            Offset(center.x - arm, center.y),
-            Offset(center.x + arm * 0.75f, center.y),
-            strokeWidth = w,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            ink,
-            Offset(center.x + arm * 0.75f, center.y),
-            Offset(center.x + arm * 0.25f, center.y - arm * 0.5f),
-            strokeWidth = w,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            ink,
-            Offset(center.x + arm * 0.75f, center.y),
-            Offset(center.x + arm * 0.25f, center.y + arm * 0.5f),
-            strokeWidth = w,
-            cap = StrokeCap.Round,
+            radius = dotR * 1.02f,
+            center = Offset(escX, y0 + cell * 2f),
         )
     }
 }
@@ -814,35 +828,189 @@ private fun ExitConfirmDialog(
     }
 }
 
-/** Phone ··· Wi-Fi ··· laptop line art for hero / progress. */
+/** Phone/laptop/TV outline shapes for the device-to-device art. */
 @Composable
-private fun DeviceArt(left: String, right: String, leftLabel: String, rightLabel: String) {
-    val transition = rememberInfiniteTransition(label = "dots")
-    val pulse by transition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-        label = "dot",
-    )
+private fun DeviceShape(kind: String) {
+    val ink = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+    when (kind) {
+        "phone" -> Canvas(Modifier.size(width = 44.dp, height = 88.dp)) {
+            val strokeW = 1.6.dp.toPx()
+            val inset = 2.dp.toPx()
+            drawRoundRect(
+                color = ink,
+                topLeft = Offset(inset, inset),
+                size = androidx.compose.ui.geometry.Size(
+                    size.width - inset * 2,
+                    size.height - inset * 2,
+                ),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                    9.dp.toPx(),
+                    9.dp.toPx(),
+                ),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW),
+            )
+            // Camera pill near the top edge.
+            drawRoundRect(
+                color = ink,
+                topLeft = Offset(center.x - 6.dp.toPx(), inset + 5.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size(12.dp.toPx(), 3.5.dp.toPx()),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                    1.75.dp.toPx(),
+                    1.75.dp.toPx(),
+                ),
+            )
+        }
+        "laptop" -> Canvas(Modifier.size(width = 116.dp, height = 88.dp)) {
+            val strokeW = 1.6.dp.toPx()
+            val screenW = 102.dp.toPx()
+            val screenH = 64.dp.toPx()
+            val left = (size.width - screenW) / 2f
+            drawRoundRect(
+                color = ink,
+                topLeft = Offset(left, 2.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size(screenW, screenH),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                    4.dp.toPx(),
+                    4.dp.toPx(),
+                ),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW),
+            )
+            // Base: slim trapezoid under the screen.
+            val baseTop = 2.dp.toPx() + screenH + 3.dp.toPx()
+            val baseInset = 6.dp.toPx()
+            val baseDepth = 9.dp.toPx()
+            val baseShrink = 3.dp.toPx()
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(left - baseInset, baseTop)
+                lineTo(left + screenW + baseInset, baseTop)
+                lineTo(left + screenW - baseShrink, baseTop + baseDepth)
+                lineTo(left + baseShrink, baseTop + baseDepth)
+                close()
+            }
+            drawPath(
+                path,
+                color = ink,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW),
+            )
+        }
+        "tv" -> Canvas(Modifier.size(width = 116.dp, height = 88.dp)) {
+            val strokeW = 1.6.dp.toPx()
+            val w = 104.dp.toPx()
+            val h = 58.dp.toPx()
+            val left = (size.width - w) / 2f
+            drawRoundRect(
+                color = ink,
+                topLeft = Offset(left, 2.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size(w, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                    4.dp.toPx(),
+                    4.dp.toPx(),
+                ),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW),
+            )
+            drawLine(
+                ink,
+                Offset(center.x, 2.dp.toPx() + h),
+                Offset(center.x, 2.dp.toPx() + h + 12.dp.toPx()),
+                strokeWidth = strokeW,
+            )
+            drawLine(
+                ink,
+                Offset(center.x - 22.dp.toPx(), 2.dp.toPx() + h + 12.dp.toPx()),
+                Offset(center.x + 22.dp.toPx(), 2.dp.toPx() + h + 12.dp.toPx()),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round,
+            )
+        }
+        else -> IconTile(kind, size = 30, tile = 60)
+    }
+}
+
+/** One run of travelling dots (3) on a device-art link. */
+@Composable
+private fun DotRun(active: Boolean, phase: Float, modifier: Modifier) {
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(modifier.height(16.dp)) {
+        val n = 3
+        val step = size.width / (n + 0.5f)
+        for (i in 0 until n) {
+            val t = (i + 0.75f) / (n + 0.5f)
+            val wave = if (active) {
+                val d = ((phase - t) % 1f + 1f) % 1f
+                val dist = minOf(d, 1f - d)
+                1f - (dist * 2.4f).coerceAtMost(1f)
+            } else {
+                0f
+            }
+            val alpha = if (active) 0.3f + 0.7f * wave else 0.55f
+            drawCircle(
+                color = ink.copy(alpha = alpha),
+                radius = 2.dp.toPx() * (if (active) 0.8f + 0.45f * wave else 1f),
+                center = Offset(step * (i + 0.75f), size.height / 2f),
+            )
+        }
+    }
+}
+
+/**
+ * Device-to-device line art: proper phone/laptop outlines, a
+ * dotted Wi-Fi link between them (dots travel while [active]),
+ * and the real device names underneath.
+ */
+@Composable
+private fun DeviceArt(
+    left: String,
+    right: String,
+    leftLabel: String,
+    rightLabel: String,
+    active: Boolean = false,
+) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(verticalAlignment = Alignment.Top) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconTile(left, size = 30, tile = 60)
-            Spacer(Modifier.height(4.dp))
-            Text(leftLabel, style = MaterialTheme.typography.bodySmall)
+    val transition = rememberInfiniteTransition(label = "deviceDots")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(1400, easing = LinearEasing),
+            RepeatMode.Restart,
+        ),
+        label = "dotPhase",
+    )
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.weight(1f),
+        ) {
+            DeviceShape(left)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                leftLabel,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 20.dp, start = 8.dp, end = 8.dp),
+            modifier = Modifier.weight(1.1f).padding(horizontal = 4.dp),
         ) {
-            Text("•", color = muted.copy(alpha = pulse), style = MaterialTheme.typography.titleLarge)
+            DotRun(active, phase, Modifier.weight(1f))
             EtIcon("wifi", size = 22, tint = muted)
-            Text("•", color = muted.copy(alpha = pulse), style = MaterialTheme.typography.titleLarge)
+            DotRun(active, phase, Modifier.weight(1f))
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            IconTile(right, size = 30, tile = 60)
-            Spacer(Modifier.height(4.dp))
-            Text(rightLabel, style = MaterialTheme.typography.bodySmall)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.weight(1f),
+        ) {
+            DeviceShape(right)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                rightLabel,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -1048,8 +1216,8 @@ private fun HomeTile(
                         }
                     }
                 }
-                // Nothing-widget anatomy: icon chip + dot trio on
-                // top, giant word bottom-left, one muted sublabel.
+                // Nothing-widget anatomy: icon chip on top,
+                // giant word bottom-left, one muted sublabel.
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -1066,16 +1234,6 @@ private fun HomeTile(
                             contentAlignment = Alignment.Center,
                         ) {
                             EtIcon(icon, size = 24, tint = ink)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            repeat(3) {
-                                Box(
-                                    Modifier
-                                        .size(5.dp)
-                                        .background(ink.copy(alpha = 0.55f), CircleShape),
-                                )
-                            }
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -1469,6 +1627,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     var screen by remember { mutableStateOf("home") }
     var advanced by remember { mutableStateOf(false) }
     var lanReceiving by remember { mutableStateOf(false) }
+    var stopWaitingAfterReceive by remember { mutableStateOf(false) }
 
     val prefs = context.getSharedPreferences(TransferService.PREFS, Context.MODE_PRIVATE)
 
@@ -1641,7 +1800,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 ) {
                     EtIcon(if (lanReceiving) otherIcon else "phone", size = 38)
                     Text(
-                        if (lanReceiving) otherName else "This phone",
+                        if (lanReceiving) otherName else TransferService.deviceAlias(context),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -1659,7 +1818,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 ) {
                     EtIcon(if (lanReceiving) "phone" else otherIcon, size = 38)
                     Text(
-                        if (lanReceiving) "This phone" else otherName,
+                        if (lanReceiving) TransferService.deviceAlias(context) else otherName,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -1772,6 +1931,27 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         pickLoading = false
     }
 
+    /** Cancel LAN waiting entirely (receiver stops, notification goes). */
+    fun stopLanReceive() {
+        context.stopService(Intent(context, TransferService::class.java))
+        lanReceiving = false
+    }
+
+    /**
+     * Leaving Receive: if nothing is arriving, cancel waiting right
+     * away; if a file is mid-arrival, go Home now and stop waiting
+     * automatically once that transfer settles (sticky-outcome
+     * effect below), so Back never kills a file in flight.
+     */
+    fun leaveReceive() {
+        if (transferProgress in 0f..1f) {
+            stopWaitingAfterReceive = true
+        } else {
+            stopLanReceive()
+        }
+        screen = "home"
+    }
+
     // Sticky send/receive outcomes for the Sending + Receive screens:
     // the service status line moves on quickly after finishing.
     LaunchedEffect(serviceStatus, transferProgress, screen) {
@@ -1802,6 +1982,15 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             val m = Regex("^Received (.+?) ->").find(serviceStatus)
             recvDoneText = m?.groupValues?.get(1) ?: "Your files arrived."
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        // Backed out of Receive mid-transfer: waiting ends now that
+        // this transfer settled, so no notification lingers.
+        if (stopWaitingAfterReceive &&
+            (recvDoneText != null || lower.contains("receive interrupted") ||
+                lower.contains("receive failed"))
+        ) {
+            stopWaitingAfterReceive = false
+            stopLanReceive()
         }
     }
 
@@ -1958,6 +2147,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             return
         }
         val uri = entry.uri ?: return
+        // Single tap = send this file: replace anything staged
+        // before (e.g. after backing out of Choose device).
+        queuedFiles.clear()
         stageUris(listOf(uri))
     }
 
@@ -2007,7 +2199,12 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     // chose to keep waiting to receive or a send is still running.
     LaunchedEffect(screen) {
         when (screen) {
-            "receive" -> if (!lanReceiving) startLanReceive()
+            "receive" -> {
+                // Re-entering Receive = the user wants to wait again:
+                // cancel any pending stop-after-transfer from Back.
+                stopWaitingAfterReceive = false
+                if (!lanReceiving) startLanReceive()
+            }
             "device" -> ensureDiscover()
             "home" -> if (!lanReceiving && !wanReceiving && !sending &&
                 !transferActive && transferProgress < 0f
@@ -2037,7 +2234,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 if (sendOutcome == "done") queuedFiles.clear()
                 screen = "home"
             }
-            screen == "receive" -> screen = "home"
+            screen == "receive" -> leaveReceive()
             screen == "settings" -> screen = "home"
             screen == "otherways" -> screen = "device"
             screen == "far" -> screen = farBack
@@ -2454,13 +2651,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             onClick = {
                                 ensureDiscover()
                                 ensureMediaPerms()
-                                if (queuedFiles.isNotEmpty()) {
-                                    screen = "device"
-                                } else {
-                                    pickKind = null
-                                    pickChecked.clear()
-                                    screen = "pick"
-                                }
+                                // Always start at Pick a file: a queue
+                                // left over from an abandoned send must
+                                // never jump straight to Choose device.
+                                queuedFiles.clear()
+                                pickKind = null
+                                pickBucket = ""
+                                pickChecked.clear()
+                                screen = "pick"
                             },
                         )
                         Spacer(Modifier.height(12.dp))
@@ -2675,6 +2873,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             onClick = {
                                 val uris = pickChecked.toList()
                                 pickChecked.clear()
+                                queuedFiles.clear()
                                 stageUris(uris)
                             },
                             modifier = Modifier.fillMaxWidth().height(64.dp),
@@ -2838,6 +3037,18 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            Spacer(Modifier.height(12.dp))
+                            DeviceArt(
+                                left = "phone",
+                                right = deviceKind(
+                                    (discovered + recentPeers)
+                                        .firstOrNull { it.address == peer }
+                                        ?.label ?: "",
+                                ),
+                                leftLabel = TransferService.deviceAlias(context),
+                                rightLabel = peerName,
+                                active = transferProgress >= 0f,
+                            )
                             Spacer(Modifier.height(20.dp))
                             Box(
                                 Modifier.fillMaxWidth(),
@@ -2878,7 +3089,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     }
                 }
                 "receive" -> {
-                    BackChip(onClick = { screen = "home" })
+                    BackChip(onClick = { leaveReceive() })
                     Spacer(Modifier.height(16.dp))
                     val isDarkScheme =
                         MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -2942,6 +3153,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+                                DeviceArt(
+                                    left = "laptop",
+                                    right = "phone",
+                                    leftLabel = "Laptop",
+                                    rightLabel = TransferService.deviceAlias(context),
+                                    active = true,
+                                )
+                                Spacer(Modifier.height(4.dp))
                                 Box(
                                     Modifier.fillMaxWidth().weight(1f),
                                     contentAlignment = Alignment.Center,
@@ -2996,6 +3215,13 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+                                DeviceArt(
+                                    left = "laptop",
+                                    right = "phone",
+                                    leftLabel = "Laptop",
+                                    rightLabel = TransferService.deviceAlias(context),
+                                )
+                                Spacer(Modifier.height(8.dp))
                                 Box(
                                     Modifier.fillMaxWidth().weight(1f),
                                     contentAlignment = Alignment.Center,
@@ -3008,23 +3234,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                         modifier = Modifier.fillMaxWidth().height(64.dp),
                                         shape = RoundedCornerShape(18.dp),
                                     ) { Text("Be ready to receive", style = MaterialTheme.typography.titleMedium) }
-                                } else {
-                                    Button(
-                                        onClick = {
-                                            context.stopService(
-                                                Intent(context, TransferService::class.java),
-                                            )
-                                            lanReceiving = false
-                                            log("stopped waiting for files")
-                                        },
-                                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                                        shape = RoundedCornerShape(18.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
-                                        ),
-                                    ) { Text("Stop waiting") }
                                 }
+                                // No "Stop waiting" button: the back
+                                // chip / system Back cancels waiting.
                                 Spacer(Modifier.height(16.dp))
                                 Text(
                                     "Files go to: $receiveFolder",
