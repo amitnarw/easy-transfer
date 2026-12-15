@@ -786,6 +786,67 @@ normal "Done" completion notice). Desktop rebuilt + installed
 (identity only), GUI left stopped; test big400 files deleted
 both sides. Desktop UI port still gated on the owner's verdict.
 
+**Owner feedback round 3 (Increment F, 2026-12-15):** waiting
+screen congestion, bare save path, ring around the settings
+icon, logo still not reading as transfer, and the flat/pale
+look — fixed on Android (desktop untouched, still gated).
+
+- **Waiting/Receiving/Sending de-cluttered:** the duplicate
+  "This phone: …" line is gone (the real name already sits
+  under the phone illustration); the laptop↔phone art now sits
+  in a frosted glass panel; the Receiving screen's duplicate
+  percentage above the ring is removed (ring-centre Doto % is
+  the one number); ring sized 250→232dp on Waiting/Receiving
+  so the fixed-height layouts breathe. Art labels are 11sp
+  single-line so long names ("DESKTOP-LE4H363") never wrap
+  mid-name.
+- **Destination badge:** the lone grey path caption is now a
+  frosted panel — folder tile, "FILES GO TO" micro-label,
+  folder name in semibold, full real path wrapping below
+  (never truncated) — on Waiting and Receiving, and reused as
+  "SAVED TO" on the receive Done screen (replacing "Files are
+  in your receive folder."). Same `receiveFolderPath()` source
+  as the Settings row.
+- **Top-bar icons bare:** `CircleChip` lost its resting circle
+  border everywhere (Home gear + every Back arrow now bare ink
+  icons; the circle appears only as a soft press highlight).
+  List-row circular icon tiles unchanged.
+- **New logo (3rd mark):** a red file sheet in flight between
+  a laptop and a phone, one motion dot trailing — reads as
+  file transfer at a glance. Canvas `EtLogo` glides the file
+  in from the laptop once on Home entry (static under reduced
+  motion); launcher colour + monochrome vectors match;
+  notification icon is the simplified file+dots silhouette.
+  First launcher render was clipped by the circular adaptive
+  mask — the mark now sits well inside the safe zone
+  (verified in the drawer under both squircle and circle).
+- **Blur/depth:** an ambient bloom layer (large blurred colour
+  fields — Nothing red as light, warm/cool mist — behind the
+  dot grid, drifting very slowly, static under reduced motion)
+  sits behind everything; glass panels (`glassTint`/
+  `glassBorder`/`FrostedPanel` with a top-edge sheen) float
+  over it: device-art panels, destination badge, RECEIVE home
+  tile, picker/device/file rows, and a 92%-alpha exit dialog
+  over the dimmed screen. Deliberately no backdrop-blur
+  library: the bloom itself is truly blurred (RenderEffect via
+  `Modifier.blur`), panels are translucent over it — no new
+  dependency, no compat risk on minSdk 26.
+
+Verified on-device 2026-12-15: Dark + Light Home (new logo,
+bare gear, glass RECEIVE tile, bloom visible), Pick categories
+and Choose device glass rows, Waiting Dark+Light (panel, no
+"This phone", badge with full path), Sending at 24%/49%
+(panel, one-line `DESKTOP-LE4H363`, hashes identical
+`9DA63706…E24`), Receiving at 72% (panel + badge, single %),
+receive Done with "SAVED TO" badge, CLI→phone 200 MB ×2
+(12.4s each, SHA-256 `72ABF2CA…89DA` identical, waiting
+notification present while waiting, gone after Back), exit
+dialog over dimmed Home, launcher drawer icon unclipped.
+Test big200 files deleted both sides; desktop GUI stopped;
+theme reset to System (pref verified), phone on Home, no
+service running. Desktop port still gated on the owner's
+verdict on the phone look.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

@@ -1,48 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- App mark: dot-matrix E + escaping file dot (red in
-     colour, white in the monochrome/themed layer). -->
+<!-- App mark, monochrome/themed layer: same file-in-flight
+     between laptop and phone, file in white instead of red.
+     Sized inside the adaptive-icon safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Laptop screen -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M27.4,42.5 h12.9 a2.2,2.2 0 0 1 2.2,2.2 v14.3 a2.2,2.2 0 0 1 -2.2,2.2 h-12.9 a2.2,2.2 0 0 1 -2.2,-2.2 v-14.3 a2.2,2.2 0 0 1 2.2,-2.2 z" />
+    <!-- Laptop base -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M23,63.4 L44.6,63.4 L42.1,67 L25.5,67 z" />
+    <!-- Phone body -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M70.6,38.2 h8.6 a3.6,3.6 0 0 1 3.6,3.6 v20.1 a3.6,3.6 0 0 1 -3.6,3.6 h-8.6 a3.6,3.6 0 0 1 -3.6,-3.6 v-20.1 a3.6,3.6 0 0 1 3.6,-3.6 z" />
+    <!-- Phone camera pill -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:pathData="M73.2,42.8 h4.4" />
+    <!-- Motion dot trailing the file -->
+    <path
+        android:fillColor="#8CFFFFFF"
+        android:pathData="M45.7,53.3 m-1.4,0 a1.4,1.4 0 1,1 2.8,0 a1.4,1.4 0 1,1 -2.8,0" />
+    <!-- The file sheet (white in mono) -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M27,21 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
+        android:pathData="M48.2,44.3 a1.8,1.8 0 0 1 1.8,-1.8 h6.9 l4.3,4.3 v12.6 a1.8,1.8 0 0 1 -1.8,1.8 h-9.4 a1.8,1.8 0 0 1 -1.8,-1.8 z" />
+    <!-- Fold crease -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M44,21 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M61,21 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M27,38 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M27,55 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M44,55 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M27,72 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M27,89 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M44,89 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M61,89 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
-    <path
-        android:fillColor="#59FFFFFF"
-        android:pathData="M70,55 m-3.4,0 a3.4,3.4 0 1,1 6.8,0 a3.4,3.4 0 1,1 -6.8,0" />
-    <path
-        android:fillColor="#A6FFFFFF"
-        android:pathData="M75.5,55 m-4.8,0 a4.8,4.8 0 1,1 9.6,0 a4.8,4.8 0 1,1 -9.6,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M82,55 m-6.2,0 a6.2,6.2 0 1,1 12.4,0 a6.2,6.2 0 1,1 -12.4,0" />
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M56.9,42.5 L56.9,46.8 L61.2,46.8" />
 </vector>

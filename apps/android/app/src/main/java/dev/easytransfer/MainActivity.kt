@@ -102,7 +102,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
@@ -651,24 +653,36 @@ private fun IconTile(kind: String, size: Int = 26, tile: Int = 54) {
     }
 }
 
-/** Circular outline chip button (48dp) — the one round-button
- *  vocabulary for Back and the Home gear. */
+/** Bare icon button (48dp touch target, ink icon) — no resting
+ *  circle; the circle appears only as a soft press highlight.
+ *  One vocabulary for Back and the Home gear. */
 @Composable
 private fun CircleChip(
     onClick: () -> Unit,
     description: String,
     content: @Composable () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier = Modifier
             .size(48.dp)
-            .border(
-                1.5.dp,
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            .background(
+                if (pressed) {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                } else {
+                    Color.Transparent
+                },
                 CircleShape,
             )
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick),
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = description,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -683,16 +697,19 @@ private fun BackChip(onClick: () -> Unit) {
 }
 
 /**
- * App mark: a dot-matrix "E" whose middle-right dot breaks free
- * as the red file dot — the file leaving the E. Ink follows the
- * theme; on Home entry the red dot glides out once (static under
+ * App mark: a red file sheet in flight between a laptop (left)
+ * and a phone (right), one motion dot trailing behind it — reads
+ * as "file transfer" at a glance. Ink follows the theme; on Home
+ * entry the file glides in from the laptop once (static under
  * reduced motion). Same motif as the launcher icon
- * (res/drawable/ic_launcher_foreground.xml).
+ * (res/drawable/ic_launcher_foreground.xml), drawn on a 108-unit
+ * grid so the two stay in sync.
  */
 @Composable
-private fun EtLogo(sizeDp: Int = 28) {
+private fun EtLogo(sizeDp: Int = 36) {
     val context = LocalContext.current
     val ink = MaterialTheme.colorScheme.onSurface
+    val bg = MaterialTheme.colorScheme.background
     val reduceMotion = remember {
         try {
             Settings.Global.getFloat(
@@ -704,48 +721,88 @@ private fun EtLogo(sizeDp: Int = 28) {
             false
         }
     }
-    val escape = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    val glide = remember { Animatable(if (reduceMotion) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (!reduceMotion) {
-            escape.animateTo(1f, tween(700, easing = FastOutSlowInEasing))
+            glide.animateTo(1f, tween(800, easing = FastOutSlowInEasing))
         }
     }
     Canvas(Modifier.size(sizeDp.dp)) {
-        val cell = size.minDimension / 4.8f
-        val dotR = cell * 0.30f
-        val x0 = center.x - cell * 1.65f
-        val y0 = center.y - cell * 2f
-        val eCells = listOf(
-            0 to 0, 1 to 0, 2 to 0,
-            0 to 1,
-            0 to 2, 1 to 2,
-            0 to 3,
-            0 to 4, 1 to 4, 2 to 4,
+        val u = size.minDimension / 108f
+        val strokeW = 2.6f * u
+        // Laptop (left): screen + slim trapezoid base.
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(25.2f * u, 42.5f * u),
+            size = androidx.compose.ui.geometry.Size(17.3f * u, 18.7f * u),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.2f * u, 2.2f * u),
+            style = Stroke(width = strokeW),
         )
-        eCells.forEach { (cx, cy) ->
-            drawCircle(
-                color = ink,
-                radius = dotR,
-                center = Offset(x0 + cx * cell, y0 + cy * cell),
-            )
+        val base = Path().apply {
+            moveTo(23f * u, 63.4f * u)
+            lineTo(44.6f * u, 63.4f * u)
+            lineTo(42.1f * u, 67f * u)
+            lineTo(25.5f * u, 67f * u)
+            close()
         }
-        val t = escape.value
-        // Motion trail between the E and the escaping dot.
-        drawCircle(
-            color = ink.copy(alpha = 0.30f * t),
-            radius = dotR * 0.55f,
-            center = Offset(x0 + cell * 2.45f, y0 + cell * 2f),
+        drawPath(base, color = ink, style = Stroke(width = strokeW))
+        // Phone (right): rounded slab + camera pill.
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(67f * u, 38.2f * u),
+            size = androidx.compose.ui.geometry.Size(15.8f * u, 27.3f * u),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.6f * u, 3.6f * u),
+            style = Stroke(width = strokeW),
         )
-        drawCircle(
-            color = ink.copy(alpha = 0.55f * t),
-            radius = dotR * 0.75f,
-            center = Offset(x0 + cell * 2.75f, y0 + cell * 2f),
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(72f * u, 41.8f * u),
+            size = androidx.compose.ui.geometry.Size(5.8f * u, 2f * u),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(1f * u, 1f * u),
         )
-        val escX = x0 + cell * (2.45f + 0.85f * t)
+        val t = glide.value
+        // Motion dot trailing the file (fades as the file settles).
         drawCircle(
-            color = NOTHING_RED,
-            radius = dotR * 1.02f,
-            center = Offset(escX, y0 + cell * 2f),
+            color = ink.copy(alpha = 0.55f - 0.30f * t),
+            radius = 1.4f * u,
+            center = Offset(45.7f * u, 53.3f * u),
+        )
+        // The file: red sheet with a dog-ear fold, gliding in from
+        // the laptop (x offset -4u -> 0) as it travels.
+        val fx = (-4f + 4f * t) * u
+        val sheet = Path().apply {
+            moveTo(48.2f * u + fx, 44.3f * u)
+            quadraticTo(
+                48.2f * u + fx, 42.5f * u,
+                50f * u + fx, 42.5f * u,
+            )
+            lineTo(56.9f * u + fx, 42.5f * u)
+            lineTo(61.2f * u + fx, 46.8f * u)
+            lineTo(61.2f * u + fx, 59.4f * u)
+            quadraticTo(
+                61.2f * u + fx, 61.2f * u,
+                59.4f * u + fx, 61.2f * u,
+            )
+            lineTo(50f * u + fx, 61.2f * u)
+            quadraticTo(
+                48.2f * u + fx, 61.2f * u,
+                48.2f * u + fx, 59.4f * u,
+            )
+            close()
+        }
+        drawPath(sheet, color = NOTHING_RED)
+        // Fold crease lines in the background colour.
+        drawLine(
+            bg,
+            Offset(56.9f * u + fx, 42.5f * u),
+            Offset(56.9f * u + fx, 46.8f * u),
+            strokeWidth = 1.2f * u,
+        )
+        drawLine(
+            bg,
+            Offset(56.9f * u + fx, 46.8f * u),
+            Offset(61.2f * u + fx, 46.8f * u),
+            strokeWidth = 1.2f * u,
         )
     }
 }
@@ -787,8 +844,11 @@ private fun ExitConfirmDialog(
                     alpha = fade
                 },
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+            ),
             shadowElevation = 0.dp,
         ) {
             Column(Modifier.padding(24.dp)) {
@@ -988,7 +1048,12 @@ private fun DeviceArt(
             Spacer(Modifier.height(6.dp))
             Text(
                 leftLabel,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                ),
+                maxLines = 1,
+                softWrap = false,
                 textAlign = TextAlign.Center,
             )
         }
@@ -1008,7 +1073,12 @@ private fun DeviceArt(
             Spacer(Modifier.height(6.dp))
             Text(
                 rightLabel,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                ),
+                maxLines = 1,
+                softWrap = false,
                 textAlign = TextAlign.Center,
             )
         }
@@ -1100,6 +1170,195 @@ private fun DotGridBackdrop(modifier: Modifier = Modifier) {
 }
 
 /**
+ * Soft ambient bloom behind everything: large, heavily blurred
+ * colour fields (Nothing red as light, never as a fill) drifting
+ * almost imperceptibly. Translucent glass panels float over it,
+ * so the blur reads through them and the flat wireframe look
+ * gains depth. Static under reduced motion.
+ */
+@Composable
+@OptIn(ExperimentalComposeUiApi::class)
+private fun AmbientBloom(reduceMotion: Boolean) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val transition = rememberInfiniteTransition(label = "bloom")
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(16000, easing = LinearEasing),
+            RepeatMode.Reverse,
+        ),
+        label = "bloomDrift",
+    )
+    val dx = if (reduceMotion) 0f else (drift - 0.5f) * 28f
+    fun orbColor(c: Color) = Brush.radialGradient(
+        listOf(c, c.copy(alpha = 0f)),
+    )
+    Box(Modifier.fillMaxSize()) {
+        // Red bloom, top-right (light, never a fill).
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = (36f + dx).dp, y = (-110).dp)
+                .size(420.dp)
+                .blur(64.dp)
+                .background(
+                    orbColor(
+                        NOTHING_RED.copy(alpha = if (dark) 0.20f else 0.12f),
+                    ),
+                    CircleShape,
+                ),
+        )
+        // Warm/cool mist, bottom-left.
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = (-110).dp, y = (70f - dx).dp)
+                .size(440.dp)
+                .blur(72.dp)
+                .background(
+                    orbColor(
+                        if (dark) {
+                            Color(0xFF9DB4FF).copy(alpha = 0.10f)
+                        } else {
+                            Color(0xFFFFD9A8).copy(alpha = 0.40f)
+                        },
+                    ),
+                    CircleShape,
+                ),
+        )
+        // Faint neutral mist through the middle (behind the ring).
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .offset(x = (-dx * 0.6f).dp, y = 60.dp)
+                .size(340.dp)
+                .blur(64.dp)
+                .background(
+                    orbColor(
+                        MaterialTheme.colorScheme.onSurface.copy(
+                            alpha = if (dark) 0.06f else 0.05f,
+                        ),
+                    ),
+                    CircleShape,
+                ),
+        )
+    }
+}
+
+/** Frosted-glass tint: translucent surface over the bloom + dot
+ *  grid, so panels read as glass rather than flat cards. */
+@Composable
+private fun glassTint(): Color {
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background.luminance() < 0.5f
+    return scheme.surface.copy(alpha = if (dark) 0.52f else 0.74f)
+}
+
+/** Hairline glass border (stronger when [selected]). */
+@Composable
+private fun glassBorder(selected: Boolean = false): BorderStroke {
+    val scheme = MaterialTheme.colorScheme
+    return BorderStroke(
+        if (selected) 1.5.dp else 1.dp,
+        if (selected) scheme.onSurface
+        else scheme.onSurface.copy(alpha = 0.16f),
+    )
+}
+
+/**
+ * Frosted panel used for the device art and the destination
+ * badge: glass tint + hairline border + a faint top-edge sheen
+ * line, like light catching glass.
+ */
+@Composable
+private fun FrostedPanel(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = glassTint(),
+        shadowElevation = 0.dp,
+        border = glassBorder(),
+        modifier = modifier,
+    ) {
+        Box {
+            content()
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+        }
+    }
+}
+
+/**
+ * Where files land, shown properly: folder tile, micro-label,
+ * folder name in semibold, and the full real path wrapping
+ * underneath (never truncated). Used on Waiting ("Files go to")
+ * and on the receive Done screen ("Saved to").
+ */
+@Composable
+private fun DestinationBadge(label: String, path: String) {
+    val folderName = path.trimEnd('/').substringAfterLast('/').ifBlank { path }
+    FrostedPanel(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .background(
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                        RoundedCornerShape(16.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                EtIcon("folder", size = 24)
+            }
+            Spacer(Modifier.size(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    label.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    folderName,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    path,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
  * Percussive staggered entrance for list/screen elements: each item
  * rises and fades in with an index-based delay (70ms per step).
  * Respects the system animator scale (reduced motion = instant).
@@ -1182,12 +1441,12 @@ private fun HomeTile(
             },
             interactionSource = interaction,
             shape = RoundedCornerShape(28.dp),
-            color = if (filled) MaterialTheme.colorScheme.primary else Color.Transparent,
+            color = if (filled) MaterialTheme.colorScheme.primary else glassTint(),
             contentColor = ink,
             border = if (filled) {
                 null
             } else {
-                BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface)
+                glassBorder()
             },
             shadowElevation = 0.dp,
             modifier = Modifier
@@ -1452,16 +1711,12 @@ private fun DeviceCardRow(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(28.dp),
-        // Translucent over the dot-grid backdrop (concept glass),
+        // Frosted glass over the bloom + dot-grid backdrop,
         // hairline border instead of shadow.
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        color = glassTint(),
         contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 0.dp,
-        border = BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
-            if (selected) MaterialTheme.colorScheme.onSurface
-            else MaterialTheme.colorScheme.outline,
-        ),
+        border = glassBorder(selected),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -2575,6 +2830,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         color = MaterialTheme.colorScheme.background,
     ) {
     Box(modifier = Modifier.fillMaxSize()) {
+    // Ambient colour bloom behind the dot grid: translucent
+    // glass panels blur over it, giving the flat screens depth.
+    AmbientBloom(reduceMotion)
     // Fixed dot-grid backdrop (concept glass field); the scrollable
     // column below is transparent so tiles float over it.
     DotGridBackdrop(Modifier.fillMaxSize())
@@ -2614,7 +2872,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        EtLogo(sizeDp = 28)
+                        EtLogo(sizeDp = 44)
                         Spacer(Modifier.size(12.dp))
                         Text(
                             "easytransfer",
@@ -2708,9 +2966,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     pickKind = kind
                                 },
                                 shape = RoundedCornerShape(28.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                color = glassTint(),
                                 shadowElevation = 0.dp,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                border = glassBorder(),
                                 modifier = Modifier.fillMaxWidth().StaggerIn(index),
                             ) {
                                 Row(
@@ -2759,7 +3017,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             val checked = entry.uri != null && pickChecked.contains(entry.uri)
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
+                                color = glassTint(),
                                 shadowElevation = 0.dp,
                                 border = BorderStroke(
                                     if (checked) 2.dp else 1.dp,
@@ -3038,17 +3296,26 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Spacer(Modifier.height(12.dp))
-                            DeviceArt(
-                                left = "phone",
-                                right = deviceKind(
-                                    (discovered + recentPeers)
-                                        .firstOrNull { it.address == peer }
-                                        ?.label ?: "",
-                                ),
-                                leftLabel = TransferService.deviceAlias(context),
-                                rightLabel = peerName,
-                                active = transferProgress >= 0f,
-                            )
+                            FrostedPanel(Modifier.fillMaxWidth()) {
+                                Box(
+                                    Modifier.padding(
+                                        horizontal = 18.dp,
+                                        vertical = 14.dp,
+                                    ),
+                                ) {
+                                    DeviceArt(
+                                        left = "phone",
+                                        right = deviceKind(
+                                            (discovered + recentPeers)
+                                                .firstOrNull { it.address == peer }
+                                                ?.label ?: "",
+                                        ),
+                                        leftLabel = TransferService.deviceAlias(context),
+                                        rightLabel = peerName,
+                                        active = transferProgress >= 0f,
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(20.dp))
                             Box(
                                 Modifier.fillMaxWidth(),
@@ -3110,12 +3377,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Text(
-                                "Files are in your receive folder.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            Spacer(Modifier.height(16.dp))
+                            DestinationBadge("Saved to", receiveFolder)
                             Spacer(Modifier.height(20.dp))
                             Button(
                                 onClick = { openLatestReceived() },
@@ -3146,20 +3409,23 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    "${(transferProgress * 100).toInt()}%",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                DeviceArt(
-                                    left = "laptop",
-                                    right = "phone",
-                                    leftLabel = "Laptop",
-                                    rightLabel = TransferService.deviceAlias(context),
-                                    active = true,
-                                )
+                                Spacer(Modifier.height(14.dp))
+                                FrostedPanel(Modifier.fillMaxWidth()) {
+                                    Box(
+                                        Modifier.padding(
+                                            horizontal = 18.dp,
+                                            vertical = 14.dp,
+                                        ),
+                                    ) {
+                                        DeviceArt(
+                                            left = "laptop",
+                                            right = "phone",
+                                            leftLabel = "Laptop",
+                                            rightLabel = TransferService.deviceAlias(context),
+                                            active = true,
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.height(4.dp))
                                 Box(
                                     Modifier.fillMaxWidth().weight(1f),
@@ -3167,7 +3433,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 ) {
                                     GlyphRing(
                                         progress = transferProgress.coerceIn(0f, 1f),
-                                        sizeDp = 250,
+                                        sizeDp = 232,
                                     )
                                     Text(
                                         "${(transferProgress * 100).toInt()}%",
@@ -3177,9 +3443,12 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 Text(
                                     "You can close this and come back.",
                                     style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+                                Spacer(Modifier.height(12.dp))
+                                DestinationBadge("Files go to", receiveFolder)
                                 Spacer(Modifier.height(4.dp))
                             }
                         }
@@ -3197,36 +3466,40 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    "This phone: ${TransferService.deviceAlias(context)}",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(10.dp))
                                 Text(
                                     if (lanReceiving) {
-                                        "Now send from your laptop. Files come here on their own."
+                                        "Send from your laptop. Files come here on their own."
                                     } else {
                                         "Tap below, then send from your laptop."
                                     },
                                     style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                DeviceArt(
-                                    left = "laptop",
-                                    right = "phone",
-                                    leftLabel = "Laptop",
-                                    rightLabel = TransferService.deviceAlias(context),
-                                )
+                                Spacer(Modifier.height(18.dp))
+                                FrostedPanel(Modifier.fillMaxWidth()) {
+                                    Box(
+                                        Modifier.padding(
+                                            horizontal = 18.dp,
+                                            vertical = 14.dp,
+                                        ),
+                                    ) {
+                                        DeviceArt(
+                                            left = "laptop",
+                                            right = "phone",
+                                            leftLabel = "Laptop",
+                                            rightLabel = TransferService.deviceAlias(context),
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.height(8.dp))
                                 Box(
                                     Modifier.fillMaxWidth().weight(1f),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    GlyphRing(progress = null, sizeDp = 250)
+                                    GlyphRing(progress = null, sizeDp = 232)
                                 }
                                 if (!lanReceiving) {
                                     Button(
@@ -3237,14 +3510,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 }
                                 // No "Stop waiting" button: the back
                                 // chip / system Back cancels waiting.
-                                Spacer(Modifier.height(16.dp))
-                                Text(
-                                    "Files go to: $receiveFolder",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                Spacer(Modifier.height(14.dp))
+                                DestinationBadge("Files go to", receiveFolder)
                                 Spacer(Modifier.height(4.dp))
                             }
                         }
