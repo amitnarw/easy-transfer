@@ -60,6 +60,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -110,6 +112,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -129,6 +132,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.core.Animatable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -635,18 +639,13 @@ private fun EtIcon(
     )
 }
 
-/** Nothing-style icon tile: monochrome circle outline, no colour fill.
- *  One vocabulary everywhere (categories, devices, file rows). */
+/** Bare icon with a fixed footprint for row alignment — no ring,
+ *  no filled disc (owner rule: icons never wear a border). One
+ *  vocabulary everywhere (categories, devices, file rows). */
 @Composable
 private fun IconTile(kind: String, size: Int = 26, tile: Int = 54) {
     Box(
-        modifier = Modifier
-            .size(tile.dp)
-            .border(
-                1.5.dp,
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                CircleShape,
-            ),
+        modifier = Modifier.size(tile.dp),
         contentAlignment = Alignment.Center,
     ) {
         EtIcon(kind, size = size)
@@ -1475,8 +1474,9 @@ private fun HomeTile(
                         }
                     }
                 }
-                // Nothing-widget anatomy: icon chip on top,
-                // giant word bottom-left, one muted sublabel.
+                // Nothing-widget anatomy: bare icon on top (no ring
+                // around icons anywhere), giant word bottom-left,
+                // one muted sublabel.
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -1486,14 +1486,7 @@ private fun HomeTile(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier
-                                .size(52.dp)
-                                .border(1.5.dp, ink.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            EtIcon(icon, size = 24, tint = ink)
-                        }
+                        EtIcon(icon, size = 30, tint = ink)
                     }
                     Spacer(Modifier.weight(1f))
                     Text(
@@ -1645,10 +1638,17 @@ private fun SearchPulse(sizeDp: Int = 54) {
  * like the concept's animations) then still. No container ring.
  */
 @Composable
-private fun DotMatrixCheck(sizeDp: Int = 124) {
-    val progress = remember { Animatable(0f) }
+private fun DotMatrixCheck(
+    sizeDp: Int = 124,
+    reduceMotion: Boolean = false,
+    delayMs: Long = 0,
+) {
+    val progress = remember { Animatable(if (reduceMotion) 1f else 0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(750, easing = FastOutSlowInEasing))
+        if (!reduceMotion) {
+            if (delayMs > 0) delay(delayMs)
+            progress.animateTo(1f, tween(750, easing = FastOutSlowInEasing))
+        }
     }
     val ink = MaterialTheme.colorScheme.onSurface
     Canvas(Modifier.size(sizeDp.dp)) {
@@ -1674,11 +1674,87 @@ private fun DotMatrixCheck(sizeDp: Int = 124) {
             if (local > 0f) {
                 drawCircle(
                     color = ink.copy(alpha = local),
-                    radius = 4.2.dp.toPx() * (0.4f + 0.6f * local),
+                    radius = 4.2.dp.toPx() * (sizeDp / 124f) * (0.4f + 0.6f * local),
                     center = pos,
                 )
             }
         }
+    }
+}
+
+/**
+ * Done hero: a dotted ring fills clockwise (red leading dot),
+ * the dot-matrix check assembles inside it, then a small burst
+ * of dots radiates out — one ~1.6s celebration, then still.
+ * Instant/static under reduced motion.
+ */
+@Composable
+private fun DoneHero(reduceMotion: Boolean, sizeDp: Int = 260) {
+    val ring = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    val burst = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) {
+            launch { ring.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
+            launch {
+                delay(1050)
+                burst.animateTo(1f, tween(600, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+    val ink = MaterialTheme.colorScheme.onSurface
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+    Box(Modifier.size(sizeDp.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2, size.height / 2)
+            val radius = minOf(size.width, size.height) / 2 - 14.dp.toPx()
+            val count = 48
+            val filled = (ring.value * count).toInt().coerceIn(0, count)
+            val leadScale = (ring.value * count - filled).coerceIn(0f, 1f)
+            for (i in 0 until count) {
+                val a = (2 * PI * i / count - PI / 2).toFloat()
+                val pos = Offset(
+                    x = center.x + radius * cos(a),
+                    y = center.y + radius * sin(a),
+                )
+                val isLead = i == filled && filled < count
+                drawCircle(
+                    color = when {
+                        i < filled -> ink
+                        isLead -> NOTHING_RED
+                        else -> dim
+                    },
+                    radius = if (isLead) {
+                        (5.5f + 2.5f * leadScale).dp.toPx()
+                    } else {
+                        5.5.dp.toPx()
+                    },
+                    center = pos,
+                )
+            }
+            // Completion burst: 12 dots radiating from the centre,
+            // every third one red, fading as they travel.
+            if (burst.value > 0f && burst.value < 1f) {
+                val t = burst.value
+                for (i in 0 until 12) {
+                    val a = (2 * PI * i / 12).toFloat()
+                    val r = (36f + 84f * t).dp.toPx()
+                    drawCircle(
+                        color = (if (i % 3 == 0) NOTHING_RED else ink)
+                            .copy(alpha = (1f - t) * 0.8f),
+                        radius = 3.5.dp.toPx(),
+                        center = Offset(
+                            x = center.x + r * cos(a),
+                            y = center.y + r * sin(a),
+                        ),
+                    )
+                }
+            }
+        }
+        DotMatrixCheck(
+            sizeDp = 150,
+            reduceMotion = reduceMotion,
+            delayMs = 450,
+        )
     }
 }
 
@@ -1691,10 +1767,215 @@ private fun DoneWord() {
                 Text(
                     ch.toString(),
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = DotoFamily, fontWeight = FontWeight.Bold,
+                        fontFamily = DotoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 40.sp,
+                        lineHeight = 44.sp,
                     ),
                 )
             }
+        }
+    }
+}
+
+/**
+ * One bento tile on the Pick-a-file board: bare glyph top-left,
+ * Doto word bottom-left, frosted glass over the bloom. No ring
+ * around the icon, no chevron — the tile itself is the button.
+ */
+@Composable
+private fun PickCategoryTile(
+    icon: String,
+    label: String,
+    wordSize: Int,
+    heightDp: Int,
+    staggerIndex: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(28.dp),
+        color = glassTint(),
+        shadowElevation = 0.dp,
+        border = glassBorder(),
+        modifier = modifier.height(heightDp.dp).StaggerIn(staggerIndex),
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(20.dp),
+        ) {
+            EtIcon(icon, size = 32)
+            Spacer(Modifier.weight(1f))
+            Text(
+                label.uppercase(),
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontFamily = DotoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = wordSize.sp,
+                    lineHeight = (wordSize + 4).sp,
+                    letterSpacing = 1.sp,
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/** Square multi-pick marker (replaces the old circular tick):
+ *  empty hairline square, filled red with a white check when
+ *  picked. 44dp touch target, 30dp square. */
+@Composable
+private fun PickSelectSquare(checked: Boolean, onToggle: () -> Unit) {
+    Box(
+        Modifier
+            .size(44.dp)
+            .clickable { onToggle() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(30.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(if (checked) NOTHING_RED else Color.Transparent)
+                .border(
+                    1.5.dp,
+                    if (checked) {
+                        NOTHING_RED
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    },
+                    RoundedCornerShape(9.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                EtIcon("check", size = 18, tint = Color.White)
+            }
+        }
+    }
+}
+
+/** One photo/video mosaic cell: full-bleed rounded thumb, tap =
+ *  send now, long-press or the corner square = multi-pick. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PickThumb(
+    entry: PickEntry,
+    checked: Boolean,
+    isVideo: Boolean,
+    modifier: Modifier = Modifier,
+    onTap: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    val context = LocalContext.current
+    val uri = entry.uri
+    val thumb by produceState<ImageBitmap?>(null, uri) {
+        value = if (uri == null) {
+            null
+        } else {
+            try {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.loadThumbnail(
+                        uri,
+                        Size(216, 216),
+                        null,
+                    )?.asImageBitmap()
+                }
+            } catch (t: Throwable) {
+                null
+            }
+        }
+    }
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .combinedClickable(onClick = onTap, onLongClick = onToggle),
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb!!,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                EtIcon(
+                    if (isVideo) "video" else "image",
+                    size = 30,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (checked) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(3.dp, NOTHING_RED, RoundedCornerShape(18.dp)),
+            )
+        }
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp),
+        ) {
+            PickSelectSquare(checked, onToggle)
+        }
+    }
+}
+
+/** Pulsing skeleton placeholders while a category loads (grid
+ *  cells for Photos/Videos, rows elsewhere). Static under
+ *  reduced motion. */
+@Composable
+private fun PickSkeleton(grid: Boolean, reduceMotion: Boolean) {
+    val transition = rememberInfiniteTransition(label = "pickSkeleton")
+    val pulse by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.65f,
+        animationSpec = infiniteRepeatable(
+            tween(900, easing = LinearEasing),
+            RepeatMode.Reverse,
+        ),
+        label = "pulse",
+    )
+    val tone = MaterialTheme.colorScheme.surfaceVariant.copy(
+        alpha = if (reduceMotion) 0.5f else pulse,
+    )
+    if (grid) {
+        repeat(3) { row ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.StaggerIn(row),
+            ) {
+                repeat(3) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(tone),
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    } else {
+        repeat(5) { index ->
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(tone)
+                    .StaggerIn(index),
+            )
+            Spacer(Modifier.height(10.dp))
         }
     }
 }
@@ -2949,194 +3230,288 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         "Bucket" -> pickBucket
                         else -> pickKind ?: "Pick a file"
                     }
-                    Text(pickScreenTitle, style = MaterialTheme.typography.headlineMedium)
-                    Spacer(Modifier.height(16.dp))
+                    // Pixelated (Doto) titles on the picker: big on the
+                    // hub, slightly smaller inside a category/folder.
                     if (pickKind == null) {
-                        listOf(
-                            Triple("image", "Photos", "Photos"),
-                            Triple("video", "Videos", "Videos"),
-                            Triple("download", "Downloads", "Downloads"),
-                            Triple("file", "Documents", "Documents"),
-                            Triple("folder", "All folders", "Folders"),
-                        ).forEachIndexed { index, (icon, label, kind) ->
+                        Text(
+                            "Pick a file",
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontFamily = DotoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 42.sp,
+                                lineHeight = 46.sp,
+                            ),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Tap where your files are.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(24.dp))
+                    } else {
+                        Text(
+                            pickScreenTitle,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontFamily = DotoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 32.sp,
+                                lineHeight = 36.sp,
+                            ),
+                            maxLines = 2,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            when (pickKind) {
+                                "Photos" -> "Tap a photo to send it now."
+                                "Videos" -> "Tap a video to send it now."
+                                "Folders" -> "Tap a folder to open it."
+                                else -> "Tap a file to send it now."
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(18.dp))
+                    }
+                    if (pickKind == null) {
+                        // Bento board: two big tiles, one wide tile,
+                        // two smaller tiles — five places, one glance.
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PickCategoryTile(
+                                "image", "Photos", 24, 170, 0, Modifier.weight(1f),
+                            ) {
+                                pickChecked.clear()
+                                pickBucket = ""
+                                pickKind = "Photos"
+                            }
+                            PickCategoryTile(
+                                "video", "Videos", 24, 170, 1, Modifier.weight(1f),
+                            ) {
+                                pickChecked.clear()
+                                pickBucket = ""
+                                pickKind = "Videos"
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        PickCategoryTile(
+                            "download", "Downloads", 28, 108, 2, Modifier.fillMaxWidth(),
+                        ) {
+                            pickChecked.clear()
+                            pickBucket = ""
+                            pickKind = "Downloads"
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PickCategoryTile(
+                                "file", "Documents", 21, 132, 3, Modifier.weight(1f),
+                            ) {
+                                pickChecked.clear()
+                                pickBucket = ""
+                                pickKind = "Documents"
+                            }
+                            PickCategoryTile(
+                                "folder", "All folders", 19, 132, 4, Modifier.weight(1f),
+                            ) {
+                                pickChecked.clear()
+                                pickBucket = ""
+                                pickKind = "Folders"
+                            }
+                        }
+                    } else if (pickLoading) {
+                        PickSkeleton(
+                            grid = pickKind == "Photos" || pickKind == "Videos",
+                            reduceMotion = reduceMotion,
+                        )
+                    } else if (pickEntries.isEmpty()) {
+                        if ((pickKind == "Photos" || pickKind == "Videos") && !hasMediaPerms()) {
                             Surface(
-                                onClick = {
-                                    pickChecked.clear()
-                                    pickBucket = ""
-                                    pickKind = kind
-                                },
                                 shape = RoundedCornerShape(28.dp),
                                 color = glassTint(),
                                 shadowElevation = 0.dp,
                                 border = glassBorder(),
-                                modifier = Modifier.fillMaxWidth().StaggerIn(index),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Row(
-                                    Modifier.padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    IconTile(icon)
-                                    Spacer(Modifier.size(14.dp))
-                                    Text(
-                                        label,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                Column(Modifier.padding(22.dp)) {
                                     EtIcon(
-                                        "chevron-right", size = 24,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        if (pickKind == "Videos") "video" else "image",
+                                        size = 34,
                                     )
+                                    Spacer(Modifier.height(14.dp))
+                                    Text(
+                                        "EasyTransfer needs permission to show your " +
+                                            "photos and videos. You can still use Browse below.",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Spacer(Modifier.height(16.dp))
+                                    Button(
+                                        onClick = { ensureMediaPerms() },
+                                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                                        shape = RoundedCornerShape(18.dp),
+                                    ) { Text("Allow") }
                                 }
                             }
-                            Spacer(Modifier.height(12.dp))
-                        }
-                    } else if (pickLoading) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator()
-                            Spacer(Modifier.size(12.dp))
-                            Text("Looking…", style = MaterialTheme.typography.bodyLarge)
-                        }
-                    } else if (pickEntries.isEmpty()) {
-                        if ((pickKind == "Photos" || pickKind == "Videos") && !hasMediaPerms()) {
-                            Text(
-                                "EasyTransfer needs permission to show your " +
-                                    "photos and videos. You can still use Browse below.",
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { ensureMediaPerms() },
-                                modifier = Modifier.fillMaxWidth().height(56.dp),
-                                shape = RoundedCornerShape(18.dp),
-                            ) { Text("Allow") }
                         } else {
-                            Text("No files here.", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "No files here.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     } else {
-                        pickEntries.forEachIndexed { index, entry ->
-                            val checked = entry.uri != null && pickChecked.contains(entry.uri)
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = glassTint(),
-                                shadowElevation = 0.dp,
-                                border = BorderStroke(
-                                    if (checked) 2.dp else 1.dp,
-                                    if (checked) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outline
-                                    },
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .StaggerIn(index)
-                                    .combinedClickable(
-                                        onClick = { tapPickEntry(entry) },
-                                        onLongClick = { togglePickChecked(entry) },
-                                    ),
-                            ) {
-                                Row(
-                                    Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if ((pickKind == "Photos" || pickKind == "Videos") &&
-                                        entry.uri != null && !entry.isDir
-                                    ) {
-                                        val thumb by produceState<ImageBitmap?>(
-                                            null, entry.uri,
-                                        ) {
-                                            value = try {
-                                                withContext(Dispatchers.IO) {
-                                                    context.contentResolver.loadThumbnail(
-                                                        entry.uri,
-                                                        Size(144, 144),
-                                                        null,
-                                                    )?.asImageBitmap()
-                                                }
-                                            } catch (t: Throwable) {
-                                                null
-                                            }
-                                        }
-                                        if (thumb != null) {
-                                            Image(
-                                                bitmap = thumb!!,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(54.dp)
-                                                    .clip(RoundedCornerShape(16.dp)),
-                                            )
-                                        } else {
-                                            IconTile("file")
-                                        }
-                                    } else {
-                                        IconTile(if (entry.isDir) "folder" else "file")
-                                    }
-                                    Spacer(Modifier.size(14.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            entry.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            maxLines = 1,
-                                        )
-                                        Text(
-                                            if (entry.isDir) "Folder" else formatPickSize(entry.size),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (pickKind == "Photos" || pickKind == "Videos") {
+                            // Full-bleed mosaic: tap a picture to send
+                            // it now; square / long-press picks more.
+                            pickEntries.chunked(3).forEachIndexed { rowIndex, rowEntries ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowEntries.forEachIndexed { colIndex, entry ->
+                                        val checked = entry.uri != null &&
+                                            pickChecked.contains(entry.uri)
+                                        PickThumb(
+                                            entry = entry,
+                                            checked = checked,
+                                            isVideo = pickKind == "Videos",
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .StaggerIn(minOf(rowIndex * 3 + colIndex, 8)),
+                                            onTap = { tapPickEntry(entry) },
+                                            onToggle = { togglePickChecked(entry) },
                                         )
                                     }
-                                    if (!entry.isDir) {
-                                        Box(
-                                            Modifier
-                                                .size(44.dp)
-                                                .clip(CircleShape)
-                                                .border(
-                                                    2.dp,
-                                                    if (checked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
-                                                    CircleShape,
-                                                )
-                                                .clickable { togglePickChecked(entry) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (checked) {
-                                                EtIcon("check", size = 22)
-                                            }
-                                        }
+                                    repeat(3 - rowEntries.size) {
+                                        Spacer(Modifier.weight(1f))
                                     }
                                 }
+                                Spacer(Modifier.height(8.dp))
                             }
-                            Spacer(Modifier.height(10.dp))
+                        } else if (pickKind == "Folders") {
+                            // Two-column board of folder tiles.
+                            pickEntries.chunked(2).forEachIndexed { rowIndex, rowEntries ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    rowEntries.forEachIndexed { colIndex, entry ->
+                                        Surface(
+                                            onClick = { tapPickEntry(entry) },
+                                            shape = RoundedCornerShape(24.dp),
+                                            color = glassTint(),
+                                            shadowElevation = 0.dp,
+                                            border = glassBorder(),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(120.dp)
+                                                .StaggerIn(minOf(rowIndex * 2 + colIndex, 8)),
+                                        ) {
+                                            Column(
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .padding(18.dp),
+                                            ) {
+                                                EtIcon("folder", size = 32)
+                                                Spacer(Modifier.weight(1f))
+                                                Text(
+                                                    entry.name,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    repeat(2 - rowEntries.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                            }
+                        } else {
+                            // Open editorial list on the dot grid:
+                            // bare glyph, name, tiny uppercase size,
+                            // hairline separators, square marker.
+                            pickEntries.forEachIndexed { index, entry ->
+                                val checked = entry.uri != null &&
+                                    pickChecked.contains(entry.uri)
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .StaggerIn(minOf(index, 8)),
+                                ) {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .combinedClickable(
+                                                onClick = { tapPickEntry(entry) },
+                                                onLongClick = {
+                                                    if (!entry.isDir) togglePickChecked(entry)
+                                                },
+                                            )
+                                            .padding(vertical = 12.dp, horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        EtIcon(
+                                            if (entry.isDir) "folder" else "file",
+                                            size = 28,
+                                        )
+                                        Spacer(Modifier.size(16.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                entry.name,
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontWeight = if (checked) {
+                                                        FontWeight.SemiBold
+                                                    } else {
+                                                        FontWeight.Medium
+                                                    },
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                if (entry.isDir) {
+                                                    "Folder"
+                                                } else {
+                                                    formatPickSize(entry.size).uppercase()
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    letterSpacing = 1.2.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Spacer(Modifier.size(12.dp))
+                                        if (entry.isDir) {
+                                            EtIcon(
+                                                "chevron-right", size = 22,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        } else {
+                                            PickSelectSquare(checked) {
+                                                togglePickChecked(entry)
+                                            }
+                                        }
+                                    }
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                                    )
+                                }
+                            }
                         }
                         if (pickKind == "Photos" || pickKind == "Videos" ||
                             pickKind == "Downloads" || pickKind == "Documents" || pickKind == "Bucket"
                         ) {
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                "Tap a file to send it. Tap the circle to pick more than one.",
+                                "Tap the square — or press and hold — to pick more than one.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    if (staging) {
-                        Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator()
-                            Spacer(Modifier.size(12.dp))
-                            Text("Getting the file ready…", style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                    if (pickChecked.isNotEmpty()) {
-                        Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = {
-                                val uris = pickChecked.toList()
-                                pickChecked.clear()
-                                queuedFiles.clear()
-                                stageUris(uris)
-                            },
-                            modifier = Modifier.fillMaxWidth().height(64.dp),
-                            shape = RoundedCornerShape(18.dp),
-                        ) { Text("Next (${pickChecked.size})", style = MaterialTheme.typography.titleMedium) }
+                    // The pinned Next bar (overlay at the screen
+                    // bottom) handles both multi-pick Next and the
+                    // staging state; leave room so it never covers
+                    // the last row or the Browse link.
+                    if (pickChecked.isNotEmpty() || staging) {
+                        Spacer(Modifier.height(96.dp))
                     }
                     Spacer(Modifier.height(8.dp))
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -3214,25 +3589,55 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     } else {
                         "${queuedFiles.size} files"
                     }
-                    val isDarkScheme =
-                        MaterialTheme.colorScheme.background.luminance() < 0.5f
-                    val doneGreen = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
+                    val totalBytes = queuedFiles.sumOf { it.length() }
                     when (sendOutcome) {
                         "done" -> {
-                            Spacer(Modifier.height(170.dp))
+                            Spacer(Modifier.height(40.dp))
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                DotMatrixCheck(124)
+                                DoneHero(reduceMotion)
                             }
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(4.dp))
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 DoneWord()
                             }
-                            Text(
-                                filesSummary,
-                                style = MaterialTheme.typography.bodyLarge,
-                                textAlign = TextAlign.Center,
+                            Spacer(Modifier.height(18.dp))
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = glassTint(),
+                                shadowElevation = 0.dp,
+                                border = glassBorder(),
                                 modifier = Modifier.fillMaxWidth(),
-                            )
+                            ) {
+                                Row(
+                                    Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    EtIcon("file", size = 28)
+                                    Spacer(Modifier.size(14.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            filesSummary,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            ("Sent to $peerName · " +
+                                                formatPickSize(totalBytes)).uppercase(),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                letterSpacing = 1.2.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(20.dp))
                             Button(
                                 onClick = {
@@ -3242,6 +3647,23 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 modifier = Modifier.fillMaxWidth().height(64.dp),
                                 shape = RoundedCornerShape(18.dp),
                             ) { Text("Home", style = MaterialTheme.typography.titleMedium) }
+                            Spacer(Modifier.height(12.dp))
+                            Button(
+                                onClick = {
+                                    queuedFiles.clear()
+                                    pickChecked.clear()
+                                    pickKind = null
+                                    pickBucket = ""
+                                    ensureDiscover()
+                                    screen = "pick"
+                                },
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) { Text("Send another file") }
                         }
                         "failed" -> {
                             Text(
@@ -3358,22 +3780,21 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 "receive" -> {
                     BackChip(onClick = { leaveReceive() })
                     Spacer(Modifier.height(16.dp))
-                    val isDarkScheme =
-                        MaterialTheme.colorScheme.background.luminance() < 0.5f
-                    val doneGreen = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
                     when {
                         recvDoneText != null -> {
-                            Spacer(Modifier.height(170.dp))
+                            Spacer(Modifier.height(40.dp))
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                DotMatrixCheck(124)
+                                DoneHero(reduceMotion)
                             }
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(4.dp))
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 DoneWord()
                             }
+                            Spacer(Modifier.height(10.dp))
                             Text(
                                 recvDoneText!!,
                                 style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -4080,6 +4501,52 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         )
         }
     }
+    }
+    // Pinned multi-pick Next bar: slides up over the screen
+    // bottom while anything is checked (or staging), so Next is
+    // always in reach wherever the user scrolled to.
+    AnimatedVisibility(
+        visible = !advanced && screen == "pick" &&
+            (pickChecked.isNotEmpty() || staging),
+        enter = if (reduceMotion) {
+            fadeIn()
+        } else {
+            fadeIn() + slideInVertically(initialOffsetY = { it })
+        },
+        exit = if (reduceMotion) {
+            fadeOut()
+        } else {
+            fadeOut() + slideOutVertically(targetOffsetY = { it })
+        },
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 16.dp),
+    ) {
+        Button(
+            onClick = {
+                val uris = pickChecked.toList()
+                pickChecked.clear()
+                queuedFiles.clear()
+                stageUris(uris)
+            },
+            enabled = !staging,
+            modifier = Modifier.fillMaxWidth().height(60.dp),
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            if (staging) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    strokeWidth = 2.5.dp,
+                )
+                Spacer(Modifier.size(12.dp))
+                Text("Getting the file ready…", style = MaterialTheme.typography.titleMedium)
+            } else {
+                Text("Next (${pickChecked.size})", style = MaterialTheme.typography.titleMedium)
+            }
+        }
     }
     }
     }

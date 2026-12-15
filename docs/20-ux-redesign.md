@@ -847,6 +847,74 @@ theme reset to System (pref verified), phone on Home, no
 service running. Desktop port still gated on the owner's
 verdict on the phone look.
 
+**Owner feedback round 4 (Increment G, 2026-12-15):** one back
+button everywhere with no border around *any* icon (not only
+the back button); the Pick-a-file screen rebuilt from scratch
+with the pixelated font on its title; and the Done screen,
+called "really basic", rebuilt as a proper hero. Android only.
+
+- **Icons wear no rings, anywhere.** `IconTile` is now a bare
+  glyph with a fixed footprint (picker rows, device rows,
+  Settings rows, folder board all inherit this), and the Home
+  SEND/RECEIVE tiles lost their circular icon chips. The one
+  shared `BackChip` remains the only back button on every
+  screen (circle only as a press highlight); remaining
+  `CircleShape` uses are press feedback and bloom blobs, not
+  icon decoration.
+- **Picker hub is a bento board.** "Pick a file" in Doto Bold
+  (~42sp, the pixelated dot-matrix face) over the one-line
+  subtitle "Tap where your files are.", then PHOTOS/VIDEOS
+  big tiles, a wide DOWNLOADS tile, and DOCUMENTS/ALL FOLDERS
+  tiles — bare glyph top-left, Doto word bottom-left, frosted
+  glass over the bloom, staggered entrance. "Browse any
+  file…" stays as the quiet system-picker fallback.
+- **Inside a category:** Doto title (32sp, folder names wrap
+  to two lines) + one plain instruction line. Photos/Videos
+  are a 3-column full-bleed mosaic (tap = send now; corner
+  square or long-press = multi-pick, red frame + filled red
+  square when picked). All folders is a 2-column tile board.
+  Downloads/Documents/a folder's files are an open editorial
+  list on the dot grid — bare glyph, name, tiny uppercase
+  size label, hairlines — with a square select marker
+  replacing the old circular tick. Loading shows pulsing
+  skeleton tiles (static under reduced motion); the
+  permission state is a glass panel with the bare glyph and
+  the Allow button.
+- **Pinned Next bar.** Multi-pick's Next lives in an overlay
+  bar at the screen bottom (`AnimatedVisibility` slide/fade,
+  instant under reduced motion) so it is always in reach;
+  while staging it shows "Getting the file ready…" with a
+  spinner. The pick column leaves 96dp of clearance so the
+  bar never covers the last row or Browse link.
+- **Done hero (send + receive).** `DoneHero`: a 48-dot ring
+  fills clockwise with a red leading dot (~900ms), the
+  dot-matrix check assembles inside it (delayed, ~750ms),
+  then a 12-dot burst (every third dot red) radiates out and
+  fades — one ~1.6s celebration, then still; instant under
+  reduced motion (`DotMatrixCheck` gained delay/reduced-motion
+  params and its dots scale with size). "Done" is now 40sp
+  Doto. Send Done adds a frosted file chip (bare file glyph,
+  name semibold, "SENT TO <device> · <size>" micro-label) and
+  a secondary "Send another file" button straight back to a
+  fresh picker; receive Done keeps its destination badge and
+  Open/Home actions under the same hero. The dead `doneGreen`
+  locals were removed.
+
+Verified on-device 2026-12-15: Dark + Light hub (Doto title,
+bento tiles, no icon rings — Home tiles, device row and
+Settings rows checked too), Photos mosaic with square
+multi-pick (red frame/check + pinned "Next (1)" bar),
+multi-pick Next staging to Choose device, Videos mosaic,
+All-folders board, DCIM bucket editorial list, Downloads
+list; live phone→desktop sends through the new picker
+(single-tap Keep_Warm.mp4, Dark and Light) with identical
+SHA-256 `9DA63706…E24`, new Done hero captured mid-animation
+(red-lead ring) and settled in both modes, "Send another
+file" returning to a fresh hub. Desktop copy and phone
+screenshots deleted; desktop GUI stopped; theme reset to
+System (pref verified), phone on Home, no service running.
+Desktop port still gated on the owner's verdict.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
