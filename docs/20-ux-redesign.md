@@ -989,6 +989,25 @@ phone screenshots deleted; desktop GUI stopped; theme reset
 to System (pref verified), phone on Home, no service
 running. Desktop port still gated on the owner's verdict.
 
+**Exit-modal follow-up (2026-12-15):** the Home Back exit
+confirmation now sits on a genuinely blurred backdrop in
+both modes. The dialog window is transparent full-screen
+(light 0.20 platform dim on API 31+); the screen content
+underneath takes an 18dp RenderEffect blur while the modal
+is up, so the frost is real in the compositor. The card
+itself moved onto the shared glass tokens (`glassTint` +
+gradient overlay + `glassBorder`, 12dp elevation, 24dp
+radius) with an explicit `onSurface` content color — the
+translucent tint does not match a scheme role, so the
+dialog's default content color had rendered the title
+black-on-dark. Pre-API-31 the blur is a no-op and the
+dialog draws its own scheme-aware scrim instead (black
+0.55 Dark / 0.38 Light); outside-tap and Back dismiss are
+preserved via a full-screen tap-catcher that card taps
+consume. Verified on-device in Dark and Light (frosted
+Home behind a crisp readable card, Cancel and outside-tap
+dismiss both work); theme reset to System afterwards.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -91,6 +93,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -111,6 +114,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -826,6 +832,28 @@ private fun ExitConfirmDialog(
         }
     }
     val fade = ((enter.value - 0.92f) / 0.08f).coerceIn(0f, 1f)
+    val view = LocalView.current
+    val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val darkScheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    // Full-screen transparent dialog window over the blurred
+    // screen (see the content blur in EasyTransferScreen): a
+    // light platform dim deepens the frost on API 31+; older
+    // versions get the scheme-aware scrim drawn in composition.
+    SideEffect {
+        var dialogWindow: android.view.Window? = null
+        var node: android.view.View? = view
+        while (node != null && dialogWindow == null) {
+            dialogWindow = (node as? DialogWindowProvider)?.window
+            node = node.parent as? android.view.View
+        }
+        val window = dialogWindow ?: return@SideEffect
+        val params = window.attributes
+        params.width = WindowManager.LayoutParams.MATCH_PARENT
+        params.height = WindowManager.LayoutParams.MATCH_PARENT
+        params.dimAmount = if (blurSupported) 0.20f else 0f
+        window.attributes = params
+        window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -834,54 +862,83 @@ private fun ExitConfirmDialog(
             usePlatformDefaultWidth = false,
         ),
     ) {
-        Surface(
-            modifier = Modifier
-                .padding(horizontal = 24.dp)
-                .fillMaxWidth()
-                .graphicsLayer {
-                    scaleX = enter.value
-                    scaleY = enter.value
-                    alpha = fade
-                },
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-            ),
-            shadowElevation = 0.dp,
-        ) {
-            Column(Modifier.padding(24.dp)) {
-                Text(
-                    "Close EasyTransfer?",
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    if (transferActive) {
-                        "Files keep moving while EasyTransfer is closed."
-                    } else {
-                        "You can open it again anytime."
+        Box(Modifier.fillMaxSize()) {
+            // Tap-catcher over the whole window (dismiss like an
+            // outside tap); on pre-blur APIs it also carries the
+            // dim so the backdrop still reads as a scrim.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (blurSupported) {
+                            Color.Transparent
+                        } else {
+                            Color.Black.copy(alpha = if (darkScheme) 0.55f else 0.38f)
+                        },
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onDismiss() },
+            )
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .fillMaxWidth()
+                    // Card taps stay on the card (the backdrop
+                    // catcher behind would otherwise dismiss).
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {}
+                    .graphicsLayer {
+                        scaleX = enter.value
+                        scaleY = enter.value
+                        alpha = fade
                     },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(20.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = onDismiss,
-                        modifier = Modifier.weight(1f).height(56.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    ) { Text("Cancel") }
-                    Button(
-                        onClick = onConfirm,
-                        modifier = Modifier.weight(1f).height(56.dp),
-                        shape = RoundedCornerShape(20.dp),
-                    ) { Text("Exit") }
+                shape = RoundedCornerShape(24.dp),
+                color = glassTint(),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = glassBorder(),
+                shadowElevation = 12.dp,
+            ) {
+                Box {
+                    SurfaceGradientOverlay(24.dp, Modifier.matchParentSize())
+                    Column(Modifier.padding(24.dp)) {
+                        Text(
+                            "Close EasyTransfer?",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            if (transferActive) {
+                                "Files keep moving while EasyTransfer is closed."
+                            } else {
+                                "You can open it again anytime."
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(
+                                onClick = onDismiss,
+                                modifier = Modifier.weight(1f).height(56.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) { Text("Cancel") }
+                            Button(
+                                onClick = onConfirm,
+                                modifier = Modifier.weight(1f).height(56.dp),
+                                shape = RoundedCornerShape(20.dp),
+                            ) { Text("Exit") }
+                        }
+                    }
                 }
             }
         }
@@ -3198,6 +3255,16 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         color = MaterialTheme.colorScheme.background,
     ) {
     Box(modifier = Modifier.fillMaxSize()) {
+    // Exit-modal backdrop: while the confirmation is up, the
+    // whole screen behind it blurs; the dialog window above
+    // stays transparent so the frost shows through around
+    // the card. (API 31+ RenderEffect blur; older versions
+    // fall back to the dialog's own scrim.)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (showExitConfirm) Modifier.blur(18.dp) else Modifier),
+    ) {
     // Ambient colour bloom behind the dot grid: translucent
     // glass panels blur over it, giving the flat screens depth.
     AmbientBloom(reduceMotion)
@@ -4746,6 +4813,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 Text("Next (${pickChecked.size})", style = MaterialTheme.typography.titleMedium)
             }
         }
+    }
     }
     }
     }
