@@ -113,6 +113,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -431,7 +432,7 @@ private val EasyTypography = Typography(
     ),
     headlineMedium = TextStyle(
         fontFamily = GeistFamily, fontWeight = FontWeight.SemiBold,
-        fontSize = 30.sp, lineHeight = 36.sp,
+        fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.2).sp,
     ),
     headlineSmall = TextStyle(
         fontFamily = GeistFamily, fontWeight = FontWeight.SemiBold,
@@ -467,11 +468,11 @@ private val EasyTypography = Typography(
     ),
     labelMedium = TextStyle(
         fontFamily = GeistFamily, fontWeight = FontWeight.Medium,
-        fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.8.sp,
+        fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = GeistFamily, fontWeight = FontWeight.Medium,
-        fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 1.4.sp,
+        fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.8.sp,
     ),
 )
 
@@ -870,7 +871,7 @@ private fun ExitConfirmDialog(
                     Button(
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f).height(56.dp),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -879,7 +880,7 @@ private fun ExitConfirmDialog(
                     Button(
                         onClick = onConfirm,
                         modifier = Modifier.weight(1f).height(56.dp),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                     ) { Text("Exit") }
                 }
             }
@@ -1154,13 +1155,13 @@ private val NOTHING_RED = Color(0xFFD71921)
 private fun DotGridBackdrop(modifier: Modifier = Modifier) {
     val ink = MaterialTheme.colorScheme.onSurface
     Canvas(modifier) {
-        val spacing = 30.dp.toPx()
-        val radius = 1.6.dp.toPx()
+        val spacing = 32.dp.toPx()
+        val radius = 1.4.dp.toPx()
         var x = spacing / 2
         while (x < size.width) {
             var y = spacing / 2
             while (y < size.height) {
-                drawCircle(color = ink.copy(alpha = 0.07f), radius = radius, center = Offset(x, y))
+                drawCircle(color = ink.copy(alpha = 0.045f), radius = radius, center = Offset(x, y))
                 y += spacing
             }
             x += spacing
@@ -1203,7 +1204,7 @@ private fun AmbientBloom(reduceMotion: Boolean) {
                 .blur(64.dp)
                 .background(
                     orbColor(
-                        NOTHING_RED.copy(alpha = if (dark) 0.20f else 0.12f),
+                        NOTHING_RED.copy(alpha = if (dark) 0.16f else 0.10f),
                     ),
                     CircleShape,
                 ),
@@ -1218,9 +1219,9 @@ private fun AmbientBloom(reduceMotion: Boolean) {
                 .background(
                     orbColor(
                         if (dark) {
-                            Color(0xFF9DB4FF).copy(alpha = 0.10f)
+                            Color(0xFF9DB4FF).copy(alpha = 0.07f)
                         } else {
-                            Color(0xFFFFD9A8).copy(alpha = 0.40f)
+                            Color(0xFFFFD9A8).copy(alpha = 0.22f)
                         },
                     ),
                     CircleShape,
@@ -1245,24 +1246,66 @@ private fun AmbientBloom(reduceMotion: Boolean) {
     }
 }
 
-/** Frosted-glass tint: translucent surface over the bloom + dot
- *  grid, so panels read as glass rather than flat cards. */
+/** Frosted-glass tint: near-opaque surface over the bloom, so
+ *  panels read as solid glass (the dot grid stops at the edge)
+ *  while still taking a hint of the colour field behind them. */
 @Composable
 private fun glassTint(): Color {
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.background.luminance() < 0.5f
-    return scheme.surface.copy(alpha = if (dark) 0.52f else 0.74f)
+    return scheme.surface.copy(alpha = if (dark) 0.82f else 0.96f)
 }
 
 /** Hairline glass border (stronger when [selected]). */
 @Composable
 private fun glassBorder(selected: Boolean = false): BorderStroke {
     val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background.luminance() < 0.5f
     return BorderStroke(
         if (selected) 1.5.dp else 1.dp,
-        if (selected) scheme.onSurface
-        else scheme.onSurface.copy(alpha = 0.16f),
+        if (selected) {
+            scheme.onSurface.copy(alpha = 0.85f)
+        } else {
+            scheme.onSurface.copy(alpha = if (dark) 0.22f else 0.16f)
+        },
     )
+}
+
+/**
+ * Cylindrical glass gradient laid over a surface's solid tint:
+ * light catches the top edge, the fill settles darker toward the
+ * base. Drawn as the first child inside the surface's shape so
+ * the border and shadow stay crisp. Transparent enough that the
+ * press ripple still reads through it.
+ */
+@Composable
+private fun SurfaceGradientOverlay(radius: Dp, modifier: Modifier = Modifier.fillMaxSize()) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.background.luminance() < 0.5f
+    Box(
+        modifier
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        scheme.onSurface.copy(alpha = if (dark) 0.10f else 0.05f),
+                        Color.Transparent,
+                        scheme.onSurface.copy(alpha = if (dark) 0.05f else 0.015f),
+                        Color.Black.copy(alpha = if (dark) 0.10f else 0.03f),
+                    ),
+                ),
+                RoundedCornerShape(radius),
+            ),
+    )
+}
+
+/** Type-aware bare glyph for a file name (photo/video/file). */
+private fun fileIconForName(name: String): String {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
+    return when (ext) {
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "svg", "avif" -> "image"
+        "mp4", "mov", "mkv", "webm", "avi", "3gp", "m4v" -> "video"
+        else -> "file"
+    }
 }
 
 /**
@@ -1278,11 +1321,12 @@ private fun FrostedPanel(
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = glassTint(),
-        shadowElevation = 0.dp,
+        shadowElevation = 6.dp,
         border = glassBorder(),
         modifier = modifier,
     ) {
         Box {
+            SurfaceGradientOverlay(28.dp, Modifier.matchParentSize())
             content()
             Box(
                 Modifier
@@ -1294,7 +1338,7 @@ private fun FrostedPanel(
                         Brush.horizontalGradient(
                             listOf(
                                 Color.Transparent,
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
                                 Color.Transparent,
                             ),
                         ),
@@ -1447,7 +1491,7 @@ private fun HomeTile(
             } else {
                 glassBorder()
             },
-            shadowElevation = 0.dp,
+            shadowElevation = if (filled) 8.dp else 5.dp,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -1456,6 +1500,25 @@ private fun HomeTile(
                 },
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                SurfaceGradientOverlay(28.dp)
+                // Faint dotted ring in the tile's empty middle —
+                // the one decorative motif, echoing the glyph rings.
+                Canvas(Modifier.size(230.dp)) {
+                    val center = Offset(size.width / 2, size.height / 2)
+                    val ringR = size.minDimension / 2 - 10.dp.toPx()
+                    val dots = 40
+                    for (i in 0 until dots) {
+                        val a = (2 * PI * i / dots - PI / 2).toFloat()
+                        drawCircle(
+                            color = ink.copy(alpha = 0.14f),
+                            radius = 3.dp.toPx(),
+                            center = Offset(
+                                x = center.x + ringR * cos(a),
+                                y = center.y + ringR * sin(a),
+                            ),
+                        )
+                    }
+                }
                 if (ripple.value > 0f && ripple.value < 1f) {
                     Canvas(Modifier.size(280.dp)) {
                         val t = ripple.value
@@ -1480,13 +1543,13 @@ private fun HomeTile(
                 Column(
                     Modifier
                         .fillMaxSize()
-                        .padding(22.dp),
+                        .padding(24.dp),
                 ) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        EtIcon(icon, size = 30, tint = ink)
+                        EtIcon(icon, size = 34, tint = ink)
                     }
                     Spacer(Modifier.weight(1f))
                     Text(
@@ -1751,7 +1814,7 @@ private fun DoneHero(reduceMotion: Boolean, sizeDp: Int = 260) {
             }
         }
         DotMatrixCheck(
-            sizeDp = 150,
+            sizeDp = (sizeDp * 0.58f).toInt(),
             reduceMotion = reduceMotion,
             delayMs = 450,
         )
@@ -1769,8 +1832,8 @@ private fun DoneWord() {
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontFamily = DotoFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 40.sp,
-                        lineHeight = 44.sp,
+                        fontSize = 44.sp,
+                        lineHeight = 48.sp,
                     ),
                 )
             }
@@ -1797,38 +1860,46 @@ private fun PickCategoryTile(
         onClick = onClick,
         shape = RoundedCornerShape(28.dp),
         color = glassTint(),
-        shadowElevation = 0.dp,
+        shadowElevation = 5.dp,
         border = glassBorder(),
         modifier = modifier.height(heightDp.dp).StaggerIn(staggerIndex),
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(20.dp),
-        ) {
-            EtIcon(icon, size = 32)
-            Spacer(Modifier.weight(1f))
-            Text(
-                label.uppercase(),
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontFamily = DotoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = wordSize.sp,
-                    lineHeight = (wordSize + 4).sp,
-                    letterSpacing = 1.sp,
-                ),
-                maxLines = 1,
-                softWrap = false,
-            )
+        Box(Modifier.fillMaxSize()) {
+            SurfaceGradientOverlay(28.dp)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+            ) {
+                EtIcon(icon, size = 30)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    label.uppercase(),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = DotoFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = wordSize.sp,
+                        lineHeight = (wordSize + 4).sp,
+                        letterSpacing = 0.4.sp,
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
 
 /** Square multi-pick marker (replaces the old circular tick):
- *  empty hairline square, filled red with a white check when
- *  picked. 44dp touch target, 30dp square. */
+ *  24dp square, 6dp radius — empty hairline with a frosted fill
+ *  (darker scrim over photos), filled red with a white check
+ *  when picked. 44dp touch target. */
 @Composable
-private fun PickSelectSquare(checked: Boolean, onToggle: () -> Unit) {
+private fun PickSelectSquare(
+    checked: Boolean,
+    onPhoto: Boolean = false,
+    onToggle: () -> Unit,
+) {
     Box(
         Modifier
             .size(44.dp)
@@ -1837,22 +1908,28 @@ private fun PickSelectSquare(checked: Boolean, onToggle: () -> Unit) {
     ) {
         Box(
             Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(if (checked) NOTHING_RED else Color.Transparent)
-                .border(
-                    1.5.dp,
-                    if (checked) {
-                        NOTHING_RED
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                .size(24.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(
+                    when {
+                        checked -> NOTHING_RED
+                        onPhoto -> Color.Black.copy(alpha = 0.38f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                     },
-                    RoundedCornerShape(9.dp),
+                )
+                .border(
+                    1.2.dp,
+                    when {
+                        checked -> NOTHING_RED
+                        onPhoto -> Color.White.copy(alpha = 0.85f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    },
+                    RoundedCornerShape(6.dp),
                 ),
             contentAlignment = Alignment.Center,
         ) {
             if (checked) {
-                EtIcon("check", size = 18, tint = Color.White)
+                EtIcon("check", size = 14, tint = Color.White)
             }
         }
     }
@@ -1892,7 +1969,7 @@ private fun PickThumb(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .combinedClickable(onClick = onTap, onLongClick = onToggle),
     ) {
@@ -1916,15 +1993,15 @@ private fun PickThumb(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .border(3.dp, NOTHING_RED, RoundedCornerShape(18.dp)),
+                    .border(3.dp, NOTHING_RED, RoundedCornerShape(14.dp)),
             )
         }
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(4.dp),
+                .padding(8.dp),
         ) {
-            PickSelectSquare(checked, onToggle)
+            PickSelectSquare(checked, onPhoto = true, onToggle)
         }
     }
 }
@@ -1958,7 +2035,7 @@ private fun PickSkeleton(grid: Boolean, reduceMotion: Boolean) {
                         Modifier
                             .weight(1f)
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(tone),
                     )
                 }
@@ -1991,41 +2068,51 @@ private fun DeviceCardRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(28.dp),
-        // Frosted glass over the bloom + dot-grid backdrop,
-        // hairline border instead of shadow.
+        shape = RoundedCornerShape(24.dp),
+        // Frosted glass over the bloom: near-opaque tint, soft
+        // elevation and a cylindrical gradient, hairline border.
         color = glassTint(),
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 0.dp,
+        shadowElevation = 6.dp,
         border = glassBorder(selected),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconTile(kind)
-            Spacer(Modifier.size(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.titleMedium)
-                // Short kinds ("Laptop"/"Phone") render as the Nothing
-                // micro-label: uppercase, wide tracking, muted. Longer
-                // helper sentences stay normal body text.
-                if (sub.length <= 12) {
+        Box {
+            SurfaceGradientOverlay(24.dp)
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconTile(kind, size = 28)
+                Spacer(Modifier.size(16.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
-                        sub.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        name,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 17.sp,
+                        ),
                     )
-                } else {
-                    Text(sub, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(3.dp))
+                    // Short kinds ("Laptop"/"Phone") render as the Nothing
+                    // micro-label: uppercase, tracked, muted. Longer
+                    // helper sentences stay normal body text.
+                    if (sub.length <= 12) {
+                        Text(
+                            sub.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(sub, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
+                EtIcon(
+                    "chevron-right",
+                    size = 24,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            EtIcon(
-                "chevron-right",
-                size = 24,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -2036,11 +2123,11 @@ private fun SettingsGroupLabel(text: String) {
     Text(
         text.uppercase(),
         style = MaterialTheme.typography.labelSmall.copy(
-            letterSpacing = 1.4.sp,
+            letterSpacing = 0.9.sp,
             fontWeight = FontWeight.SemiBold,
         ),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 26.dp, bottom = 6.dp),
+        modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
     )
 }
 
@@ -2087,7 +2174,7 @@ private fun SettingsRow(
             )
         }
         HorizontalDivider(
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
             modifier = Modifier.padding(start = 62.dp),
         )
     }
@@ -3276,16 +3363,23 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     if (pickKind == null) {
                         // Bento board: two big tiles, one wide tile,
                         // two smaller tiles — five places, one glance.
+                        // The hub fills the viewport so "Browse any
+                        // file…" pins to the bottom instead of
+                        // floating under the tiles.
+                        val hubHeight =
+                            (LocalConfiguration.current.screenHeightDp.dp - 282.dp)
+                                .coerceAtLeast(520.dp)
+                        Column(Modifier.fillMaxWidth().height(hubHeight)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             PickCategoryTile(
-                                "image", "Photos", 24, 170, 0, Modifier.weight(1f),
+                                "image", "Photos", 24, 168, 0, Modifier.weight(1f),
                             ) {
                                 pickChecked.clear()
                                 pickBucket = ""
                                 pickKind = "Photos"
                             }
                             PickCategoryTile(
-                                "video", "Videos", 24, 170, 1, Modifier.weight(1f),
+                                "video", "Videos", 24, 168, 1, Modifier.weight(1f),
                             ) {
                                 pickChecked.clear()
                                 pickBucket = ""
@@ -3294,7 +3388,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         }
                         Spacer(Modifier.height(12.dp))
                         PickCategoryTile(
-                            "download", "Downloads", 28, 108, 2, Modifier.fillMaxWidth(),
+                            "download", "Downloads", 28, 104, 2, Modifier.fillMaxWidth(),
                         ) {
                             pickChecked.clear()
                             pickBucket = ""
@@ -3303,19 +3397,26 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             PickCategoryTile(
-                                "file", "Documents", 21, 132, 3, Modifier.weight(1f),
+                                "file", "Documents", 21, 128, 3, Modifier.weight(1f),
                             ) {
                                 pickChecked.clear()
                                 pickBucket = ""
                                 pickKind = "Documents"
                             }
                             PickCategoryTile(
-                                "folder", "All folders", 19, 132, 4, Modifier.weight(1f),
+                                "folder", "All folders", 19, 128, 4, Modifier.weight(1f),
                             ) {
                                 pickChecked.clear()
                                 pickBucket = ""
                                 pickKind = "Folders"
                             }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                                Text("Browse any file…")
+                            }
+                        }
                         }
                     } else if (pickLoading) {
                         PickSkeleton(
@@ -3325,13 +3426,15 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     } else if (pickEntries.isEmpty()) {
                         if ((pickKind == "Photos" || pickKind == "Videos") && !hasMediaPerms()) {
                             Surface(
-                                shape = RoundedCornerShape(28.dp),
+                                shape = RoundedCornerShape(24.dp),
                                 color = glassTint(),
-                                shadowElevation = 0.dp,
+                                shadowElevation = 6.dp,
                                 border = glassBorder(),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Column(Modifier.padding(22.dp)) {
+                                Box {
+                                    SurfaceGradientOverlay(24.dp)
+                                Column(Modifier.padding(24.dp)) {
                                     EtIcon(
                                         if (pickKind == "Videos") "video" else "image",
                                         size = 34,
@@ -3346,8 +3449,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     Button(
                                         onClick = { ensureMediaPerms() },
                                         modifier = Modifier.fillMaxWidth().height(56.dp),
-                                        shape = RoundedCornerShape(18.dp),
+                                        shape = RoundedCornerShape(20.dp),
                                     ) { Text("Allow") }
+                                }
                                 }
                             }
                         } else {
@@ -3392,17 +3496,19 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                             onClick = { tapPickEntry(entry) },
                                             shape = RoundedCornerShape(24.dp),
                                             color = glassTint(),
-                                            shadowElevation = 0.dp,
+                                            shadowElevation = 4.dp,
                                             border = glassBorder(),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(120.dp)
                                                 .StaggerIn(minOf(rowIndex * 2 + colIndex, 8)),
                                         ) {
+                                            Box(Modifier.fillMaxSize()) {
+                                                SurfaceGradientOverlay(24.dp)
                                             Column(
                                                 Modifier
                                                     .fillMaxSize()
-                                                    .padding(18.dp),
+                                                    .padding(20.dp),
                                             ) {
                                                 EtIcon("folder", size = 32)
                                                 Spacer(Modifier.weight(1f))
@@ -3412,6 +3518,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
+                                            }
                                             }
                                         }
                                     }
@@ -3442,11 +3549,15 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                                     if (!entry.isDir) togglePickChecked(entry)
                                                 },
                                             )
-                                            .padding(vertical = 12.dp, horizontal = 4.dp),
+                                            .padding(vertical = 14.dp, horizontal = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         EtIcon(
-                                            if (entry.isDir) "folder" else "file",
+                                            if (entry.isDir) {
+                                                "folder"
+                                            } else {
+                                                fileIconForName(entry.name)
+                                            },
                                             size = 28,
                                         )
                                         Spacer(Modifier.size(16.dp))
@@ -3471,8 +3582,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                                     formatPickSize(entry.size).uppercase()
                                                 },
                                                 style = MaterialTheme.typography.labelSmall.copy(
-                                                    letterSpacing = 1.2.sp,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    letterSpacing = 0.7.sp,
+                                                    fontWeight = FontWeight.Medium,
                                                 ),
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -3490,7 +3601,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                         }
                                     }
                                     HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
                                     )
                                 }
                             }
@@ -3513,10 +3624,12 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     if (pickChecked.isNotEmpty() || staging) {
                         Spacer(Modifier.height(96.dp))
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-                            Text("Browse any file…")
+                    if (pickKind != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                                Text("Browse any file…")
+                            }
                         }
                     }
                 }
@@ -3528,15 +3641,57 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     Text("Choose device", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(8.dp))
                     val totalBytes = queuedFiles.sumOf { it.length() }
-                    Text(
-                        (if (queuedFiles.size == 1) {
-                            queuedFiles.first().name
-                        } else {
-                            "${queuedFiles.size} files"
-                        }) + if (totalBytes > 0) " · ${formatPickSize(totalBytes)}" else "",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Spacer(Modifier.height(16.dp))
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = glassTint(),
+                        shadowElevation = 4.dp,
+                        border = glassBorder(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box {
+                            SurfaceGradientOverlay(20.dp)
+                            Row(
+                                Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                EtIcon(
+                                    if (queuedFiles.size == 1) {
+                                        fileIconForName(queuedFiles.first().name)
+                                    } else {
+                                        "file"
+                                    },
+                                    size = 28,
+                                )
+                                Spacer(Modifier.size(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (queuedFiles.size == 1) {
+                                            queuedFiles.first().name
+                                        } else {
+                                            "${queuedFiles.size} files"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (totalBytes > 0) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            formatPickSize(totalBytes).uppercase(),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                letterSpacing = 0.7.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
                     val mergedDevices = discovered +
                         recentPeers.filter { r -> discovered.none { it.address == r.address } }
                     if (mergedDevices.isEmpty()) {
@@ -3554,7 +3709,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         Button(
                             onClick = { ensureDiscover() },
                             modifier = Modifier.fillMaxWidth().height(56.dp),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(20.dp),
                         ) { Text("Look again") }
                         Spacer(Modifier.height(8.dp))
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -3575,7 +3730,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     onClick = { sendStagedTo(p) },
                                 )
                             }
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(12.dp))
                         }
                     }
                 }
@@ -3592,78 +3747,103 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     val totalBytes = queuedFiles.sumOf { it.length() }
                     when (sendOutcome) {
                         "done" -> {
-                            Spacer(Modifier.height(40.dp))
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                DoneHero(reduceMotion)
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                DoneWord()
-                            }
-                            Spacer(Modifier.height(18.dp))
-                            Surface(
-                                shape = RoundedCornerShape(22.dp),
-                                color = glassTint(),
-                                shadowElevation = 0.dp,
-                                border = glassBorder(),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    Modifier.padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                            // Hero centred in the free space, chip
+                            // under it, actions anchored at the
+                            // bottom thumb zone.
+                            val doneHeight =
+                                (LocalConfiguration.current.screenHeightDp.dp - 170.dp)
+                                    .coerceAtLeast(420.dp)
+                            Column(Modifier.fillMaxWidth().height(doneHeight)) {
+                                Box(
+                                    Modifier.fillMaxWidth().weight(1f),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    EtIcon("file", size = 28)
-                                    Spacer(Modifier.size(14.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            filesSummary,
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            ("Sent to $peerName · " +
-                                                formatPickSize(totalBytes)).uppercase(),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                letterSpacing = 1.2.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                    Column(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        DoneHero(reduceMotion, sizeDp = 224)
+                                        Spacer(Modifier.height(4.dp))
+                                        DoneWord()
+                                        Spacer(Modifier.height(18.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = glassTint(),
+                                            shadowElevation = 4.dp,
+                                            border = glassBorder(),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Box {
+                                                SurfaceGradientOverlay(
+                                                    20.dp,
+                                                    Modifier.matchParentSize(),
+                                                )
+                                                Row(
+                                                    Modifier.padding(18.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    EtIcon(
+                                                        if (queuedFiles.size == 1) {
+                                                            fileIconForName(filesSummary)
+                                                        } else {
+                                                            "file"
+                                                        },
+                                                        size = 28,
+                                                    )
+                                                    Spacer(Modifier.size(14.dp))
+                                                    Column(Modifier.weight(1f)) {
+                                                        Text(
+                                                            filesSummary,
+                                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                                fontWeight = FontWeight.SemiBold,
+                                                            ),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Spacer(Modifier.height(2.dp))
+                                                        Text(
+                                                            ("Sent to $peerName · " +
+                                                                formatPickSize(totalBytes)).uppercase(),
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                letterSpacing = 0.7.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                            ),
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
+                                Button(
+                                    onClick = {
+                                        queuedFiles.clear()
+                                        screen = "home"
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(60.dp),
+                                    shape = RoundedCornerShape(20.dp),
+                                ) { Text("Home", style = MaterialTheme.typography.titleMedium) }
+                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    onClick = {
+                                        queuedFiles.clear()
+                                        pickChecked.clear()
+                                        pickKind = null
+                                        pickBucket = ""
+                                        ensureDiscover()
+                                        screen = "pick"
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                ) { Text("Send another file") }
                             }
-                            Spacer(Modifier.height(20.dp))
-                            Button(
-                                onClick = {
-                                    queuedFiles.clear()
-                                    screen = "home"
-                                },
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                                shape = RoundedCornerShape(18.dp),
-                            ) { Text("Home", style = MaterialTheme.typography.titleMedium) }
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = {
-                                    queuedFiles.clear()
-                                    pickChecked.clear()
-                                    pickKind = null
-                                    pickBucket = ""
-                                    ensureDiscover()
-                                    screen = "pick"
-                                },
-                                modifier = Modifier.fillMaxWidth().height(56.dp),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                ),
-                            ) { Text("Send another file") }
                         }
                         "failed" -> {
                             Text(
@@ -3682,14 +3862,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             Spacer(Modifier.height(20.dp))
                             Button(
                                 onClick = { screen = "device" },
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.fillMaxWidth().height(60.dp),
+                                shape = RoundedCornerShape(20.dp),
                             ) { Text("Try again", style = MaterialTheme.typography.titleMedium) }
                             Spacer(Modifier.height(12.dp))
                             Button(
                                 onClick = { screen = "home" },
                                 modifier = Modifier.fillMaxWidth().height(56.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(20.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                     contentColor = MaterialTheme.colorScheme.onSurface,
@@ -3782,40 +3962,49 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     Spacer(Modifier.height(16.dp))
                     when {
                         recvDoneText != null -> {
-                            Spacer(Modifier.height(40.dp))
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                DoneHero(reduceMotion)
+                            val doneHeight =
+                                (LocalConfiguration.current.screenHeightDp.dp - 170.dp)
+                                    .coerceAtLeast(420.dp)
+                            Column(Modifier.fillMaxWidth().height(doneHeight)) {
+                                Box(
+                                    Modifier.fillMaxWidth().weight(1f),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        DoneHero(reduceMotion, sizeDp = 224)
+                                        Spacer(Modifier.height(4.dp))
+                                        DoneWord()
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            recvDoneText!!,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Spacer(Modifier.height(16.dp))
+                                        DestinationBadge("Saved to", receiveFolder)
+                                    }
+                                }
+                                Button(
+                                    onClick = { openLatestReceived() },
+                                    modifier = Modifier.fillMaxWidth().height(60.dp),
+                                    shape = RoundedCornerShape(20.dp),
+                                ) { Text("Open", style = MaterialTheme.typography.titleMedium) }
+                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    onClick = { screen = "home" },
+                                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                ) { Text("Home") }
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                DoneWord()
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                recvDoneText!!,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            DestinationBadge("Saved to", receiveFolder)
-                            Spacer(Modifier.height(20.dp))
-                            Button(
-                                onClick = { openLatestReceived() },
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                                shape = RoundedCornerShape(18.dp),
-                            ) { Text("Open", style = MaterialTheme.typography.titleMedium) }
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { screen = "home" },
-                                modifier = Modifier.fillMaxWidth().height(56.dp),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                ),
-                            ) { Text("Home") }
                         }
                         transferProgress >= 0f -> {
                             // Full-screen receiving layout: title top,
@@ -3883,7 +4072,12 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             Column(Modifier.fillMaxWidth().height(waitingHeight)) {
                                 Text(
                                     "Waiting for files…",
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontFamily = DotoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 32.sp,
+                                        lineHeight = 36.sp,
+                                    ),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -3925,8 +4119,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 if (!lanReceiving) {
                                     Button(
                                         onClick = { startLanReceive() },
-                                        modifier = Modifier.fillMaxWidth().height(64.dp),
-                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier.fillMaxWidth().height(60.dp),
+                                        shape = RoundedCornerShape(20.dp),
                                     ) { Text("Be ready to receive", style = MaterialTheme.typography.titleMedium) }
                                 }
                                 // No "Stop waiting" button: the back
@@ -3973,14 +4167,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         Button(
                             onClick = { requestJoinHotspot() },
                             modifier = Modifier.fillMaxWidth().height(56.dp),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(20.dp),
                         ) { Text("Join laptop hotspot") }
                         Spacer(Modifier.height(8.dp))
                     }
                     Button(
                         onClick = { startQrScan() },
                         modifier = Modifier.fillMaxWidth().height(56.dp),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -3991,11 +4185,19 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     // Nothing OS settings: circular back chip, big
                     // title, flat hairline rows — no buttons/cards.
                     BackChip(onClick = { screen = "home" })
-                    Spacer(Modifier.height(20.dp))
-                    Text("Settings", style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "Settings",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = DotoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 32.sp,
+                            lineHeight = 36.sp,
+                        ),
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Look, folders and more tools.",
+                        "Look and folders.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -4008,13 +4210,10 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         sub = receiveFolder,
                         onClick = { treePicker.launch(null) },
                     )
-                    SettingsGroupLabel("More")
-                    SettingsRow(
-                        icon = "gear",
-                        label = "Advanced tools",
-                        sub = "Every setting, in one place",
-                        onClick = { advanced = true },
-                    )
+                    // Advanced tools are hidden from Settings: rarely
+                    // used, so the full console is reachable only from
+                    // the Far-away one-time setup button, where it is
+                    // actually needed.
                 }
                 "far" -> {
                     BackChip(onClick = { screen = farBack })

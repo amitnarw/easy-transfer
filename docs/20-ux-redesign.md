@@ -915,6 +915,80 @@ screenshots deleted; desktop GUI stopped; theme reset to
 System (pref verified), phone on Home, no service running.
 Desktop port still gated on the owner's verdict.
 
+**Owner feedback round 5 (Increment H, 2026-12-15):** layout
+still "not crisp" enough to call premium — direction right,
+arrival not yet. A full polish pass over the existing screens
+(Android only), plus two late requests folded in: Advanced
+tools hidden, and Doto pixelated titles on Waiting and
+Settings.
+
+- **One surface system.** Glass tint is now near-opaque
+  (Dark 0.82, Light 0.96) so the dot grid stops at panel edges
+  instead of showing through; every frosted surface (Home
+  tiles, bento tiles, device cards, panels, folder tiles,
+  permission panel, Done chip, device-screen file chip) gets
+  soft elevation (4–8dp) and a shared cylindrical gradient
+  overlay (`SurfaceGradientOverlay`: light top edge settling
+  darker to the base), with stronger hairlines (Dark 0.22 /
+  Light 0.16). The dot grid itself drops to 0.045 alpha and
+  the bloom is tightened (Light amber 0.40 → 0.22, red
+  0.20/0.12 → 0.16/0.10) so backgrounds stop washing out
+  edges.
+- **Type + rhythm.** Micro-labels tighten globally
+  (labelSmall 1.4sp → 0.8sp tracking, labelMedium 0.8 → 0.5;
+  file sizes/device kinds/Done chip at 0.7sp Medium instead
+  of over-tracked SemiBold sparkle). Headline tracking −0.2sp.
+  Settings header spacing matches the shared back-row pattern
+  (16dp), group labels 0.9sp with 24/8 padding, row dividers
+  at 0.35 alpha. Buttons standardise on 20dp radius with
+  60dp primaries (was a mix of 18dp/64dp).
+- **Icons and markers.** The gear is redrawn outline-only
+  (8 stroked teeth + ring + hub at the shared ~1.7 stroke)
+  instead of solid-filled. File rows and chips now use
+  type-aware bare glyphs (`fileIconForName`: image/video/file
+  by extension). The multi-pick square shrinks 30dp/9dp →
+  24dp/6dp with a frosted fill (dark scrim + white hairline
+  over photos); mosaic cells go 18dp → 14dp radius with the
+  marker inset 8dp, skeleton cells matching.
+- **Composition.** Home tiles gain a faint dotted-ring motif
+  in their empty middle and 24dp padding. The Pick hub fills
+  the viewport (`screenHeight − 282dp`) so "Browse any
+  file…" pins above the gesture bar instead of floating
+  mid-screen; tile heights settle at 168/104/128. Choose
+  device replaces its plain subtitle line with a compact
+  frosted file chip (type glyph, name, size). Both Done
+  screens centre the hero group (hero now 224dp with the
+  check scaling proportionally, "Done" 44sp) in a flexible
+  viewport-height column with actions anchored at the
+  bottom — the dead space becomes breathing room. Editorial
+  rows tighten to a 68dp rhythm (14dp vertical padding).
+- **Advanced tools hidden (owner request).** The Settings
+  "More → Advanced tools" row is removed; Settings now shows
+  only Appearance and Files ("Look and folders."). The full
+  console remains reachable solely from the Far-away
+  one-time setup button, where it is actually needed.
+- **Doto titles extended (owner request).** "Waiting for
+  files…" and "Settings" now render in the pixelated Doto
+  face at 32sp (the ≥30sp floor), joining Pick-a-file,
+  SEND/RECEIVE, ring percents and Done.
+
+Verified on-device 2026-12-15: Dark + Light Home (dotted
+motif, outline gear, gradient tiles), Pick hub (solid glass
+tiles, Browse pinned clear of the gesture bar), Photos
+mosaic (24dp markers with photo scrims), Downloads list
+(type-aware video/image glyphs), Choose device (file chip +
+24dp-radius device cards), Waiting (Doto title, crisp
+panels/badge), Settings (Doto title, no Advanced row),
+live phone→desktop sends Dark and Light with identical
+SHA-256 `9DA63706…E24`, Done hero centred with bottom
+actions in both modes. A first Done capture exposed the
+chip stretching under the gradient overlay's `fillMaxSize`
+in the bounded Done column; fixed via `matchParentSize`
+at the bounded call sites and re-verified. Test copies and
+phone screenshots deleted; desktop GUI stopped; theme reset
+to System (pref verified), phone on Home, no service
+running. Desktop port still gated on the owner's verdict.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
