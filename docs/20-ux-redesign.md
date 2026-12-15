@@ -654,6 +654,78 @@ was not capturable — noted, not faked. Theme reset to System;
 desktop GUI stopped; no notification. Desktop port still
 gated on the owner's verdict on the phone look.
 
+**Shared BackChip, theme crossfade, Receive Back fix, app
+logo, exit confirmation (Increment D, 2026-12-14; owner asks):**
+Android only.
+
+- **One back button:** Settings' circular chevron chip is now a
+  component — `CircleChip` (48dp ring, ripple, Button role +
+  "Back" label) + `BackChip` — used top-left on Pick, Choose
+  device, Receive (all states), Other ways, Far away, Settings
+  and Advanced tools, replacing the old text Back/Pick a
+  file/Home links and the `‹ Back to simple` button. The Home
+  gear uses the same `CircleChip` base. Sending (in progress)
+  gained the chip too, so leaving mid-send is visible.
+- **Slow Light<->Dark:** both schemes are defined once and every
+  color role blends between them (`blendColorSchemes`, ~600ms
+  FastOutSlowIn) instead of snapping in one frame — works for
+  manual Light/Dark and for System switches. Status/nav icon
+  color flips at the midpoint; reduced motion (animator scale
+  0) stays instant. Incidental fix: three screens compared the
+  scheme background against a stale `0xFF08080D` that no longer
+  exists (progress accent colors never followed Dark) — they
+  now use the animated background's luminance.
+- **Physical Back on Receive closed the app** — root cause: the
+  `BackHandler` was explicitly disabled while Receive was
+  waiting/receiving (and while Sending was active), so Android's
+  default Back finished the activity. The handler is now always
+  enabled: Back mirrors the on-screen chip everywhere (Receive
+  -> Home in every state, waiting keeps running via the
+  foreground service/notification; Sending in progress -> Home,
+  transfer keeps running). The Home-arrival cleanup that stops
+  leftover discovery now also requires `!transferActive &&
+  progress < 0`, with `transferActive` set synchronously when a
+  send starts and cleared on terminal status — arriving Home
+  can never kill an in-flight send.
+- **App logo (there was none anywhere):** `AndroidManifest`
+  had no `android:icon` at all (launcher showed the system
+  placeholder) and notifications used stock upload/download
+  icons. New mark — ring + red file dot on the ring + centre
+  arrow: adaptive launcher icon (black ground, white ring/red
+  dot, monochrome layer for Android 13+ themed icons,
+  `android:icon` + `roundIcon` wired), in-app `EtLogo` Canvas
+  lockup on Home (28dp, theme-following ink, replaces the bare
+  10dp red dot), and `et_logo_notification` as the notification
+  small icon.
+- **Home Back confirmation:** Back on Home opens a modal
+  ("Close EasyTransfer?" / idle: "You can open it again
+  anytime." / active: "Files keep moving while EasyTransfer is
+  closed." / **Cancel** / **Exit**). Cancel, Back gesture and
+  outside tap dismiss and keep the app open; only Exit finishes
+  the activity. Nothing-styled card (28dp, hairline border),
+  short scale/fade entrance (instant under reduced motion).
+
+Verified on-device 2026-12-14: BackChip screenshots on Home
+(gear)/Pick/Choose device/Waiting/Settings/Advanced; physical
+Back Advanced->Settings, Receive waiting->Home (app alive,
+waiting notification kept), Home->modal (active + idle texts),
+Cancel dismisses, Back dismisses the modal, Exit closes to the
+launcher (first attempt exposed a real bug: `(context as?
+Activity)` silently failed on the wrapper context — fixed with
+`findActivity()` unwrap, re-verified); Light and Dark settled
+screenshots both ways (early-blend frame captured showing the
+pill mid-crossfade; a true mid-grey background frame was not
+captured — screencap latency overshot the 250ms attempt);
+launcher drawer shows the new icon; shade shows the mark on
+the "Waiting for files" notification; live phone->desktop send
+with physical Back pressed immediately after tapping the device
+— file arrived, SHA-256 `9DA63706…E24` identical, app back
+Home. Settled Sending-screen chip frame not captured (transition
+ghost only); Other-ways/Far chips are the same component
+(code-proven, screens not captured because the desktop was
+present). Theme reset to System, desktop GUI stopped, no
+notification. Desktop port still gated on the owner's verdict.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

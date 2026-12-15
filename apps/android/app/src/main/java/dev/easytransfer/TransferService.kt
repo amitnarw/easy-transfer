@@ -835,13 +835,7 @@ class TransferService : Service() {
         val builder = Notification.Builder(this, "transfers")
             .setContentTitle(title)
             .setContentText(body)
-            .setSmallIcon(
-                if (title.startsWith("Sending") || body.contains("was sent")) {
-                    android.R.drawable.stat_sys_upload
-                } else {
-                    android.R.drawable.stat_sys_download
-                }
-            )
+            .setSmallIcon(R.drawable.et_logo_notification)
             .setContentIntent(open)
             .setProgress(100, progressPercent.coerceIn(0, 100), progressPercent < 0)
             .setOngoing(true)

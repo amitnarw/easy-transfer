@@ -1,6 +1,7 @@
 package dev.easytransfer
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -75,6 +76,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Text
@@ -94,6 +96,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -143,6 +147,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
@@ -166,6 +173,65 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+
+/** Unwrap a Compose context to its Activity (LocalContext may be a
+ *  ContextThemeWrapper, where a direct cast silently fails). */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * Blend two schemes color-by-color for the Light<->Dark fade, so
+ * the whole app cross-fades instead of snapping in one frame.
+ */
+private fun blendColorSchemes(
+    light: ColorScheme,
+    dark: ColorScheme,
+    fraction: Float,
+): ColorScheme {
+    if (fraction <= 0f) return light
+    if (fraction >= 1f) return dark
+    fun c(a: Color, b: Color) = lerp(a, b, fraction)
+    return lightColorScheme(
+        primary = c(light.primary, dark.primary),
+        onPrimary = c(light.onPrimary, dark.onPrimary),
+        primaryContainer = c(light.primaryContainer, dark.primaryContainer),
+        onPrimaryContainer = c(light.onPrimaryContainer, dark.onPrimaryContainer),
+        secondary = c(light.secondary, dark.secondary),
+        onSecondary = c(light.onSecondary, dark.onSecondary),
+        secondaryContainer = c(light.secondaryContainer, dark.secondaryContainer),
+        onSecondaryContainer = c(light.onSecondaryContainer, dark.onSecondaryContainer),
+        tertiary = c(light.tertiary, dark.tertiary),
+        onTertiary = c(light.onTertiary, dark.onTertiary),
+        tertiaryContainer = c(light.tertiaryContainer, dark.tertiaryContainer),
+        onTertiaryContainer = c(light.onTertiaryContainer, dark.onTertiaryContainer),
+        background = c(light.background, dark.background),
+        onBackground = c(light.onBackground, dark.onBackground),
+        surface = c(light.surface, dark.surface),
+        onSurface = c(light.onSurface, dark.onSurface),
+        surfaceVariant = c(light.surfaceVariant, dark.surfaceVariant),
+        onSurfaceVariant = c(light.onSurfaceVariant, dark.onSurfaceVariant),
+        outline = c(light.outline, dark.outline),
+        outlineVariant = c(light.outlineVariant, dark.outlineVariant),
+        scrim = c(light.scrim, dark.scrim),
+        inverseSurface = c(light.inverseSurface, dark.inverseSurface),
+        inverseOnSurface = c(light.inverseOnSurface, dark.inverseOnSurface),
+        inversePrimary = c(light.inversePrimary, dark.inversePrimary),
+        error = c(light.error, dark.error),
+        onError = c(light.onError, dark.onError),
+        errorContainer = c(light.errorContainer, dark.errorContainer),
+        onErrorContainer = c(light.onErrorContainer, dark.onErrorContainer),
+        surfaceDim = c(light.surfaceDim, dark.surfaceDim),
+        surfaceBright = c(light.surfaceBright, dark.surfaceBright),
+        surfaceContainerLowest = c(light.surfaceContainerLowest, dark.surfaceContainerLowest),
+        surfaceContainerLow = c(light.surfaceContainerLow, dark.surfaceContainerLow),
+        surfaceContainer = c(light.surfaceContainer, dark.surfaceContainer),
+        surfaceContainerHigh = c(light.surfaceContainerHigh, dark.surfaceContainerHigh),
+        surfaceContainerHighest = c(light.surfaceContainerHighest, dark.surfaceContainerHighest),
+    )
+}
 
 /**
  * P1 slice UI: the engine runs in [TransferService] (foreground, survives
@@ -210,25 +276,7 @@ class MainActivity : ComponentActivity() {
             // red, used sparingly (tertiary). The grey scale carries
             // the hierarchy: primary ink, then muted secondary.
             val nothingRed = Color(0xFFD71921)
-            val scheme = if (dark) {
-                darkColorScheme(
-                    primary = Color.White,
-                    onPrimary = Color.Black,
-                    primaryContainer = Color(0xFF171717),
-                    onPrimaryContainer = Color.White,
-                    secondary = Color(0xFFADADAD),
-                    onSecondary = Color.Black,
-                    tertiary = nothingRed,
-                    background = Color.Black,
-                    onBackground = Color.White,
-                    surface = Color(0xFF0A0A0A),
-                    onSurface = Color.White,
-                    surfaceVariant = Color(0xFF171717),
-                    onSurfaceVariant = Color(0xFFADADAD),
-                    outline = Color(0xFF2A2A2A),
-                    error = Color(0xFFFF453A),
-                )
-            } else {
+            val lightScheme = remember {
                 lightColorScheme(
                     primary = Color(0xFF111111),
                     onPrimary = Color.White,
@@ -247,14 +295,60 @@ class MainActivity : ComponentActivity() {
                     error = nothingRed,
                 )
             }
+            val darkScheme = remember {
+                darkColorScheme(
+                    primary = Color.White,
+                    onPrimary = Color.Black,
+                    primaryContainer = Color(0xFF171717),
+                    onPrimaryContainer = Color.White,
+                    secondary = Color(0xFFADADAD),
+                    onSecondary = Color.Black,
+                    tertiary = nothingRed,
+                    background = Color.Black,
+                    onBackground = Color.White,
+                    surface = Color(0xFF0A0A0A),
+                    onSurface = Color.White,
+                    surfaceVariant = Color(0xFF171717),
+                    onSurfaceVariant = Color(0xFFADADAD),
+                    outline = Color(0xFF2A2A2A),
+                    error = Color(0xFFFF453A),
+                )
+            }
+            // Light<->Dark cross-fades over ~600ms — every role
+            // blends together instead of snapping in one frame.
+            // Instant when the system animator scale is 0 (reduced
+            // motion), matching the rest of the app's motion rules.
+            val reduceThemeFade = remember {
+                try {
+                    Settings.Global.getFloat(
+                        contentResolver,
+                        Settings.Global.ANIMATOR_DURATION_SCALE,
+                        1f,
+                    ) == 0f
+                } catch (t: Throwable) {
+                    false
+                }
+            }
+            val themeFraction by animateFloatAsState(
+                targetValue = if (dark) 1f else 0f,
+                animationSpec = tween(
+                    if (reduceThemeFade) 0 else 600,
+                    easing = FastOutSlowInEasing,
+                ),
+                label = "themeFade",
+            )
+            val scheme = remember(lightScheme, darkScheme, themeFraction) {
+                blendColorSchemes(lightScheme, darkScheme, themeFraction)
+            }
+            val darkMid = themeFraction >= 0.5f
             // Status bar icons follow the scheme (dark icons on the
             // white Light ground, light icons on pure black Dark).
             androidx.compose.runtime.SideEffect {
                 val controller = androidx.core.view.WindowCompat.getInsetsController(
                     window, window.decorView,
                 )
-                controller.isAppearanceLightStatusBars = !dark
-                controller.isAppearanceLightNavigationBars = !dark
+                controller.isAppearanceLightStatusBars = !darkMid
+                controller.isAppearanceLightNavigationBars = !darkMid
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
             }
@@ -554,6 +648,169 @@ private fun IconTile(kind: String, size: Int = 26, tile: Int = 54) {
         contentAlignment = Alignment.Center,
     ) {
         EtIcon(kind, size = size)
+    }
+}
+
+/** Circular outline chip button (48dp) — the one round-button
+ *  vocabulary for Back and the Home gear. */
+@Composable
+private fun CircleChip(
+    onClick: () -> Unit,
+    description: String,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .border(
+                1.5.dp,
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                CircleShape,
+            )
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/** Shared back button: the Settings circular chevron chip, used
+ *  top-left on every screen that goes back. */
+@Composable
+private fun BackChip(onClick: () -> Unit) {
+    CircleChip(onClick = onClick, description = "Back") {
+        EtIcon("chevron", size = 24)
+    }
+}
+
+/**
+ * App mark: ring + red file dot on the ring (top-right) + centre
+ * arrow. Same motif as the launcher icon (res/drawable/
+ * ic_launcher_foreground.xml); ink follows the theme so it reads
+ * on both the warm Light ground and pure-black Dark.
+ */
+@Composable
+private fun EtLogo(sizeDp: Int = 28) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Canvas(Modifier.size(sizeDp.dp)) {
+        val stroke = size.minDimension * 0.13f
+        val radius = size.minDimension / 2f - stroke
+        drawCircle(
+            color = ink,
+            style = Stroke(width = stroke),
+            radius = radius,
+            center = center,
+        )
+        val angle = -0.7853982f
+        val dotCenter = Offset(
+            center.x + radius * cos(angle),
+            center.y + radius * sin(angle),
+        )
+        drawCircle(
+            color = NOTHING_RED,
+            radius = size.minDimension * 0.15f,
+            center = dotCenter,
+        )
+        val arm = size.minDimension * 0.17f
+        val w = stroke * 0.8f
+        drawLine(
+            ink,
+            Offset(center.x - arm, center.y),
+            Offset(center.x + arm * 0.75f, center.y),
+            strokeWidth = w,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            ink,
+            Offset(center.x + arm * 0.75f, center.y),
+            Offset(center.x + arm * 0.25f, center.y - arm * 0.5f),
+            strokeWidth = w,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            ink,
+            Offset(center.x + arm * 0.75f, center.y),
+            Offset(center.x + arm * 0.25f, center.y + arm * 0.5f),
+            strokeWidth = w,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/**
+ * Home Back confirmation: Cancel (default, keeps the app open) or
+ * Exit (finishes the activity). Back gesture / outside tap
+ * dismisses like Cancel.
+ */
+@Composable
+private fun ExitConfirmDialog(
+    transferActive: Boolean,
+    reduceMotion: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val enter = remember { Animatable(if (reduceMotion) 1f else 0.92f) }
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) {
+            enter.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+        }
+    }
+    val fade = ((enter.value - 0.92f) / 0.08f).coerceIn(0f, 1f)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Surface(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    scaleX = enter.value
+                    scaleY = enter.value
+                    alpha = fade
+                },
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            shadowElevation = 0.dp,
+        ) {
+            Column(Modifier.padding(24.dp)) {
+                Text(
+                    "Close EasyTransfer?",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    if (transferActive) {
+                        "Files keep moving while EasyTransfer is closed."
+                    } else {
+                        "You can open it again anytime."
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f).height(56.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) { Text("Cancel") }
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier.weight(1f).height(56.dp),
+                        shape = RoundedCornerShape(18.dp),
+                    ) { Text("Exit") }
+                }
+            }
+        }
     }
 }
 
@@ -1226,6 +1483,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     var permTick by remember { mutableStateOf(0) }
     var staging by remember { mutableStateOf(false) }
     var sendOutcome by remember { mutableStateOf<String?>(null) }
+    var showExitConfirm by remember { mutableStateOf(false) }
+    var transferActive by remember { mutableStateOf(false) }
     var recvDoneText by remember { mutableStateOf<String?>(null) }
     var farBack by remember { mutableStateOf("device") }
     var signalingUrl by remember {
@@ -1371,7 +1630,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             val otherName = other?.label?.substringBefore(" (")?.ifBlank { other.label }
                 ?: "Other device"
             val otherIcon = deviceKind(other?.label ?: "")
-            val isDarkScheme = MaterialTheme.colorScheme.background == Color(0xFF08080D)
+            val isDarkScheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
             val accent = if (isDarkScheme) Color(0xFFFB923C) else Color(0xFFEA580C)
             val doneColor = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
             Spacer(Modifier.height(16.dp))
@@ -1519,13 +1778,18 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         val lower = serviceStatus.lowercase(Locale.US)
         if (screen == "sending" && sendOutcome == null) {
             when {
-                lower.startsWith("send failed") -> sendOutcome = "failed"
+                lower.startsWith("send failed") -> {
+                    sendOutcome = "failed"
+                    transferActive = false
+                }
                 lower.startsWith("sent ") -> {
                     sendOutcome = "done"
+                    transferActive = false
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
                 transferProgress >= 1f && lower.contains("sending") -> {
                     sendOutcome = "done"
+                    transferActive = false
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
             }
@@ -1546,6 +1810,15 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             lastServiceStatus = serviceStatus
             // %-progress lines are shown on the progress bar, not spammed into the log.
             val isPercentLine = Regex("\\d+% \\(").containsMatchIn(serviceStatus)
+            val lowerStatus = serviceStatus.lowercase(Locale.US)
+            if (lowerStatus.startsWith("sent ") ||
+                lowerStatus.startsWith("send failed") ||
+                lowerStatus.startsWith("wan send failed") ||
+                lowerStatus.startsWith("direct send failed") ||
+                serviceStatus == "idle"
+            ) {
+                transferActive = false
+            }
             if (serviceStatus != "idle" && !isPercentLine) log("service: $serviceStatus")
         }
     }
@@ -1591,6 +1864,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 val hash = withContext(Dispatchers.IO) { hashFile(file.absolutePath) }
                 log("$label hash=$hash")
                 startSendService(context, file.absolutePath, peer.trim(), expectedFp(context))
+                transferActive = true
                 log("send queued -> ${peer.trim()} (service)")
             } catch (t: Throwable) {
                 log("send failed: ${t.message}")
@@ -1700,6 +1974,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             return
         }
         sendOutcome = null
+        transferActive = true
         screen = "sending"
         startSendPathsService(
             context,
@@ -1734,22 +2009,23 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         when (screen) {
             "receive" -> if (!lanReceiving) startLanReceive()
             "device" -> ensureDiscover()
-            "home" -> if (!lanReceiving && !wanReceiving && !sending) {
+            "home" -> if (!lanReceiving && !wanReceiving && !sending &&
+                !transferActive && transferProgress < 0f
+            ) {
                 context.stopService(Intent(context, TransferService::class.java))
             }
         }
     }
 
-    // System Back follows the on-screen Back buttons (stepwise flow).
-    // During an active send/receive Back does nothing — the visible
-    // buttons own leaving those screens; transfers keep running.
-    BackHandler(
-        enabled = advanced || screen != "home" &&
-            !(screen == "sending" && sendOutcome == null) &&
-            !(screen == "receive" && recvDoneText == null),
-    ) {
+    // System Back follows the on-screen back buttons on every
+    // screen. On Home it asks first (exit confirmation). Leaving
+    // Sending/Receive mid-transfer keeps the transfer running via
+    // the foreground service — the Home cleanup above only stops
+    // leftovers, never an active transfer.
+    BackHandler(enabled = true) {
         when {
             advanced -> advanced = false
+            screen == "home" -> showExitConfirm = true
             screen == "pick" -> when {
                 pickKind == "Bucket" -> pickKind = "Folders"
                 pickKind != null -> pickKind = null
@@ -1761,11 +2037,25 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 if (sendOutcome == "done") queuedFiles.clear()
                 screen = "home"
             }
+            screen == "receive" -> screen = "home"
             screen == "settings" -> screen = "home"
             screen == "otherways" -> screen = "device"
             screen == "far" -> screen = farBack
             else -> screen = "home"
         }
+    }
+
+    if (showExitConfirm) {
+        ExitConfirmDialog(
+            transferActive = transferActive || lanReceiving || wanReceiving ||
+                sending || transferProgress >= 0f,
+            reduceMotion = reduceMotion,
+            onDismiss = { showExitConfirm = false },
+            onConfirm = {
+                showExitConfirm = false
+                context.findActivity()?.finish()
+            },
+        )
     }
 
     /** Open the most recently received file (staging dir) in its app. */
@@ -2127,12 +2417,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier
-                                .size(10.dp)
-                                .background(NOTHING_RED, CircleShape),
-                        )
-                        Spacer(Modifier.size(10.dp))
+                        EtLogo(sizeDp = 28)
+                        Spacer(Modifier.size(12.dp))
                         Text(
                             "easytransfer",
                             style = MaterialTheme.typography.titleMedium.copy(
@@ -2143,17 +2429,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             letterSpacing = 1.sp,
                         )
                         Spacer(Modifier.weight(1f))
-                        Box(
-                            Modifier
-                                .size(48.dp)
-                                .border(
-                                    1.5.dp,
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                    CircleShape,
-                                )
-                                .clip(CircleShape)
-                                .clickable { screen = "settings" },
-                            contentAlignment = Alignment.Center,
+                        CircleChip(
+                            onClick = { screen = "settings" },
+                            description = "Settings",
                         ) {
                             EtIcon("gear", size = 24)
                         }
@@ -2201,16 +2479,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     }
                 }
                 "pick" -> {
-                    TextButton(onClick = {
+                    BackChip(onClick = {
                         when {
                             pickKind == null -> screen = "home"
                             pickKind == "Bucket" -> pickKind = "Folders"
                             else -> pickKind = null
                         }
-                    }) {
-                        EtIcon("chevron", size = 20)
-                        Text("Back")
-                    }
+                    })
+                    Spacer(Modifier.height(16.dp))
                     val pickScreenTitle = when (pickKind) {
                         null -> "Pick a file"
                         "Folders" -> "All folders"
@@ -2413,12 +2689,10 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     }
                 }
                 "device" -> {
-                    TextButton(onClick = {
+                    BackChip(onClick = {
                         screen = if (queuedFiles.isEmpty()) "home" else "pick"
-                    }) {
-                        EtIcon("chevron", size = 20)
-                        Text("Pick a file")
-                    }
+                    })
+                    Spacer(Modifier.height(16.dp))
                     Text("Choose device", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(8.dp))
                     val totalBytes = queuedFiles.sumOf { it.length() }
@@ -2484,7 +2758,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         "${queuedFiles.size} files"
                     }
                     val isDarkScheme =
-                        MaterialTheme.colorScheme.background == Color(0xFF08080D)
+                        MaterialTheme.colorScheme.background.luminance() < 0.5f
                     val doneGreen = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
                     when (sendOutcome) {
                         "done" -> {
@@ -2544,6 +2818,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             ) { Text("Home") }
                         }
                         else -> {
+                            BackChip(onClick = { screen = "home" })
+                            Spacer(Modifier.height(16.dp))
                             Text(
                                 "Sending…",
                                 style = MaterialTheme.typography.headlineMedium,
@@ -2602,12 +2878,10 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     }
                 }
                 "receive" -> {
-                    TextButton(onClick = { screen = "home" }) {
-                        EtIcon("chevron", size = 20)
-                        Text("Home")
-                    }
+                    BackChip(onClick = { screen = "home" })
+                    Spacer(Modifier.height(16.dp))
                     val isDarkScheme =
-                        MaterialTheme.colorScheme.background == Color(0xFF08080D)
+                        MaterialTheme.colorScheme.background.luminance() < 0.5f
                     val doneGreen = if (isDarkScheme) Color(0xFF34D399) else Color(0xFF16A34A)
                     when {
                         recvDoneText != null -> {
@@ -2765,10 +3039,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     }
                 }
                 "otherways" -> {
-                    TextButton(onClick = { screen = "device" }) {
-                        EtIcon("chevron", size = 20)
-                        Text("Back")
-                    }
+                    BackChip(onClick = { screen = "device" })
+                    Spacer(Modifier.height(16.dp))
                     Text(
                         "Other ways to connect",
                         style = MaterialTheme.typography.headlineMedium,
@@ -2818,20 +3090,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 "settings" -> {
                     // Nothing OS settings: circular back chip, big
                     // title, flat hairline rows — no buttons/cards.
-                    Box(
-                        Modifier
-                            .size(48.dp)
-                            .border(
-                                1.5.dp,
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                CircleShape,
-                            )
-                            .clip(CircleShape)
-                            .clickable { screen = "home" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        EtIcon("chevron", size = 24)
-                    }
+                    BackChip(onClick = { screen = "home" })
                     Spacer(Modifier.height(20.dp))
                     Text("Settings", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(4.dp))
@@ -2858,10 +3117,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     )
                 }
                 "far" -> {
-                    TextButton(onClick = { screen = farBack }) {
-                        EtIcon("chevron", size = 20)
-                        Text("Back")
-                    }
+                    BackChip(onClick = { screen = farBack })
+                    Spacer(Modifier.height(16.dp))
                     Text("Far away", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -2942,7 +3199,8 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
 
             }
         } else {
-        TextButton(onClick = { advanced = false }) { Text("‹ Back to simple") }
+        BackChip(onClick = { advanced = false })
+        Spacer(Modifier.height(16.dp))
         Text("Look", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         appearancePicker()
