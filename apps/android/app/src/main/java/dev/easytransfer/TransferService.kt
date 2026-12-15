@@ -100,6 +100,9 @@ class TransferService : Service() {
         /** Intent extra: expected TLS cert fingerprint for a send (absent = none). */
         const val EXTRA_EXPECTED_FP = "expected_fp"
 
+        /** Intent extra: human device name for History (falls back to peer). */
+        const val EXTRA_PEER_LABEL = "peer_label"
+
         /** Pref: expected TLS cert fingerprint pinned for the current peer. */
         const val KEY_EXPECTED_FP = "expected_fp"
 
@@ -167,6 +170,7 @@ class TransferService : Service() {
          * app filesDir, then refresh the cached cert fingerprint.
          */
         fun ensureIdentity(context: Context) {
+            TransferHistory.init(context)
             runCatching { initIdentity(context.filesDir.absolutePath) }
             runCatching { ffiDeviceFingerprint() }.onSuccess {
                 if (it.isNotBlank()) cachedFingerprint = it
@@ -413,6 +417,8 @@ class TransferService : Service() {
                         ?.let { arrayListOf(it) }
                     ?: arrayListOf()
                 val peer = intent.getStringExtra(EXTRA_PEER).orEmpty()
+                val peerLabel = intent.getStringExtra(EXTRA_PEER_LABEL)
+                    ?.takeIf { it.isNotBlank() } ?: peer
                 val expectedFp = intent.getStringExtra(EXTRA_EXPECTED_FP)
                     ?.takeIf { it.isNotBlank() }
                 scope.launch {
@@ -421,6 +427,7 @@ class TransferService : Service() {
                     progressPercent = -1
                     lastShownPercent = -1
                     notifyStatus()
+                    var sendOk = false
                     try {
                         val handle = startSend(
                             paths, peer,
@@ -430,10 +437,12 @@ class TransferService : Service() {
                         val outcome = pollHandle(handle, "Sending")
                         currentHandle = null
                         runCatching { handle.close() }
+                        sendOk = outcome.startsWith("ok:")
                         status.value = outcome.removePrefix("ok: ")
                     } catch (t: Throwable) {
                         status.value = "Send failed: ${t.message}"
                     }
+                    recordSend(paths, peerLabel, sendOk)
                     progressPercent = -1
                     notifyStatus()
                     if (!serving && !wanServing.value) stopSelf()
@@ -448,6 +457,8 @@ class TransferService : Service() {
                 val signalingUrl = intent.getStringExtra(EXTRA_SIGNALING_URL).orEmpty()
                 val roomHex = intent.getStringExtra(EXTRA_ROOM_HEX).orEmpty()
                 val secretHex = intent.getStringExtra(EXTRA_SECRET_HEX).orEmpty()
+                val peerLabel = intent.getStringExtra(EXTRA_PEER_LABEL)
+                    ?.takeIf { it.isNotBlank() } ?: "Far away device"
                 val expectedFp = intent.getStringExtra(EXTRA_EXPECTED_FP)
                     ?.takeIf { it.isNotBlank() }
                 if (paths.isEmpty() || signalingUrl.isBlank() ||
@@ -456,6 +467,7 @@ class TransferService : Service() {
                     status.value =
                         "WAN send not configured: missing files, signaling URL, room or secret"
                     notifyStatus()
+                    recordSend(paths, peerLabel, false)
                     if (!serving && !wanServing.value) stopSelf()
                 } else {
                     scope.launch {
@@ -464,6 +476,7 @@ class TransferService : Service() {
                         progressPercent = -1
                         lastShownPercent = -1
                         notifyStatus()
+                        var sendOk = false
                         try {
                             val handle = startSendWan(
                                 paths, signalingUrl, roomHex, secretHex,
@@ -473,6 +486,7 @@ class TransferService : Service() {
                             val outcome = pollHandle(handle, "WAN sending")
                             if (currentHandle === handle) currentHandle = null
                             runCatching { handle.close() }
+                            sendOk = outcome.startsWith("ok:")
                             status.value = outcome.removePrefix("ok: ")
                         } catch (t: Throwable) {
                             if (t is CancellationException) throw t
@@ -480,6 +494,7 @@ class TransferService : Service() {
                         } finally {
                             wanSending.value = false
                         }
+                        recordSend(paths, peerLabel, sendOk)
                         progressPercent = -1
                         notifyStatus()
                         if (!serving && !wanServing.value) stopSelf()
@@ -495,6 +510,8 @@ class TransferService : Service() {
                 val signalingUrl = intent.getStringExtra(EXTRA_SIGNALING_URL).orEmpty()
                 val roomHex = intent.getStringExtra(EXTRA_ROOM_HEX).orEmpty()
                 val secretHex = intent.getStringExtra(EXTRA_SECRET_HEX).orEmpty()
+                val peerLabel = intent.getStringExtra(EXTRA_PEER_LABEL)
+                    ?.takeIf { it.isNotBlank() } ?: "Far away device"
                 val expectedFp = intent.getStringExtra(EXTRA_EXPECTED_FP)
                     ?.takeIf { it.isNotBlank() }
                 if (paths.isEmpty() || signalingUrl.isBlank() ||
@@ -503,6 +520,7 @@ class TransferService : Service() {
                     status.value =
                         "Direct send not configured: missing files, signaling URL, room or secret"
                     notifyStatus()
+                    recordSend(paths, peerLabel, false)
                     if (!serving && !wanServing.value) stopSelf()
                 } else {
                     scope.launch {
@@ -511,6 +529,7 @@ class TransferService : Service() {
                         progressPercent = -1
                         lastShownPercent = -1
                         notifyStatus()
+                        var sendOk = false
                         try {
                             val handle = startSendDirect(
                                 paths, signalingUrl, roomHex, secretHex,
@@ -520,6 +539,7 @@ class TransferService : Service() {
                             val outcome = pollHandle(handle, "Direct sending")
                             if (currentHandle === handle) currentHandle = null
                             runCatching { handle.close() }
+                            sendOk = outcome.startsWith("ok:")
                             status.value = outcome.removePrefix("ok: ")
                         } catch (t: Throwable) {
                             if (t is CancellationException) throw t
@@ -527,6 +547,7 @@ class TransferService : Service() {
                         } finally {
                             wanSending.value = false
                         }
+                        recordSend(paths, peerLabel, sendOk)
                         progressPercent = -1
                         notifyStatus()
                         if (!serving && !wanServing.value) stopSelf()
@@ -610,13 +631,35 @@ class TransferService : Service() {
             progressPercent = -1
             lastShownPercent = -1
             notifyStatus()
+            // History journal: snapshot staging before this cycle so
+            // files that land are attributed to this transfer, and
+            // reset the prepare journal so idle/probe cycles (no
+            // sender ever presented) record nothing.
+            val beforeSigs = stagingSigs(dirFile)
+            PreparePromptBridge.resetLastPrepare()
+            var arrived: List<Pair<String, Long>> = emptyList()
+            var settledOk = false
+            var failSnap: TransferSnapshot? = null
             try {
                 val handle = createHandle()
                 onHandle(handle)
                 val outcome = pollHandle(handle, verb)
+                failSnap = runCatching { handle.snapshot() }.getOrNull()
                 onHandle(null)
                 runCatching { handle.close() }
-                status.value = if (outcome.startsWith("ok:")) {
+                settledOk = outcome.startsWith("ok:")
+                if (settledOk) {
+                    // Capture arrivals BEFORE the SAF copy below may
+                    // delete the staging copies.
+                    arrived = dirFile.listFiles()
+                        ?.filter {
+                            it.isFile && isFinalFile(it) &&
+                                beforeSigs[it.name] != (it.length() to it.lastModified())
+                        }
+                        ?.map { it.name to it.length() }
+                        ?: emptyList()
+                }
+                status.value = if (settledOk) {
                     receivedStatus
                 } else {
                     "$interruptedPrefix: $outcome (waiting for retry)"
@@ -629,6 +672,7 @@ class TransferService : Service() {
             progressPercent = -1
             notifyStatus()
             synchronized(safCopyLock) { copyNewToSaf(dirFile, known) }
+            recordReceive(dirFile, settledOk, arrived, failSnap)
             delay(retryDelayMs)
         }
     }
@@ -636,6 +680,89 @@ class TransferService : Service() {
     private fun seedKnown(dirFile: File, known: MutableMap<String, Pair<Long, Long>>) {
         dirFile.listFiles()?.filter { it.isFile && isFinalFile(it) }
             ?.forEach { known[it.name] = it.length() to it.lastModified() }
+    }
+
+    /** name -> (size, lastModified) for final staging files (history diff). */
+    private fun stagingSigs(dirFile: File): Map<String, Pair<Long, Long>> =
+        dirFile.listFiles()?.filter { it.isFile && isFinalFile(it) }
+            ?.associate { it.name to (it.length() to it.lastModified()) }
+            ?: emptyMap()
+
+    /** Journal a settled send (completed or failed) into History. */
+    private fun recordSend(paths: List<String>, peerLabel: String, ok: Boolean) {
+        if (paths.isEmpty()) return
+        TransferHistory.add(
+            HistoryEntry(
+                ts = System.currentTimeMillis(),
+                direction = "sent",
+                ok = ok,
+                peer = peerLabel,
+                files = paths.map { File(it).name },
+                totalBytes = paths.sumOf { runCatching { File(it).length() }.getOrDefault(0L) },
+            ),
+        )
+    }
+
+    /**
+     * Journal a settled receive cycle. Completed transfers record the
+     * files that actually landed (prepare-request names as fallback
+     * when the staging diff is empty, e.g. a resumed file replacing
+     * itself). Failed/rejected attempts record only when a sender
+     * really presented (prepare seen, or the engine was mid-file) —
+     * idle probe cycles stay out of History.
+     */
+    private fun recordReceive(
+        dirFile: File,
+        ok: Boolean,
+        arrived: List<Pair<String, Long>>,
+        snap: TransferSnapshot?,
+    ) {
+        val alias = PreparePromptBridge.lastSenderAlias
+            .ifBlank { PreparePromptBridge.lastSenderPeer }
+            .ifBlank { "Other device" }
+        if (ok) {
+            val files = when {
+                arrived.isNotEmpty() -> arrived
+                PreparePromptBridge.prepareSeen -> PreparePromptBridge.lastFiles
+                else -> emptyList()
+            }
+            if (files.isEmpty()) return
+            TransferHistory.add(
+                HistoryEntry(
+                    ts = System.currentTimeMillis(),
+                    direction = "received",
+                    ok = true,
+                    peer = alias,
+                    files = files.map { it.first },
+                    totalBytes = files.sumOf { it.second },
+                    dest = dirFile.absolutePath,
+                ),
+            )
+            return
+        }
+        val hadActivity = PreparePromptBridge.prepareSeen ||
+            (snap != null && (snap.bytesTotal > 0uL || snap.currentFile.isNotBlank()))
+        if (!hadActivity) return
+        val files = when {
+            PreparePromptBridge.lastFiles.isNotEmpty() -> PreparePromptBridge.lastFiles
+            snap?.currentFile?.isNotBlank() == true ->
+                listOf(snap.currentFile to snap.bytesTotal.toLong())
+            else -> emptyList()
+        }
+        TransferHistory.add(
+            HistoryEntry(
+                ts = System.currentTimeMillis(),
+                direction = "received",
+                ok = false,
+                peer = alias,
+                files = files.map { it.first },
+                totalBytes = maxOf(
+                    PreparePromptBridge.lastTotalBytes,
+                    files.sumOf { it.second },
+                ),
+                dest = dirFile.absolutePath,
+            ),
+        )
     }
 
     private fun isFinalFile(f: File): Boolean =

@@ -185,6 +185,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 /** Unwrap a Compose context to its Activity (LocalContext may be a
@@ -486,12 +489,16 @@ private const val TEST_FILE_MB = 16
 private const val TEST_FILE_NAME = "et-test.bin"
 
 private fun startSendService(
-    context: Context, path: String, peer: String, expectedFingerprint: String? = null
+    context: Context, path: String, peer: String, expectedFingerprint: String? = null,
+    peerLabel: String? = null
 ) {
     val intent = Intent(context, TransferService::class.java).apply {
         action = TransferService.ACTION_SEND
         putExtra(TransferService.EXTRA_PATH, path)
         putExtra(TransferService.EXTRA_PEER, peer)
+        if (!peerLabel.isNullOrBlank()) {
+            putExtra(TransferService.EXTRA_PEER_LABEL, peerLabel)
+        }
         if (!expectedFingerprint.isNullOrBlank()) {
             putExtra(TransferService.EXTRA_EXPECTED_FP, expectedFingerprint)
         }
@@ -501,12 +508,16 @@ private fun startSendService(
 
 /** Send several staged files in one engine send (device-screen tap). */
 private fun startSendPathsService(
-    context: Context, paths: List<String>, peer: String, expectedFingerprint: String? = null
+    context: Context, paths: List<String>, peer: String, expectedFingerprint: String? = null,
+    peerLabel: String? = null
 ) {
     val intent = Intent(context, TransferService::class.java).apply {
         action = TransferService.ACTION_SEND
         putStringArrayListExtra(TransferService.EXTRA_PATHS, ArrayList(paths))
         putExtra(TransferService.EXTRA_PEER, peer)
+        if (!peerLabel.isNullOrBlank()) {
+            putExtra(TransferService.EXTRA_PEER_LABEL, peerLabel)
+        }
         if (!expectedFingerprint.isNullOrBlank()) {
             putExtra(TransferService.EXTRA_EXPECTED_FP, expectedFingerprint)
         }
@@ -536,7 +547,8 @@ private fun stopWanServeService(context: Context) {
 
 private fun startWanSendService(
     context: Context, paths: List<String>, signalingUrl: String,
-    roomHex: String, secretHex: String, expectedFingerprint: String? = null
+    roomHex: String, secretHex: String, expectedFingerprint: String? = null,
+    peerLabel: String? = null
 ) {
     val intent = Intent(context, TransferService::class.java).apply {
         action = TransferService.ACTION_WAN_SEND
@@ -544,6 +556,9 @@ private fun startWanSendService(
         putExtra(TransferService.EXTRA_SIGNALING_URL, signalingUrl)
         putExtra(TransferService.EXTRA_ROOM_HEX, roomHex)
         putExtra(TransferService.EXTRA_SECRET_HEX, secretHex)
+        if (!peerLabel.isNullOrBlank()) {
+            putExtra(TransferService.EXTRA_PEER_LABEL, peerLabel)
+        }
         if (!expectedFingerprint.isNullOrBlank()) {
             putExtra(TransferService.EXTRA_EXPECTED_FP, expectedFingerprint)
         }
@@ -566,7 +581,8 @@ private fun startDirectServeService(
 
 private fun startDirectSendService(
     context: Context, paths: List<String>, signalingUrl: String,
-    roomHex: String, secretHex: String, expectedFingerprint: String? = null
+    roomHex: String, secretHex: String, expectedFingerprint: String? = null,
+    peerLabel: String? = null
 ) {
     val intent = Intent(context, TransferService::class.java).apply {
         action = TransferService.ACTION_DIRECT_SEND
@@ -574,6 +590,9 @@ private fun startDirectSendService(
         putExtra(TransferService.EXTRA_SIGNALING_URL, signalingUrl)
         putExtra(TransferService.EXTRA_ROOM_HEX, roomHex)
         putExtra(TransferService.EXTRA_SECRET_HEX, secretHex)
+        if (!peerLabel.isNullOrBlank()) {
+            putExtra(TransferService.EXTRA_PEER_LABEL, peerLabel)
+        }
         if (!expectedFingerprint.isNullOrBlank()) {
             putExtra(TransferService.EXTRA_EXPECTED_FP, expectedFingerprint)
         }
@@ -619,6 +638,7 @@ private fun iconRes(kind: String): Int = when (kind) {
     "image" -> R.drawable.et_image
     "video" -> R.drawable.et_video
     "gear" -> R.drawable.et_gear
+    "history" -> R.drawable.et_history
     "download" -> R.drawable.et_receive
     else -> R.drawable.et_laptop
 }
@@ -2237,10 +2257,101 @@ private fun SettingsRow(
     }
 }
 
+/**
+ * One History journal row: frosted glass card like the Done chip —
+ * file-type glyph, name (or "N files" + the names underneath),
+ * direction · other device · size · time, trailing direction
+ * glyph. Completed received rows are tappable (open the file);
+ * everything else is display-only. Failures read "Didn’t finish"
+ * in the error colour.
+ */
+@Composable
+private fun HistoryRow(
+    entry: HistoryEntry,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val single = entry.files.size == 1
+    val title = when {
+        single -> entry.files.first()
+        entry.files.isEmpty() -> "Transfer"
+        else -> "${entry.files.size} files"
+    }
+    val iconKind = if (single) fileIconForName(entry.files.first()) else "file"
+    val dirText = if (entry.direction == "sent") {
+        "Sent to ${entry.peer}"
+    } else {
+        "From ${entry.peer}"
+    }
+    val sub = buildString {
+        append(dirText)
+        if (entry.totalBytes > 0L) append(" · ${formatPickSize(entry.totalBytes)}")
+        append(" · ${historyTimeLabel(entry.ts)}")
+        if (!entry.ok) append(" · Didn’t finish")
+    }
+    val clickable = entry.direction == "received" && entry.ok
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = glassTint(),
+        shadowElevation = 4.dp,
+        border = glassBorder(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(enabled = clickable, onClick = onClick),
+    ) {
+        Box {
+            SurfaceGradientOverlay(20.dp, Modifier.matchParentSize())
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconTile(iconKind, size = 26, tile = 48)
+                Spacer(Modifier.size(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        sub,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (entry.ok) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
+                    if (!single && entry.files.isNotEmpty()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            entry.files.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.size(8.dp))
+                EtIcon(
+                    if (entry.direction == "sent") "send" else "receive",
+                    size = 20,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
 /** Flow depth per destination — decides forward vs back motion. *//** Flow depth per destination — decides forward vs back motion. */
 private fun navDepth(key: String): Int = when (key) {
     "home" -> 0
-    "pick", "receive", "settings" -> 1
+    "pick", "receive", "settings", "history" -> 1
     "device", "advanced" -> 2
     "sending", "otherways" -> 3
     "far" -> 4
@@ -2294,6 +2405,7 @@ private fun screenTransitionSpec(
 @Composable
 private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) -> Unit) {
     val context = LocalContext.current
+    remember(context) { TransferHistory.init(context) }
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val logLines = remember { mutableStateListOf<String>() }
@@ -2323,6 +2435,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     var staging by remember { mutableStateOf(false) }
     var sendOutcome by remember { mutableStateOf<String?>(null) }
     var showExitConfirm by remember { mutableStateOf(false) }
+    var showClearHistory by remember { mutableStateOf(false) }
     var transferActive by remember { mutableStateOf(false) }
     var recvDoneText by remember { mutableStateOf<String?>(null) }
     var farBack by remember { mutableStateOf("device") }
@@ -2460,6 +2573,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
     val transferProgress by TransferService.progress.collectAsState()
     val wanReceiving by TransferService.wanServing.collectAsState()
     val wanSending by TransferService.wanSending.collectAsState()
+    val historyEntries by TransferHistory.entries.collectAsState()
 
     // Shared plain progress block for the simple screens: device-to-device
     // header, big % ring, one plain status line (sample-kit structure).
@@ -2732,7 +2846,14 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 }
                 val hash = withContext(Dispatchers.IO) { hashFile(file.absolutePath) }
                 log("$label hash=$hash")
-                startSendService(context, file.absolutePath, peer.trim(), expectedFp(context))
+                val peerLabel = (discovered + recentPeers)
+                    .firstOrNull { it.address == peer.trim() }
+                    ?.label?.substringBefore(" (")?.takeIf { it.isNotBlank() }
+                    ?: peer.trim()
+                startSendService(
+                    context, file.absolutePath, peer.trim(), expectedFp(context),
+                    peerLabel = peerLabel,
+                )
                 transferActive = true
                 log("send queued -> ${peer.trim()} (service)")
             } catch (t: Throwable) {
@@ -2853,6 +2974,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             queuedFiles.map { it.absolutePath },
             peer.trim(),
             expectedFp(context),
+            peerLabel = p.label.substringBefore(" (").ifBlank { peer.trim() },
         )
         log("send queued -> ${peer.trim()} (service, ${queuedFiles.size} file(s))")
     }
@@ -2916,6 +3038,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             }
             screen == "receive" -> leaveReceive()
             screen == "settings" -> screen = "home"
+            screen == "history" -> screen = "home"
             screen == "otherways" -> screen = "device"
             screen == "far" -> screen = farBack
             else -> screen = "home"
@@ -2935,6 +3058,49 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         )
     }
 
+    if (showClearHistory) {
+        AlertDialog(
+            onDismissRequest = { showClearHistory = false },
+            title = { Text("Clear history?") },
+            text = {
+                Text(
+                    "This removes the list of past transfers on this " +
+                        "device. Files already sent or received are not affected.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        TransferHistory.clear()
+                        showClearHistory = false
+                    },
+                ) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistory = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    /** Open a staging file in its app. Call on the Main thread. */
+    fun openStagingFile(file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(
+                context, "dev.easytransfer.fileprovider", file,
+            )
+            val mime = MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(file.extension.lowercase(Locale.US))
+                ?: "*/*"
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(intent)
+        } catch (t: Throwable) {
+            log("open failed: ${t.message}")
+        }
+    }
+
     /** Open the most recently received file (staging dir) in its app. */
     fun openLatestReceived() {
         scope.launch(Dispatchers.IO) {
@@ -2947,15 +3113,42 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     log("No file to open here — check your receive folder")
                     return@withContext
                 }
+                openStagingFile(latest)
+            }
+        }
+    }
+
+    /**
+     * Open a file recorded in History: the staging copy while it is
+     * still there, else the copy in the SAF receive folder. Anything
+     * else (moved/deleted since) just logs — History is a journal,
+     * not a file manager.
+     */
+    fun openHistoryReceived(entry: HistoryEntry) {
+        val raw = entry.files.firstOrNull() ?: return
+        val name = raw.substringAfterLast('/').substringAfterLast('\\')
+        if (name.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            val staged = File(context.filesDir, "incoming/$name")
+            if (staged.isFile) {
+                withContext(Dispatchers.Main) { openStagingFile(staged) }
+                return@launch
+            }
+            val treeStr = prefs.getString(TransferService.KEY_SAF_TREE, null)
+            val doc = treeStr?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                ?.let { runCatching { DocumentFile.fromTreeUri(context, it) }.getOrNull() }
+                ?.let { runCatching { it.findFile(name) }.getOrNull() }
+            withContext(Dispatchers.Main) {
+                if (doc == null) {
+                    log("That file is not here anymore — check your receive folder")
+                    return@withContext
+                }
                 try {
-                    val uri = FileProvider.getUriForFile(
-                        context, "dev.easytransfer.fileprovider", latest,
-                    )
                     val mime = MimeTypeMap.getSingleton()
-                        .getMimeTypeFromExtension(latest.extension.lowercase(Locale.US))
+                        .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase(Locale.US))
                         ?: "*/*"
                     val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, mime)
+                        setDataAndType(doc.uri, mime)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     context.startActivity(intent)
@@ -3319,6 +3512,13 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             letterSpacing = 1.sp,
                         )
                         Spacer(Modifier.weight(1f))
+                        CircleChip(
+                            onClick = { screen = "history" },
+                            description = "History",
+                        ) {
+                            EtIcon("history", size = 24)
+                        }
+                        Spacer(Modifier.size(4.dp))
                         CircleChip(
                             onClick = { screen = "settings" },
                             description = "Settings",
@@ -4282,6 +4482,50 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     // the Far-away one-time setup button, where it is
                     // actually needed.
                 }
+                "history" -> {
+                    BackChip(onClick = { screen = "home" })
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "History",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = DotoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 32.sp,
+                            lineHeight = 36.sp,
+                        ),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Sent and received files.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    if (historyEntries.isEmpty()) {
+                        Text(
+                            "No transfers yet. Send or receive a file and " +
+                                "it shows up here.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        historyEntries.forEachIndexed { idx, entry ->
+                            HistoryRow(
+                                entry = entry,
+                                modifier = Modifier.StaggerIn(minOf(idx, 8)),
+                            ) {
+                                if (entry.direction == "received" && entry.ok) {
+                                    openHistoryReceived(entry)
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(onClick = { showClearHistory = true }) {
+                            Text("Clear history")
+                        }
+                    }
+                }
                 "far" -> {
                     BackChip(onClick = { screen = farBack })
                     Spacer(Modifier.height(16.dp))
@@ -5105,6 +5349,27 @@ private fun pickEntriesFor(context: Context, kind: String, bucket: String): List
         "Bucket" -> queryBucketEntries(context, bucket)
         else -> emptyList()
     }
+
+/** "Today 14:32" / "Yesterday 09:05" / "3 Dec 14:32" for History rows. */
+private fun historyTimeLabel(ts: Long): String {
+    if (ts <= 0L) return ""
+    val now = Calendar.getInstance()
+    fun sameDay(cal: Calendar): Boolean =
+        cal.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+            cal.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
+    val then = Calendar.getInstance().apply { timeInMillis = ts }
+    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+    val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
+    val isYesterday = then.get(Calendar.YEAR) == yesterday.get(Calendar.YEAR) &&
+        then.get(Calendar.DAY_OF_YEAR) == yesterday.get(Calendar.DAY_OF_YEAR)
+    return when {
+        sameDay(then) -> "Today $time"
+        isYesterday -> "Yesterday $time"
+        then.get(Calendar.YEAR) == now.get(Calendar.YEAR) ->
+            SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(ts))
+        else -> SimpleDateFormat("d MMM yyyy HH:mm", Locale.getDefault()).format(Date(ts))
+    }
+}
 
 private fun formatPickSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"

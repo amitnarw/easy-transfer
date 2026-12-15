@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -121,6 +121,144 @@ struct PendingPrepare {
     sender: std::sync::mpsc::Sender<PrepareDecision>,
 }
 
+/// One finished (or failed) transfer in the on-device History
+/// journal (`transfer_history.json` in the app config dir), newest
+/// first. Written by `Reporter::finish` so tray/background
+/// completions are recorded even with the window hidden.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct HistoryEntry {
+    ts_ms: i64,
+    /// "sent" | "received".
+    direction: String,
+    ok: bool,
+    /// Other device's name (or address / fallback label).
+    peer: String,
+    /// File names transferred (just names, never full paths).
+    files: Vec<String>,
+    total_bytes: u64,
+    /// Receive dir for received entries, "" for sends.
+    dest: String,
+}
+
+const HISTORY_CAP: usize = 200;
+
+fn history_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn history_path(shared: &SharedState) -> Option<PathBuf> {
+    lock(&shared.config_dir)
+        .as_ref()
+        .map(|dir| dir.join("transfer_history.json"))
+}
+
+fn write_history(shared: &SharedState) {
+    let entries = lock(&shared.history).clone();
+    if let Some(path) = history_path(shared) {
+        if let Ok(text) = serde_json::to_string(&entries) {
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
+}
+
+fn record_history(shared: &SharedState, entry: HistoryEntry) {
+    {
+        let mut list = lock(&shared.history);
+        list.insert(0, entry);
+        list.truncate(HISTORY_CAP);
+    }
+    write_history(shared);
+}
+
+fn load_history(shared: &SharedState) {
+    if let Some(path) = history_path(shared) {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(mut entries) = serde_json::from_str::<Vec<HistoryEntry>>(&text) {
+                entries.truncate(HISTORY_CAP);
+                *lock(&shared.history) = entries;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    fn entry(ts_ms: i64, ok: bool) -> HistoryEntry {
+        HistoryEntry {
+            ts_ms,
+            direction: "sent".to_string(),
+            ok,
+            peer: "Pixel".to_string(),
+            files: vec!["a.bin".to_string()],
+            total_bytes: 42,
+            dest: String::new(),
+        }
+    }
+
+    #[test]
+    fn history_persists_newest_first_and_clears() {
+        let dir = std::env::temp_dir().join(format!(
+            "et-history-test-{}-{}",
+            std::process::id(),
+            history_now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shared = SharedState {
+            config_dir: Mutex::new(Some(dir.clone())),
+            ..SharedState::default()
+        };
+        record_history(&shared, entry(100, true));
+        record_history(&shared, entry(200, false));
+        record_history(&shared, entry(300, true));
+
+        let listed = lock(&shared.history).clone();
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[0].ts_ms, 300);
+        assert!(!listed[1].ok);
+        assert_eq!(listed[2].ts_ms, 100);
+
+        // A fresh state loads the same journal from disk.
+        let fresh = SharedState {
+            config_dir: Mutex::new(Some(dir.clone())),
+            ..SharedState::default()
+        };
+        load_history(&fresh);
+        let loaded = lock(&fresh.history).clone();
+        assert_eq!(loaded.len(), 3);
+        assert_eq!(loaded[0].peer, "Pixel");
+        assert_eq!(loaded[0].files, vec!["a.bin".to_string()]);
+
+        // Clear persists an empty journal.
+        lock(&fresh.history).clear();
+        write_history(&fresh);
+        let fresh2 = SharedState {
+            config_dir: Mutex::new(Some(dir)),
+            ..SharedState::default()
+        };
+        load_history(&fresh2);
+        assert!(lock(&fresh2.history).is_empty());
+    }
+
+    #[test]
+    fn history_caps_at_limit() {
+        let shared = SharedState::default();
+        for i in 0..(HISTORY_CAP as i64 + 5) {
+            record_history(&shared, entry(i, true));
+        }
+        let list = lock(&shared.history);
+        assert_eq!(list.len(), HISTORY_CAP);
+        assert_eq!(list[0].ts_ms, HISTORY_CAP as i64 + 4);
+    }
+}
+
 #[derive(Default)]
 struct SharedState {
     transfers: Mutex<HashMap<String, CancelToken>>,
@@ -128,6 +266,7 @@ struct SharedState {
     config_dir: Mutex<Option<PathBuf>>,
     identity: Mutex<Option<Identity>>,
     trust: Mutex<Option<TrustStore>>,
+    history: Mutex<Vec<HistoryEntry>>,
     counter: AtomicU64,
     // Files passed on the command line at startup (Explorer "Send with
     // EasyTransfer" verb, argv %1). Drained once by `take_pending_files`.
@@ -189,6 +328,14 @@ struct Reporter {
     kind: String,
     files_total: Arc<Mutex<u64>>,
     inner: Mutex<ProgressInner>,
+    /// History journal state: shared store + what to write at finish.
+    /// Sends set peer/files/total up front; receives start anonymous
+    /// and the prepare callback fills them via `set_history`.
+    shared: Arc<SharedState>,
+    hist_peer: Mutex<String>,
+    hist_files: Mutex<Vec<String>>,
+    hist_bytes: Mutex<u64>,
+    hist_dest: String,
 }
 
 struct ProgressInner {
@@ -204,6 +351,9 @@ impl Reporter {
         id: String,
         kind: String,
         files_total: Arc<Mutex<u64>>,
+        shared: Arc<SharedState>,
+        peer: String,
+        dest: String,
     ) -> Self {
         Reporter {
             app,
@@ -216,7 +366,20 @@ impl Reporter {
                 current_file: String::new(),
                 completed_files: HashSet::new(),
             }),
+            shared,
+            hist_peer: Mutex::new(peer),
+            hist_files: Mutex::new(Vec::new()),
+            hist_bytes: Mutex::new(0),
+            hist_dest: dest,
         }
+    }
+
+    /// Fill the History fields (prepare callback for receives; send
+    /// commands pass the picked files before spawning).
+    fn set_history(&self, peer: &str, files: Vec<String>, total_bytes: u64) {
+        *lock(&self.hist_peer) = peer.to_string();
+        *lock(&self.hist_files) = files;
+        *lock(&self.hist_bytes) = total_bytes;
     }
 
     fn default_phase(&self) -> &'static str {
@@ -293,8 +456,15 @@ impl Reporter {
 
     fn finish(&self, ok: bool, message: String) {
         let files_total = *lock(&self.files_total);
+        #[allow(unused_assignments)]
+        let mut snapshot_file = String::new();
         let event = {
             let inner = lock(&self.inner);
+            snapshot_file = inner
+                .snapshot
+                .as_ref()
+                .map(|s| s.current_file.clone())
+                .unwrap_or_default();
             let files_done = if ok {
                 files_total
             } else {
@@ -339,6 +509,45 @@ impl Reporter {
                 },
             }
         };
+        // Journal into History. Probe-only cycles (no files known, no
+        // snapshot activity) are skipped so idle waiting never spams
+        // the list; real sends/receives always have a prepare or a
+        // picked-file list behind them.
+        {
+            let hist_files = lock(&self.hist_files).clone();
+            let hist_peer = lock(&self.hist_peer).clone();
+            let hist_bytes = *lock(&self.hist_bytes);
+            let files_final = if !hist_files.is_empty() {
+                hist_files
+            } else if !snapshot_file.is_empty() {
+                vec![snapshot_file]
+            } else {
+                Vec::new()
+            };
+            if !files_final.is_empty() || event.files_total > 0 {
+                record_history(
+                    &self.shared,
+                    HistoryEntry {
+                        ts_ms: history_now_ms(),
+                        direction: if self.kind == "send" {
+                            "sent".to_string()
+                        } else {
+                            "received".to_string()
+                        },
+                        ok,
+                        peer: if hist_peer.trim().is_empty() {
+                            "Other device".to_string()
+                        } else {
+                            hist_peer
+                        },
+                        files: files_final,
+                        total_bytes: hist_bytes.max(event.bytes_total),
+                        dest: self.hist_dest.clone(),
+                    },
+                );
+                let _ = self.app.emit("history-changed", ());
+            }
+        }
         self.emit_event(event);
     }
 
@@ -367,9 +576,19 @@ fn make_prepare_callback(
     app: tauri::AppHandle,
     shared: Arc<SharedState>,
     files_total: Arc<Mutex<u64>>,
+    reporter: Option<Arc<Reporter>>,
 ) -> Option<PrepareCallback> {
     Some(Arc::new(move |req: EnginePrepareRequest| {
         *lock(&files_total) = req.files.len() as u64;
+        // Name the other device + files for the History journal
+        // (recorded by Reporter::finish when this cycle settles).
+        if let Some(rep) = &reporter {
+            rep.set_history(
+                &req.sender_alias,
+                req.files.iter().map(|f| f.name.clone()).collect(),
+                req.files.iter().map(|f| f.size).sum(),
+            );
+        }
         if is_trusted(&shared, &req.sender_fingerprint) {
             emit_log(
                 &app,
@@ -448,6 +667,19 @@ fn make_prepare_callback(
 // ---------- Tauri commands ----------
 
 #[tauri::command]
+fn history_list(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>, String> {
+    Ok(lock(&state.shared().history).clone())
+}
+
+#[tauri::command]
+fn history_clear(state: State<'_, AppState>) -> Result<(), String> {
+    let shared = state.shared();
+    lock(&shared.history).clear();
+    write_history(&shared);
+    Ok(())
+}
+
+#[tauri::command]
 fn engine_version() -> String {
     format!("transfer-core (port {DEFAULT_PORT})")
 }
@@ -502,6 +734,26 @@ async fn file_sizes(paths: Vec<String>) -> Result<Vec<Option<u64>>, String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// (names, total bytes) for a send's History entry. Sizes come from
+/// `path_size` (recursive for directories); unknown sizes count 0.
+fn send_history_files(files: &[String]) -> (Vec<String>, u64) {
+    let names = files
+        .iter()
+        .map(|f| {
+            Path::new(f)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(f.as_str())
+                .to_string()
+        })
+        .collect::<Vec<String>>();
+    let total = files
+        .iter()
+        .filter_map(|f| path_size(Path::new(f)))
+        .sum();
+    (names, total)
 }
 
 /// Existing files named on the startup command line (the Explorer
@@ -969,6 +1221,7 @@ async fn start_send(
     files: Vec<String>,
     alias: String,
     expected_fingerprint: Option<String>,
+    peer_label: Option<String>,
 ) -> Result<String, String> {
     if files.is_empty() {
         return Err("no files to send".into());
@@ -987,12 +1240,22 @@ async fn start_send(
 
     let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
     let files_total = Arc::new(Mutex::new(files.len() as u64));
+    let hist_peer = peer_label
+        .as_deref()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| peer.clone());
     let reporter = Arc::new(Reporter::new(
         app.clone(),
         id.clone(),
         "send".to_string(),
         files_total,
+        shared.clone(),
+        hist_peer.clone(),
+        String::new(),
     ));
+    let (hist_names, hist_bytes) = send_history_files(&files);
+    reporter.set_history(&hist_peer, hist_names, hist_bytes);
     let progress = make_progress_callback(reporter.clone());
 
     reporter.emit_started(&format!("sending {} file(s) to {peer}", paths.len()));
@@ -1132,12 +1395,16 @@ async fn start_serve(
                 task_id.clone(),
                 "receive".to_string(),
                 files_total.clone(),
+                task_shared.clone(),
+                String::new(),
+                dir_path.display().to_string(),
             ));
             let progress = make_progress_callback(reporter.clone());
             let prepare = make_prepare_callback(
                 task_app.clone(),
                 task_shared.clone(),
                 files_total.clone(),
+                Some(reporter.clone()),
             );
             let result = transfer_core::transfer::serve_once_with(
                 dir_path.clone(),
@@ -1585,12 +1852,16 @@ async fn start_wan_receive(
                 task_id.clone(),
                 "receive".to_string(),
                 files_total.clone(),
+                task_shared.clone(),
+                String::new(),
+                dir_path.display().to_string(),
             ));
             let progress = make_progress_callback(reporter.clone());
             let prepare = make_prepare_callback(
                 task_app.clone(),
                 task_shared.clone(),
                 files_total.clone(),
+                Some(reporter.clone()),
             );
             let result = transfer_core::transfer::serve_wan_once(
                 dir_path.clone(),
@@ -1698,7 +1969,12 @@ async fn start_wan_send(
         id.clone(),
         "send".to_string(),
         files_total,
+        shared.clone(),
+        "Far away device".to_string(),
+        String::new(),
     ));
+    let (hist_names, hist_bytes) = send_history_files(&files);
+    reporter.set_history("Far away device", hist_names, hist_bytes);
     let progress = make_progress_callback(reporter.clone());
 
     reporter.emit_started(&format!(
@@ -1826,12 +2102,16 @@ async fn start_direct_receive(
                 task_id.clone(),
                 "receive".to_string(),
                 files_total.clone(),
+                task_shared.clone(),
+                String::new(),
+                dir_path.display().to_string(),
             ));
             let progress = make_progress_callback(reporter.clone());
             let prepare = make_prepare_callback(
                 task_app.clone(),
                 task_shared.clone(),
                 files_total.clone(),
+                Some(reporter.clone()),
             );
             let result = transfer_core::transfer::serve_direct_once(
                 dir_path.clone(),
@@ -1939,7 +2219,12 @@ async fn start_direct_send(
         id.clone(),
         "send".to_string(),
         files_total,
+        shared.clone(),
+        "Far away device".to_string(),
+        String::new(),
     ));
+    let (hist_names, hist_bytes) = send_history_files(&files);
+    reporter.set_history("Far away device", hist_names, hist_bytes);
     let progress = make_progress_callback(reporter.clone());
 
     reporter.emit_started(&format!(
@@ -2253,6 +2538,7 @@ fn main() {
                 }
                 let _ = std::fs::create_dir_all(&config_dir);
                 *lock(&state.0.config_dir) = Some(config_dir.clone());
+                load_history(&state.0);
                 match Identity::load_or_create(&config_dir) {
                     Ok(loaded_identity) => {
                         let fingerprint = loaded_identity.fingerprint().to_string();
@@ -2331,6 +2617,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            history_list,
+            history_clear,
             engine_version,
             device_fingerprint,
             machine_name,

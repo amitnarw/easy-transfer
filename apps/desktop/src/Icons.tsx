@@ -16,6 +16,7 @@ export type IconKind =
   | "radar"
   | "globe"
   | "home"
+  | "history"
   | "chevron-left"
   | "x";
 
@@ -90,6 +91,13 @@ const PATHS: Record<IconKind, React.ReactNode> = {
       <path d="M4 11.2L12 4l8 7.2" />
       <path d="M6.2 9.8V20h11.6V9.8" />
       <path d="M10 20v-5h4v5" />
+    </>
+  ),
+  history: (
+    <>
+      <path d="M6.3 6.3A8 8 0 1 1 4 12" />
+      <path d="M3.2 5.2L6.3 6.3L5.2 9.4" />
+      <path d="M12 8.8V12l2.6 1.8" />
     </>
   ),
   "chevron-left": <path d="M14.5 5L8 12l6.5 7" />,

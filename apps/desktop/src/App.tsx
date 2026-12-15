@@ -73,6 +73,17 @@ interface PeerFound {
   via: string;
 }
 
+// Mirror of the Rust `HistoryEntry` (transfer journal, newest first).
+interface HistoryEntry {
+  ts_ms: number;
+  direction: string; // "sent" | "received"
+  ok: boolean;
+  peer: string;
+  files: string[];
+  total_bytes: number;
+  dest: string;
+}
+
 // Mirror of the Rust `HotspotStatus` (Windows Mobile Hotspot control).
 interface HotspotStatus {
   state: string; // "on" | "off" | "transition" | "unknown"
@@ -122,6 +133,19 @@ function totalKnownSize(
     total += s;
   }
   return total;
+}
+
+/** "Today 14:32" / "Yesterday 09:05" / "3 Dec 14:32" for History rows. */
+function historyTimeLabel(tsMs: number): string {
+  if (!tsMs || tsMs <= 0) return "";
+  const d = new Date(tsMs);
+  const startOf = (x: Date) =>
+    new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOf(new Date()) - startOf(d)) / 86400000);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (diffDays === 0) return `Today ${time}`;
+  if (diffDays === 1) return `Yesterday ${time}`;
+  return `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
 }
 
 function formatBytes(n: number): string {
@@ -379,8 +403,10 @@ export default function App() {
   // The full console below stays available under "Advanced tools".
   // One-screen Simple: "home" shows Send and Receive together; "far" is
   // the only separate simple task screen (opened from one small line).
-  const [simpleView, setSimpleView] = useState<"home" | "far">("home");
+  const [simpleView, setSimpleView] = useState<"home" | "far" | "history">("home");
   const [advanced, setAdvanced] = useState<boolean>(false);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [showClearHistory, setShowClearHistory] = useState<boolean>(false);
 
   // Look: System / Light / Dark, remembered. Same layout in both modes.
   const [themeMode, setThemeMode] = useState<"system" | "light" | "dark">(() => {
@@ -470,6 +496,22 @@ export default function App() {
   };
   const appendLogRef = useRef(appendLog);
   appendLogRef.current = appendLog;
+
+  // Transfer journal (backend-owned; survives restarts). Refreshed on
+  // mount, on `history-changed`, and when the History screen opens.
+  const refreshHistory = async () => {
+    try {
+      const list = await invoke<HistoryEntry[]>("history_list");
+      setHistory(Array.isArray(list) ? list : []);
+    } catch {
+      // History unavailable (older backend): show the empty state.
+    }
+  };
+  const refreshHistoryRef = useRef(refreshHistory);
+  refreshHistoryRef.current = refreshHistory;
+  useEffect(() => {
+    void refreshHistoryRef.current();
+  }, []);
 
   // Engine version + event listeners (cleaned up on unmount).
   useEffect(() => {
@@ -606,6 +648,17 @@ export default function App() {
         else unlisteners.push(un1);
       } catch (e) {
         if (!disposed) appendLogRef.current(`listen transfer-progress failed: ${errText(e)}`);
+      }
+
+      try {
+        const unHist = await listen("history-changed", () => {
+          if (disposed) return;
+          void refreshHistoryRef.current();
+        });
+        if (disposed) unHist();
+        else unlisteners.push(unHist);
+      } catch (e) {
+        if (!disposed) appendLogRef.current(`listen history-changed failed: ${errText(e)}`);
       }
 
       try {
@@ -830,11 +883,15 @@ export default function App() {
       return;
     }
     try {
+      const targetName =
+        (peers.find((p) => `${p.ip}:${p.port}` === target)?.alias || "").trim() ||
+        target;
       const id = await invoke<string>("start_send", {
         peer: target,
         files: [...sendFiles],
         alias,
         expectedFingerprint: expectedFp,
+        peerLabel: targetName,
       });
       setSendId(id);
       sendIdRef.current = id;
@@ -957,6 +1014,30 @@ export default function App() {
       await invoke<void>("open_folder", { path: receiveDir.trim() });
     } catch (e) {
       fail("open folder failed", e);
+    }
+  };
+
+  // History row tap (received + completed): open the folder the
+  // files landed in. Sent/failed rows are display-only.
+  const openHistoryDest = async (entry: HistoryEntry) => {
+    if (!entry.dest) return;
+    clearStatus();
+    try {
+      await invoke<void>("open_folder", { path: entry.dest });
+    } catch (e) {
+      fail("open folder failed", e);
+    }
+  };
+
+  const clearHistory = async () => {
+    clearStatus();
+    try {
+      await invoke<void>("history_clear");
+      setHistory([]);
+      setShowClearHistory(false);
+      appendLog("History cleared");
+    } catch (e) {
+      fail("history_clear failed", e);
     }
   };
 
@@ -1636,6 +1717,17 @@ export default function App() {
           <button
             type="button"
             className="mode-toggle"
+            onClick={() => {
+              setAdvanced(false);
+              setSimpleView("history");
+              void refreshHistory();
+            }}
+          >
+            History
+          </button>
+          <button
+            type="button"
+            className="mode-toggle"
             onClick={() => setAdvanced((v) => !v)}
           >
             {advanced ? "Back to simple" : "Advanced tools"}
@@ -1892,6 +1984,93 @@ export default function App() {
             Sending from this laptop to a far-away device starts on the phone:
             the phone scans this laptop’s code when this laptop is receiving.
           </p>
+        </section>
+      )}
+
+      {!advanced && simpleView === "history" && (
+        <section className="card plain-card anim-in" aria-label="History">
+          <button type="button" className="back-button" onClick={() => setSimpleView("home")}>
+            <EtIcon kind="chevron-left" size={20} /> Home
+          </button>
+          <h2>History</h2>
+          <p className="plain-text">Sent and received files.</p>
+          {history.length === 0 ? (
+            <p className="plain-text">
+              No transfers yet. Send or receive a file and it shows up here.
+            </p>
+          ) : (
+            <>
+              <ul className="history-list">
+                {history.map((e, i) => {
+                  const single = e.files.length === 1;
+                  const title = single
+                    ? e.files[0]
+                    : e.files.length === 0
+                      ? "Transfer"
+                      : `${e.files.length} files`;
+                  const tile = single ? fileTile(e.files[0]) : { label: "FILE", cls: "" };
+                  const clickable = e.direction === "received" && e.ok && !!e.dest;
+                  const sub = `${
+                    e.direction === "sent" ? `Sent to ${e.peer}` : `From ${e.peer}`
+                  } · ${formatBytes(e.total_bytes)} · ${historyTimeLabel(e.ts_ms)}${
+                    e.ok ? "" : " · Didn’t finish"
+                  }`;
+                  return (
+                    <li key={`${e.ts_ms}-${i}`}>
+                      <button
+                        type="button"
+                        className="history-row"
+                        disabled={!clickable}
+                        title={clickable ? "Open the folder" : undefined}
+                        onClick={() => void openHistoryDest(e)}
+                      >
+                        <span className={`file-tile ${tile.cls}`} aria-hidden="true">
+                          {tile.label}
+                        </span>
+                        <span className="history-text">
+                          <strong>{title}</strong>
+                          <small className={e.ok ? "" : "history-failed"}>{sub}</small>
+                          {!single && e.files.length > 1 && (
+                            <small>{e.files.join(" · ")}</small>
+                          )}
+                        </span>
+                        <EtIcon
+                          kind={e.direction === "sent" ? "send" : "receive"}
+                          size={20}
+                          className="history-dir"
+                        />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {showClearHistory ? (
+                <div className="history-clear-confirm">
+                  <p className="plain-text">
+                    Clear history? Files already sent or received are not affected.
+                  </p>
+                  <button type="button" className="big-button danger" onClick={() => void clearHistory()}>
+                    Clear history
+                  </button>
+                  <button
+                    type="button"
+                    className="big-button secondary"
+                    onClick={() => setShowClearHistory(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="big-button secondary"
+                  onClick={() => setShowClearHistory(true)}
+                >
+                  Clear history
+                </button>
+              )}
+            </>
+          )}
         </section>
       )}
 
