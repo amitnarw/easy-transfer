@@ -1135,15 +1135,15 @@ Settings spacing. Android only.
   and bottom gutters remain 24dp.
 - **Settings rhythm:** group labels use bottom-only 12dp spacing
   (`top` moved to layout), row vertical padding 14→20dp, and the
-  body distributes the two sparse groups (Appearance, Files)
-  across the available height with weighted spacers (slight top
-  bias, bottom 24dp gutter). Viewports below 520dp tall fall back
-  to a scrolling column with a fixed 32dp gap.
+  body is one cohesive scrolling column with a calm fixed rhythm:
+  28dp after the subtitle, 36dp between Appearance and Files,
+  12dp label-to-control. No viewport distribution — sparse groups
+  stay grouped at the top rather than floating as islands.
 
 Verified on-device 2026-12-16 on A024, Light + Dark: soft diffuse
 shadow under the Receive card/Home tiles (no dark rim), border-only
 BackChip, reduced status-bar-to-content gap on Home and Settings,
-Settings sections spread down the page in both themes. Reset to
+Settings sections grouped at the top with a calm fixed rhythm. Reset to
 System theme, Home idle, no service running. Desktop untouched.
 
 ## Still to do

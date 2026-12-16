@@ -5110,56 +5110,26 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    val settingsAppearance: @Composable () -> Unit = {
-                        Column {
-                            SettingsGroupLabel("Appearance")
-                            appearancePicker()
-                        }
-                    }
-                    val settingsFiles: @Composable () -> Unit = {
-                        Column {
-                            SettingsGroupLabel("Files")
-                            SettingsRow(
-                                icon = "folder",
-                                label = "Files go to",
-                                sub = receiveFolder,
-                                onClick = { treePicker.launch(null) },
-                            )
-                        }
-                    }
-                    BoxWithConstraints(
+                    // Sparse page of two groups: keep them in one
+                    // cohesive block at the top with a calm, fixed
+                    // rhythm (never spread into disconnected islands).
+                    Column(
                         Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .verticalScroll(screenScroll)
+                            .padding(top = 28.dp, bottom = SpaceScreen),
                     ) {
-                        // Only two sparse groups: distribute them across
-                        // the viewport with generous gaps so the page
-                        // doesn't bunch at the top; scroll on short
-                        // viewports.
-                        if (maxHeight >= 520.dp) {
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .padding(top = 20.dp, bottom = SpaceScreen),
-                            ) {
-                                Spacer(Modifier.weight(0.16f))
-                                settingsAppearance()
-                                Spacer(Modifier.weight(0.46f))
-                                settingsFiles()
-                                Spacer(Modifier.weight(0.38f))
-                            }
-                        } else {
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(screenScroll)
-                                    .padding(top = SpaceSubToContent, bottom = SpaceScreen),
-                            ) {
-                                settingsAppearance()
-                                Spacer(Modifier.height(32.dp))
-                                settingsFiles()
-                            }
-                        }
+                        SettingsGroupLabel("Appearance")
+                        appearancePicker()
+                        Spacer(Modifier.height(36.dp))
+                        SettingsGroupLabel("Files")
+                        SettingsRow(
+                            icon = "folder",
+                            label = "Files go to",
+                            sub = receiveFolder,
+                            onClick = { treePicker.launch(null) },
+                        )
                     }
                     // Advanced tools are hidden from Settings: rarely
                     // used, so the full console is reachable only from
