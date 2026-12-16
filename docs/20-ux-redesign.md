@@ -1008,6 +1008,57 @@ consume. Verified on-device in Dark and Light (frosted
 Home behind a crisp readable card, Cancel and outside-tap
 dismiss both work); theme reset to System afterwards.
 
+**Owner feedback round 6 (Increment I, 2026-12-16):** Done
+animation still not premium, back button needs its border,
+spacing/gap inconsistencies everywhere, and the exit modal
+must lose its border. Android only.
+
+- **Done animation rebuilt** (`DoneHero`/`DotMatrixCheck`/
+  `DoneWord`): one ~1.75s choreography — 48-dot ring seals
+  clockwise with a red leading dot (halo + two-dot fading
+  trail) and per-dot overshoot pops; the check is now 21 dots
+  sampled evenly by arc length along a rounded tick, springing
+  in with `easeOutBack`, the tip settling red; a haptic tick
+  fires as the check closes; then a soft red/neutral halo
+  swell, two ripples and 14 particles radiate from the ring
+  edge. "Done" letters spring-pop staggered from 650ms; the
+  info chip/badge and action buttons fade-rise after it.
+  Reduced motion renders the finished static frame.
+- **Back chip bordered:** `BackChip` is now a frosted glass
+  disc (44dp `glassTint` + 1dp `glassBorder` + gradient sheen
+  + soft shadow, press spring) inside the 48dp touch target —
+  all nine back buttons update from the one component. Home
+  History/Settings chips stay bare.
+- **Spacing pass (all screens):** shared tokens (24dp gutter/
+  section, 20dp to content, 12dp after header/between items,
+  8dp title-to-subtitle, 56dp buttons, 16/14dp card padding,
+  one 48dp leading-tile + 12dp icon gap). The root column now
+  applies status+navigation insets; fixed-viewport screens
+  (Home, Pick hub, Sending done/failed, Receive all states)
+  fill by weight — every `screenHeightDp - 170/282` magic
+  height is gone; tall/list screens scroll. Receiving/
+  Waiting rings size adaptively to the flexible middle;
+  Receive Done drops its duplicate back chip (explicit
+  Open/Home actions); trailing spacers after last rows/cards
+  removed; Device/Settings/History/badge/chips share one
+  row rhythm; Advanced console header/section gaps aligned.
+- **Borderless dialogs:** the exit modal's hairline border is
+  removed (keeps the blurred backdrop + glass card), and
+  Clear-history + the receive prompt moved from stock
+  `AlertDialog` onto the same borderless `GlassDialog` shell
+  (own scheme-aware scrim, 24dp padding, 56dp actions).
+
+Verified on-device 2026-12-16 on A024: Dark + Light Home,
+Pick hub (weighted bento), Waiting (bordered back disc,
+centred adaptive ring, pinned badge), Settings, History,
+exit modal borderless in both modes over the blurred Home,
+Clear-history glass dialog, and a live 120MB CLI→phone
+receive capturing the Done animation mid-assembly (letters
+staggering in, chip/badge/buttons rising after) and settled
+(red tip dot, still frame). Theme reset to System, test file
+deleted from phone + PC, service stopped, phone on Home
+idle. Desktop untouched (port still gated on owner verdict).
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
