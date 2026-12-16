@@ -18,7 +18,13 @@ export type IconKind =
   | "home"
   | "history"
   | "chevron-left"
-  | "x";
+  | "chevron-right"
+  | "x"
+  | "file"
+  | "image"
+  | "video"
+  | "gear"
+  | "download";
 
 const PATHS: Record<IconKind, React.ReactNode> = {
   phone: (
@@ -101,7 +107,48 @@ const PATHS: Record<IconKind, React.ReactNode> = {
     </>
   ),
   "chevron-left": <path d="M14.5 5L8 12l6.5 7" />,
+  "chevron-right": <path d="M9.5 5L16 12l-6.5 7" />,
   x: <path d="M6 6l12 12M18 6L6 18" />,
+  file: (
+    <>
+      <path d="M6.5 2.5h7L19 8v11a1.8 1.8 0 0 1-1.8 1.8H6.5A1.8 1.8 0 0 1 4.7 19V4.3a1.8 1.8 0 0 1 1.8-1.8z" />
+      <path d="M13.5 2.5V8H19" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="1.8" />
+      <path d="M4 18.5l5-5 3 3 4-4 4 4" />
+    </>
+  ),
+  video: (
+    <>
+      <rect x="3" y="6" width="13" height="12" rx="1.8" />
+      <path d="M16 10.8l5-3v8.4l-5-3" />
+    </>
+  ),
+  gear: (
+    <>
+      <g>
+        <rect x="10.3" y="2.9" width="5.2" height="6.4" rx="0.9" />
+        <rect x="10.3" y="2.9" width="5.2" height="6.4" rx="0.9" transform="rotate(45 12 12)" />
+        <rect x="10.3" y="2.9" width="5.2" height="6.4" rx="0.9" transform="rotate(90 12 12)" />
+        <rect x="10.3" y="2.9" width="5.2" height="6.4" rx="0.9" transform="rotate(135 12 12)" />
+        <rect x="10.3" y="2.9" width="5.2" height="6.4" rx="0.9" transform="rotate(180 12 12)" />
+        <rect x="10.3" y="2.9" width="5.2" height="6.4" rx="0.9" transform="rotate(225 12 12)" />
+        <rect x="10.3" y="2.9" width="5.2" height="6.4" rx="0.9" transform="rotate(270 12 12)" />
+        <rect x="10.3" y="2.9" width="5.2" height="6.4" rx="0.9" transform="rotate(315 12 12)" />
+      </g>
+      <circle cx="12" cy="12" r="4.6" />
+      <circle cx="12" cy="12" r="1.3" />
+    </>
+  ),
+  download: (
+    <>
+      <path d="M12 3v11M7.5 9.8L12 14.3l4.5-4.5" />
+      <path d="M4 17v2.2A1.8 1.8 0 0 0 5.8 21h12.4A1.8 1.8 0 0 0 20 19.2V17" />
+    </>
+  ),
 };
 
 export function EtIcon({
@@ -138,6 +185,17 @@ export function deviceIconKind(deviceType: string): IconKind {
   if (t.includes("mobile") || t.includes("phone") || t.includes("android")) return "phone";
   if (t.includes("tv")) return "tv";
   return "laptop";
+}
+
+/** Type-aware bare glyph for a file name (photo/video/file), same
+ *  extension rules as the Android `fileIconForName`. */
+export function fileIconKind(name: string): IconKind {
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  if (["jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "svg", "avif"].includes(ext)) {
+    return "image";
+  }
+  if (["mp4", "mov", "mkv", "webm", "avi", "3gp", "m4v"].includes(ext)) return "video";
+  return "file";
 }
 
 /** Phone ··· Wi-Fi ··· laptop line art for progress / hero screens. */

@@ -3,7 +3,26 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, ask } from "@tauri-apps/plugin-dialog";
 import QRCode from "qrcode";
-import { EtIcon, deviceIconKind, type IconKind } from "./Icons";
+import { EtIcon, deviceIconKind, fileIconKind } from "./Icons";
+import {
+  BackChip,
+  Backdrop,
+  CircleChip,
+  DestinationBadge,
+  DeviceArt,
+  DeviceCardRow,
+  DoneHero,
+  DoneWord,
+  EtLogo,
+  FrostedPanel,
+  GlassDialog,
+  GlyphRing,
+  HomeTile,
+  SearchPulse,
+  SegmentedPick,
+  SettingsGroupLabel,
+  SettingsRow,
+} from "./AndroidUi";
 import "./App.css";
 
 // EasyTransfer UI. Only paths and intents cross the JS/Rust boundary —
@@ -224,16 +243,6 @@ function humanFailText(what: string, e: unknown): string {
   return "Something went wrong. Try again. If it keeps happening, the details are in Advanced tools.";
 }
 
-function deviceTypeLabel(deviceType: string): string {
-  const t = deviceType.toLowerCase();
-  if (t.includes("mobile") || t.includes("phone") || t.includes("android")) return "Phone";
-  if (t.includes("tv")) return "TV";
-  if (t.includes("desktop") || t.includes("laptop") || t.includes("windows") || t.includes("pc")) {
-    return "Laptop";
-  }
-  return deviceType || "Device";
-}
-
 function loadInitialReceiveDir(): string {
   try {
     return localStorage.getItem(RECEIVE_DIR_KEY) || "";
@@ -259,36 +268,6 @@ function loadRecentPeers(): PeerFound[] {
   } catch {
     return [];
   }
-}
-
-// Colored type square for file rows (PDF/ZIP/IMG/...), from the samples.
-function fileTile(name: string): { label: string; cls: string } {
-  const ext = name.split(".").pop()?.toLowerCase() || "";
-  if (ext === "pdf") return { label: "PDF", cls: "tile-pdf" };
-  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return { label: "ZIP", cls: "tile-zip" };
-  if (["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "svg"].includes(ext)) {
-    return { label: "IMG", cls: "tile-img" };
-  }
-  if (["doc", "docx", "txt", "md", "rtf", "odt"].includes(ext)) return { label: "DOC", cls: "tile-doc" };
-  if (["xls", "xlsx", "csv", "ods"].includes(ext)) return { label: "XLS", cls: "tile-sheet" };
-  if (["mp4", "mov", "mkv", "avi", "webm"].includes(ext)) return { label: "VID", cls: "tile-video" };
-  if (["mp3", "wav", "flac", "m4a", "ogg"].includes(ext)) return { label: "MP3", cls: "tile-music" };
-  return { label: "FILE", cls: "tile-file" };
-}
-
-// One plain sentence about a transfer in progress / finished.
-function humanProgressText(p: TransferProgress | undefined, verb: string): string {
-  if (!p) return "";
-  if (p.done) {
-    return p.ok
-      ? "Done. The files arrived."
-      : "Didn't finish. You can tap Send again — it continues where it stopped.";
-  }
-  const pct = Math.round(progressPercent(p));
-  if (p.bytes_total > 0) {
-    return `${verb}… ${pct}% — ${formatBytes(p.bytes_done)} of ${formatBytes(p.bytes_total)}. You can close this and come back.`;
-  }
-  return `${verb}… ${pct}%. You can close this and come back.`;
 }
 
 function peerKey(p: PeerFound): string {
@@ -403,8 +382,22 @@ export default function App() {
   // The full console below stays available under "Advanced tools".
   // One-screen Simple: "home" shows Send and Receive together; "far" is
   // the only separate simple task screen (opened from one small line).
-  const [simpleView, setSimpleView] = useState<"home" | "far" | "history">("home");
-  const [advanced, setAdvanced] = useState<boolean>(false);
+  // Android-style flow: Home tiles -> Choose device / Receive, plus
+  // History, Settings, Other ways, Far away and the Advanced console.
+  type Screen =
+    | "home"
+    | "device"
+    | "sending"
+    | "receive"
+    | "otherways"
+    | "far"
+    | "history"
+    | "settings"
+    | "advanced";
+  const [screen, setScreen] = useState<Screen>("home");
+  const [farBack, setFarBack] = useState<Screen>("otherways");
+  const [recvDone, setRecvDone] = useState<boolean>(false);
+  const [sendPeerLabel, setSendPeerLabel] = useState<string>("");
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [showClearHistory, setShowClearHistory] = useState<boolean>(false);
 
@@ -870,22 +863,24 @@ export default function App() {
 
   // Overrides let a device tap send right after picking, before React
   // state for peer/files has caught up.
-  const startSend = async (targetOverride?: string, filesOverride?: string[]) => {
+  const startSend = async (targetOverride?: string, filesOverride?: string[]): Promise<boolean> => {
     clearStatus();
     const target = (targetOverride ?? peer).trim();
     const sendFiles = filesOverride ?? files;
     if (!target) {
       setStatus("Tap a device first.");
-      return;
+      return false;
     }
     if (sendFiles.length === 0) {
       setStatus("Add at least one file first.");
-      return;
+      return false;
     }
     try {
       const targetName =
         (peers.find((p) => `${p.ip}:${p.port}` === target)?.alias || "").trim() ||
+        (recentPeers.find((p) => `${p.ip}:${p.port}` === target)?.alias || "").trim() ||
         target;
+      setSendPeerLabel(targetName);
       const id = await invoke<string>("start_send", {
         peer: target,
         files: [...sendFiles],
@@ -896,8 +891,10 @@ export default function App() {
       setSendId(id);
       sendIdRef.current = id;
       appendLog(`Send started (${id}) to ${target}: ${sendFiles.length} file(s)`);
+      return true;
     } catch (e) {
       fail("start_send failed", e);
+      return false;
     }
   };
 
@@ -1508,6 +1505,17 @@ export default function App() {
   const receiveProgress =
     serveId !== null && lastProgress && lastProgress.id !== sendId ? lastProgress : undefined;
   const receivePercent = progressPercent(receiveProgress);
+  // Real receive only (ignore idle probe cycles with zero files).
+  const liveReceive =
+    receiveProgress && receiveProgress.files_total > 0 ? receiveProgress : undefined;
+  useEffect(() => {
+    if (!receiveProgress || receiveProgress.files_total <= 0) return;
+    if (receiveProgress.done) {
+      if (receiveProgress.ok) setRecvDone(true);
+    } else {
+      setRecvDone(false);
+    }
+  }, [receiveProgress]);
 
   const wanReceiveProgress = wanServeId ? progressById[wanServeId] : undefined;
   const wanReceivePercent = progressPercent(wanReceiveProgress);
@@ -1520,13 +1528,7 @@ export default function App() {
   const directSending = directSendId !== null && !(directSendProgress?.done ?? false);
   const directSendPercent = progressPercent(directSendProgress);
 
-  // --- Simple-screen helpers (plain words, device cards, one next step) ---
-  const selectedPeerFound = peers.find((p) => `${p.ip}:${p.port}` === peer.trim());
-  const selectedPeerName = selectedPeerFound?.alias?.trim()
-    ? selectedPeerFound.alias
-    : peer.trim()
-      ? "the other device"
-      : "";
+  // --- Simple-screen helpers (Android-style flow) ---
   const filesTotalKnown = totalKnownSize(files, fileSizes);
 
   // Press-only on open: look for devices right away and be ready to
@@ -1555,19 +1557,67 @@ export default function App() {
     if (dir && serveIdRef.current === null) await startServeInternal(dir);
   };
 
-  // One-screen send: tap a device -> pick files -> sending starts.
-  // Files already picked (Explorer right-click, drag-in, "Add files")
-  // send immediately on the tap.
-  const tapDevice = async (found: PeerFound) => {
-    selectPeer(found);
-    if (sending) return;
-    const target = `${found.ip}:${found.port}`;
-    if (files.length > 0) {
-      await startSend(target, files);
-      return;
+  const ensureDiscover = () => {
+    if (discoveryIdRef.current === null) void startDiscovery();
+    if (!sweeping) void sweepNow();
+  };
+
+  // Home SEND: pick files first when nothing is queued, then choose a
+  // device (same order as Android Pick -> Choose device).
+  const openSendFlow = async () => {
+    clearStatus();
+    let queued = files;
+    if (queued.length === 0) {
+      const picked = await pickSendFiles();
+      if (picked.length === 0) return;
+      queued = picked;
     }
+    setSendPeerLabel("");
+    ensureDiscover();
+    setScreen("device");
+  };
+
+  const chooseDevice = async (found: PeerFound) => {
+    clearStatus();
+    selectPeer(found);
+    setSendPeerLabel((found.alias || "").trim() || "Other device");
+    let toSend = files;
+    if (toSend.length === 0) {
+      const picked = await pickSendFiles();
+      if (picked.length === 0) return;
+      toSend = picked;
+    }
+    const ok = await startSend(`${found.ip}:${found.port}`, toSend);
+    if (ok) setScreen("sending");
+  };
+
+  const resetSendState = () => {
+    setSendId(null);
+    sendIdRef.current = null;
+    setFiles([]);
+    setFileSizes({});
+    setSendPeerLabel("");
+  };
+
+  const leaveSendingForHome = () => {
+    resetSendState();
+    setScreen("home");
+  };
+
+  const sendAnotherFile = async () => {
+    resetSendState();
     const picked = await pickSendFiles();
-    if (picked.length > 0) await startSend(target, picked);
+    if (picked.length > 0) {
+      ensureDiscover();
+      setScreen("device");
+    } else {
+      setScreen("home");
+    }
+  };
+
+  const retrySend = async () => {
+    const ok = await startSend(peer, files);
+    if (ok) setScreen("sending");
   };
 
   // One device list: nearby now, plus remembered devices not seen right
@@ -1577,505 +1627,785 @@ export default function App() {
     ...recentPeers.filter((r) => !peers.some((p) => peerKey(p) === peerKey(r))),
   ];
 
-  const renderDeviceCards = () => (
-    <>
-      {mergedPeers.length === 0 ? (
-        <div>
-          <div className="radar-wrap" aria-hidden="true">
-            <span className="radar-ring" />
-            <span className="radar-ring r2" />
-            <span className="radar-ring r3" />
-            <EtIcon kind="radar" size={40} />
-          </div>
-          <p className="plain-text" style={{ textAlign: "center" }}>
-            {discoveryId
-              ? "Looking for devices near you. Make sure the other device is open and on the same Wi-Fi."
-              : "Tap below. We'll look for devices near you."}
-          </p>
-          <button
-            type="button"
-            className="big-button secondary"
-            disabled={sweeping}
-            onClick={() => {
-              if (discoveryIdRef.current === null) void startDiscovery();
-              else void sweepNow();
-            }}
-          >
-            {sweeping ? "Looking…" : "Look again"}
-          </button>
-        </div>
-      ) : (
-        <ul className="device-list">
-          {mergedPeers.map((found) => {
-            const selected = peer.trim() === `${found.ip}:${found.port}`;
-            return (
-              <li key={peerKey(found)}>
-                <button
-                  type="button"
-                  className={`device-card${selected ? " selected" : ""}`}
-                  onClick={() => void tapDevice(found)}
-                >
-                  <span className="device-icon" aria-hidden="true">
-                    <EtIcon kind={deviceIconKind(found.device_type)} size={28} />
-                  </span>
-                  <span className="device-text">
-                    <strong>{found.alias?.trim() ? found.alias : "Unknown device"}</strong>
-                    <small>
-                      {deviceTypeLabel(found.device_type)} · Ready
-                      {selected ? " · ✓ Selected" : ""}
-                    </small>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </>
-  );
-
   const appearanceRow = (
-    <div className="appearance-row">
-      {(["system", "light", "dark"] as const).map((m) => (
-        <button
-          key={m}
-          type="button"
-          className={`appearance-pill${themeMode === m ? " selected" : ""}`}
-          onClick={() => setThemeMode(m)}
-        >
-          {themeMode === m ? "✓ " : ""}
-          {m === "system" ? "System" : m === "light" ? "Light" : "Dark"}
-        </button>
-      ))}
-    </div>
-  );
-
-  const renderProgressHead = (
-    fromKind: IconKind,
-    fromName: string,
-    toKind: IconKind,
-    toName: string,
-  ) => (
-    <div className="progress-head">
-      <div className="ph-side">
-        <div className="ph-icon" aria-hidden="true">
-          <EtIcon kind={fromKind} size={38} />
-        </div>
-        <div className="ph-name">{fromName}</div>
-      </div>
-      <div className="ph-mid" aria-hidden="true">
-        <EtIcon kind="wifi" size={26} />
-      </div>
-      <div className="ph-side">
-        <div className="ph-icon" aria-hidden="true">
-          <EtIcon kind={toKind} size={38} />
-        </div>
-        <div className="ph-name">{toName}</div>
-      </div>
-    </div>
-  );
-
-  const renderProgressDetails = (p: TransferProgress) => (
-    <div className="details-card">
-      <div className="details-row">
-        <span className="dk">Done</span>
-        <span className="dv">{Math.round(progressPercent(p))}%</span>
-      </div>
-      {p.files_total > 0 && (
-        <div className="details-row">
-          <span className="dk">Files</span>
-          <span className="dv">{p.files_done} of {p.files_total}</span>
-        </div>
-      )}
-      {p.bytes_total > 0 && (
-        <>
-          <div className="details-row">
-            <span className="dk">Size</span>
-            <span className="dv">
-              {formatBytes(p.bytes_done)} of {formatBytes(p.bytes_total)}
-            </span>
-          </div>
-          {!p.done && (
-            <div className="details-row">
-              <span className="dk">Left</span>
-              <span className="dv">{formatBytes(Math.max(0, p.bytes_total - p.bytes_done))}</span>
-            </div>
-          )}
-        </>
-      )}
-    </div>
+    <SegmentedPick
+      options={[
+        { value: "system" as const, label: "System" },
+        { value: "light" as const, label: "Light" },
+        { value: "dark" as const, label: "Dark" },
+      ]}
+      value={themeMode}
+      onChange={setThemeMode}
+    />
   );
 
   return (
-    <main className={advanced ? "app advanced-on" : "app"}>
-      <header className="header">
-        <div>
-          <h1>EasyTransfer</h1>
-          <p className="subtitle">Send files between your phone and this laptop.</p>
-        </div>
-        <div className="header-side">
-          <button
-            type="button"
-            className="mode-toggle"
-            onClick={() => {
-              setAdvanced(false);
-              setSimpleView("history");
-              void refreshHistory();
-            }}
-          >
-            History
-          </button>
-          <button
-            type="button"
-            className="mode-toggle"
-            onClick={() => setAdvanced((v) => !v)}
-          >
-            {advanced ? "Back to simple" : "Advanced tools"}
-          </button>
-          {advanced && <p className="version">Version {version}</p>}
-        </div>
-      </header>
-
+    <main className="et-app">
+      <Backdrop />
       {status && (
-        <div className="status-line" role="alert">
+        <div className="et-status" role="alert">
           <span>{status}</span>
-          <button type="button" className="big-button" onClick={() => void tryAgain()}>
+          <button
+            type="button"
+            className="et-btn primary small"
+            onClick={() => void tryAgain()}
+          >
             Try again
           </button>
         </div>
       )}
-
-      {!advanced && simpleView === "home" && (
-        <section className="card plain-card anim-in send-card" aria-label="Send">
-          <h2>Send</h2>
-          <p className="plain-text">Tap a device below, then pick a file. That’s it.</p>
-
-          {files.length > 0 && (
-            <>
-              <ul className="file-list plain-files">
-                {files.map((f) => (
-                  <li key={f}>
-                    <span className={`file-tile ${fileTile(baseName(f)).cls}`} aria-hidden="true">
-                      {fileTile(baseName(f)).label}
-                    </span>
-                    <span className="file-name" title={f}>{baseName(f)}</span>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${baseName(f)}`}
-                      onClick={() => removeFile(f)}
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <p className="plain-text">
-                {files.length} {files.length === 1 ? "file" : "files"}
-                {filesTotalKnown !== null ? ` · ${formatBytes(filesTotalKnown)}` : ""}
-              </p>
-            </>
-          )}
-          <p className="step-label">Tap a device</p>
-          {renderDeviceCards()}
-          {peer.trim() && (
-            <p className="plain-text">Device: {selectedPeerName}</p>
-          )}
-          <button type="button" className="big-button secondary" onClick={() => void pickSendFiles()}>
-            Add files first (optional)
-          </button>
-
-          {mergedPeers.length === 0 &&
-            (hotspotStatus?.state === "on" ? (
-              <>
-                <p className="plain-text">
-                  <strong>Hotspot is on.</strong> On the phone, open EasyTransfer
-                  and tap this laptop’s name when it appears.
-                </p>
-                {hotspotQrDataUrl && (
-                  <img
-                    className="wan-qr-img"
-                    src={hotspotQrDataUrl}
-                    alt="Hotspot code to scan with the phone"
-                  />
-                )}
-                <button
-                  type="button"
-                  className="big-button secondary"
-                  disabled={hotspotBusy}
-                  onClick={() => void turnHotspotOff()}
-                >
-                  Turn off hotspot
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="big-button secondary"
-                disabled={hotspotBusy || !hotspotStatus}
-                onClick={() => void turnHotspotOn()}
-              >
-                {hotspotBusy ? "Turning on…" : "No device here? Turn on hotspot (fastest)"}
-              </button>
-            ))}
-          {sending && (
-            <button type="button" className="big-button secondary" onClick={() => void cancelSend()}>
-              Stop sending
-            </button>
-          )}
-
-          {sendProgress && (
-            <div className="simple-progress">
-              {renderProgressHead(
-                "laptop",
-                "This laptop",
-                deviceIconKind(selectedPeerFound?.device_type || ""),
-                selectedPeerName || "Other device",
-              )}
-              <div className="progress-track" aria-hidden="true">
-                <div className="progress-fill" style={{ width: `${sendPercent.toFixed(1)}%` }} />
-              </div>
-              <p className="plain-text">{humanProgressText(sendProgress, "Sending")}</p>
-              {renderProgressDetails(sendProgress)}
-            </div>
-          )}
-          <p className="hint plain-note">
-            If sending stops, tap the device again. It continues where it stopped.
-          </p>
-        </section>
-      )}
-
-      {!advanced && simpleView === "home" && (
-        <section className="card plain-card anim-in receive-card" aria-label="Receive">
-          <h2>Receive</h2>
-          <p className={`ready-pill${serveId ? " ready" : ""}`}>
-            {serveId ? "● Ready. Waiting for files." : "○ Not ready yet"}
-          </p>
-          <p className="plain-text">
-            {serveId
-              ? "Files come here on their own. Nothing to tap."
-              : "Tap the button. Then send from your phone."}
-          </p>
-          <button
-            type="button"
-            className={serveId ? "big-button secondary" : "big-button"}
-            onClick={() => void toggleReady()}
-          >
-            {serveId ? "Stop waiting for files" : "Be ready to receive"}
-          </button>
-          <p className="plain-text">
-            Files go to:{" "}
-            <strong>{receiveDir.trim() ? receiveDir : "Downloads\\EasyTransfer"}</strong>
-          </p>
-
-          {receiveProgress && (
-            <div className="simple-progress">
-              {renderProgressHead("phone", "Other device", "laptop", "This laptop")}
-              <div className="progress-track" aria-hidden="true">
-                <div className="progress-fill" style={{ width: `${receivePercent.toFixed(1)}%` }} />
-              </div>
-              <p className="plain-text">{humanProgressText(receiveProgress, "Receiving")}</p>
-              {renderProgressDetails(receiveProgress)}
-              {receiveProgress.done && receiveProgress.ok && (
-                <button type="button" className="big-button secondary" onClick={() => void openReceiveFolder()}>
-                  Open the folder
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {!advanced && simpleView === "home" && (
-        <section className="card plain-card anim-in far-card">
-          <button
-            type="button"
-            className="device-card"
-            onClick={() => setSimpleView("far")}
-          >
-            <span className="device-icon" aria-hidden="true">
-              <EtIcon kind="globe" size={28} />
-            </span>
-            <span className="device-text">
-              <strong>Far away?</strong>
-              <small>Send over the internet — show a code, no typing</small>
-            </span>
-          </button>
-        </section>
-      )}
-
-      {!advanced && simpleView === "home" && (
-        <section className="card plain-card">
-          <h2>Look</h2>
-          <p className="plain-text">Same screens either way. Pick light, dark, or follow this computer.</p>
-          {appearanceRow}
-        </section>
-      )}
-
-      {!advanced && simpleView === "far" && (
-        <section className="card plain-card anim-in">
-          <button type="button" className="back-button" onClick={() => setSimpleView("home")}>
-            <EtIcon kind="chevron-left" size={20} /> Home
-          </button>
-          <h2>Far away? Send over the internet</h2>
-          <p className="plain-text">
-            No typing here. This laptop shows a code. The other device scans it,
-            picks a file, and taps Send. Files still come to the EasyTransfer
-            folder.
-          </p>
-          {!signalingUrl.trim() ? (
-            <>
-              <p className="plain-text">
-                Internet sending needs a one-time setup. Tap below, then come
-                back here — after that it is just codes and buttons.
-              </p>
-              <button type="button" className="big-button" onClick={() => setAdvanced(true)}>
-                Open one-time setup
-              </button>
-            </>
-          ) : directServeId ? (
-            <>
-              <p className={`ready-pill ready`}>● Ready. Waiting for files from far away.</p>
-              {wanQrDataUrl && (
-                <img className="wan-qr-img" src={wanQrDataUrl} alt="Code for the other device to scan" />
-              )}
-              <p className="plain-text">
-                On the other device: open EasyTransfer, tap Far away, scan this
-                code, pick a file, and tap Send.
-              </p>
-              <button type="button" className="big-button secondary" onClick={() => void stopDirectReceive()}>
-                Stop waiting
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="big-button"
-                onClick={async () => {
-                  await generateWanPairing();
+      <div className="et-shell">
+        {screen === "home" && (
+          <div className="et-screen et-fixed">
+            <header className="et-home-head">
+              <EtLogo size={44} />
+              <span className="et-wordmark">easytransfer</span>
+              <span className="et-flex-spacer" />
+              <CircleChip
+                label="History"
+                onClick={() => {
+                  void refreshHistory();
+                  setScreen("history");
                 }}
               >
-                Show a code for the other device
-              </button>
-              {wanQrDataUrl && (
-                <img className="wan-qr-img" src={wanQrDataUrl} alt="Code for the other device to scan" />
-              )}
-              <button
-                type="button"
-                className="big-button secondary"
-                disabled={!wanRoomHex || !wanSecretHex}
-                onClick={() => void startDirectReceive(wanRoomHex, wanSecretHex)}
-              >
-                Be ready to receive from far away
-              </button>
-            </>
-          )}
-          {directReceiveProgress && (
-            <div className="simple-progress">
-              {renderProgressHead("phone", "Other device", "laptop", "This laptop")}
-              <div className="progress-track" aria-hidden="true">
-                <div className="progress-fill" style={{ width: `${directReceivePercent.toFixed(1)}%` }} />
-              </div>
-              <p className="plain-text">{humanProgressText(directReceiveProgress, "Receiving")}</p>
-              {renderProgressDetails(directReceiveProgress)}
+                <EtIcon kind="history" size={24} />
+              </CircleChip>
+              <CircleChip label="Settings" onClick={() => setScreen("settings")}>
+                <EtIcon kind="gear" size={24} />
+              </CircleChip>
+            </header>
+            <div className="et-gap-20" />
+            <div className="et-home-tiles">
+              <HomeTile
+                title="SEND"
+                sub={"Pick a file \u00b7 tap a device"}
+                icon="send"
+                filled
+                onClick={() => void openSendFlow()}
+              />
+              <HomeTile
+                title="RECEIVE"
+                sub="Files come here"
+                icon="receive"
+                onClick={() => {
+                  clearStatus();
+                  setRecvDone(false);
+                  setScreen("receive");
+                }}
+              />
             </div>
-          )}
-          <p className="hint plain-note">
-            Sending from this laptop to a far-away device starts on the phone:
-            the phone scans this laptop’s code when this laptop is receiving.
-          </p>
-        </section>
-      )}
+          </div>
+        )}
 
-      {!advanced && simpleView === "history" && (
-        <section className="card plain-card anim-in" aria-label="History">
-          <button type="button" className="back-button" onClick={() => setSimpleView("home")}>
-            <EtIcon kind="chevron-left" size={20} /> Home
-          </button>
-          <h2>History</h2>
-          <p className="plain-text">Sent and received files.</p>
-          {history.length === 0 ? (
-            <p className="plain-text">
-              No transfers yet. Send or receive a file and it shows up here.
-            </p>
-          ) : (
-            <>
-              <ul className="history-list">
-                {history.map((e, i) => {
+        {screen === "device" && (
+          <div className="et-screen et-fixed">
+            <div className="et-pinned-head">
+              <BackChip onClick={() => setScreen("home")} />
+              <div className="et-gap-12" />
+              <h1 className="et-screen-title">Choose device</h1>
+            </div>
+            <div className="et-device-body">
+              {files.length > 0 && (
+                <FrostedPanel className="et-files-card">
+                  <div className="et-files-head">
+                    <span className="et-kicker">FILES TO SEND</span>
+                    <span className="et-files-count">
+                      {files.length} {files.length === 1 ? "file" : "files"}
+                      {filesTotalKnown !== null
+                        ? ` \u00b7 ${formatBytes(filesTotalKnown)}`
+                        : ""}
+                    </span>
+                  </div>
+                  <div className="et-files-list">
+                    {files.map((f, idx) => {
+                      const size = fileSizes[f];
+                      return (
+                        <div key={f} className="et-file-row-wrap">
+                          <div className="et-file-row">
+                            <EtIcon kind={fileIconKind(baseName(f))} size={22} />
+                            <span className="et-file-row-name" title={f}>
+                              {baseName(f)}
+                            </span>
+                            <span className="et-file-size">
+                              {typeof size === "number" && Number.isFinite(size)
+                                ? formatBytes(size).toUpperCase()
+                                : ""}
+                            </span>
+                          </div>
+                          {idx < files.length - 1 && <div className="et-divider" />}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </FrostedPanel>
+              )}
+              {mergedPeers.length === 0 ? (
+                <div className="et-empty-device">
+                  <div className="et-kicker et-full">NEARBY DEVICES</div>
+                  <SearchPulse />
+                  <strong className="et-empty-title">Looking for devices&hellip;</strong>
+                  <p className="et-body-text muted et-center">
+                    Make sure your phone is open and on the same Wi-Fi.
+                  </p>
+                  <button
+                    type="button"
+                    className="et-btn primary full"
+                    onClick={() => {
+                      ensureDiscover();
+                    }}
+                  >
+                    Look again
+                  </button>
+                </div>
+              ) : (
+                <div className="et-nearby-scroll">
+                  <div className="et-nearby">
+                    <div className="et-kicker et-full">NEARBY DEVICES</div>
+                    <div className="et-gap-8" />
+                    {mergedPeers.map((found, idx) => {
+                      const name = (found.alias || "").trim() || "Unknown device";
+                      const kind = deviceIconKind(found.device_type || found.alias || "");
+                      const kindLabel =
+                        kind === "phone" ? "Phone" : kind === "tv" ? "TV" : "Laptop";
+                      const discovered = peers.some(
+                        (p) => peerKey(p) === peerKey(found),
+                      );
+                      return (
+                        <div
+                          key={peerKey(found)}
+                          className="et-stagger"
+                          style={{ animationDelay: `${idx * 70}ms` }}
+                        >
+                          <DeviceCardRow
+                            kind={kind}
+                            name={name}
+                            sub={discovered ? kindLabel : `Recent \u00b7 ${kindLabel}`}
+                            onClick={() => void chooseDevice(found)}
+                          />
+                          <div className="et-gap-12" />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="et-gap-12" />
+            <button
+              type="button"
+              className="et-btn variant full"
+              onClick={() => {
+                setFarBack("device");
+                setScreen("otherways");
+              }}
+            >
+              Other ways to connect
+            </button>
+          </div>
+        )}
+
+        {screen === "sending" &&
+          (() => {
+            const outcome = !sendProgress
+              ? "active"
+              : sendProgress.done
+                ? sendProgress.ok
+                  ? "done"
+                  : "failed"
+                : "active";
+            const pct = sendProgress ? progressPercent(sendProgress) : null;
+            const filesSummary =
+              files.length === 1 ? baseName(files[0]) : `${files.length} files`;
+            const totalBytes = filesTotalKnown ?? 0;
+            const targetName =
+              sendPeerLabel || (peer.trim() ? "the other device" : "your other device");
+            const targetKind = deviceIconKind(
+              peers.find((p) => `${p.ip}:${p.port}` === peer.trim())?.device_type ||
+                recentPeers.find((p) => `${p.ip}:${p.port}` === peer.trim())?.device_type ||
+                "",
+            );
+            if (outcome === "done") {
+              return (
+                <div className="et-screen et-fixed">
+                  <div className="et-center-fill">
+                    <div className="et-done-center">
+                      <DoneHero size={224} />
+                      <div className="et-gap-8" />
+                      <DoneWord />
+                      <div className="et-gap-16" />
+                      <FrostedPanel className="et-done-chip">
+                        <EtIcon
+                          kind={files.length === 1 ? fileIconKind(filesSummary) : "file"}
+                          size={28}
+                        />
+                        <div className="et-done-chip-text">
+                          <strong>{filesSummary}</strong>
+                          <span className="et-kicker-sub">
+                            {`Sent to ${targetName}${
+                              totalBytes > 0 ? ` \u00b7 ${formatBytes(totalBytes)}` : ""
+                            }`.toUpperCase()}
+                          </span>
+                        </div>
+                      </FrostedPanel>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="et-btn primary full"
+                    onClick={leaveSendingForHome}
+                  >
+                    Home
+                  </button>
+                  <div className="et-gap-12" />
+                  <button
+                    type="button"
+                    className="et-btn variant full"
+                    onClick={() => void sendAnotherFile()}
+                  >
+                    Send another file
+                  </button>
+                </div>
+              );
+            }
+            if (outcome === "failed") {
+              return (
+                <div className="et-screen et-fixed">
+                  <div className="et-center-fill et-center-col">
+                    <h1 className="et-screen-title et-center">Didn&apos;t finish</h1>
+                    <div className="et-gap-8" />
+                    <p className="et-body-text et-center">
+                      You can tap Send again &mdash; it continues where it stopped.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="et-btn primary full"
+                    onClick={() => void retrySend()}
+                  >
+                    Try again
+                  </button>
+                  <div className="et-gap-12" />
+                  <button
+                    type="button"
+                    className="et-btn variant full"
+                    onClick={leaveSendingForHome}
+                  >
+                    Home
+                  </button>
+                </div>
+              );
+            }
+            return (
+              <div className="et-screen et-fixed">
+                <div className="et-pinned-head">
+                  <BackChip onClick={() => setScreen("home")} />
+                  <div className="et-gap-12" />
+                  <h1 className="et-screen-title et-center">Sending&hellip;</h1>
+                </div>
+                <div className="et-gap-8" />
+                <p className="et-body-text muted et-center">
+                  {filesSummary} to {targetName}
+                </p>
+                <div className="et-gap-20" />
+                <FrostedPanel className="et-device-panel">
+                  <DeviceArt
+                    left="laptop"
+                    right={targetKind}
+                    leftLabel={alias.trim() || "This laptop"}
+                    rightLabel={targetName}
+                    active
+                  />
+                </FrostedPanel>
+                <div className="et-ring-zone">
+                  <GlyphRing
+                    progress={pct === null ? null : pct / 100}
+                    size={230}
+                  >
+                    {pct !== null && (
+                      <span className="et-ring-percent">
+                        {Math.floor(pct)}%
+                      </span>
+                    )}
+                  </GlyphRing>
+                </div>
+                <p className="et-body-text muted et-center">
+                  You can close this and come back.
+                </p>
+                <div className="et-gap-12" />
+                <button
+                  type="button"
+                  className="et-btn variant full"
+                  onClick={() => void cancelSend()}
+                >
+                  Stop sending
+                </button>
+              </div>
+            );
+          })()}
+
+        {screen === "receive" &&
+          (() => {
+            const receiveFolder = receiveDir.trim() || "Downloads\\EasyTransfer";
+            const receiving = liveReceive && !liveReceive.done;
+            const failed = liveReceive && liveReceive.done && !liveReceive.ok;
+            const pct = liveReceive ? progressPercent(liveReceive) : null;
+            if (recvDone) {
+              return (
+                <div className="et-screen et-fixed">
+                  <div className="et-center-fill">
+                    <div className="et-done-center">
+                      <DoneHero size={224} />
+                      <div className="et-gap-8" />
+                      <DoneWord />
+                      <div className="et-gap-8" />
+                      <p className="et-body-text muted et-center">Files arrived.</p>
+                      <div className="et-gap-16" />
+                      <DestinationBadge label="Saved to" path={receiveFolder} />
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="et-btn primary full"
+                    onClick={() => void openReceiveFolder()}
+                  >
+                    Open
+                  </button>
+                  <div className="et-gap-12" />
+                  <button
+                    type="button"
+                    className="et-btn variant full"
+                    onClick={() => {
+                      setRecvDone(false);
+                      setScreen("home");
+                    }}
+                  >
+                    Home
+                  </button>
+                </div>
+              );
+            }
+            if (receiving) {
+              return (
+                <div className="et-screen et-fixed">
+                  <div className="et-pinned-head">
+                    <BackChip onClick={() => setScreen("home")} />
+                    <div className="et-gap-12" />
+                    <h1 className="et-screen-title et-center">Receiving&hellip;</h1>
+                  </div>
+                  <div className="et-gap-20" />
+                  <FrostedPanel className="et-device-panel">
+                    <DeviceArt
+                      left="laptop"
+                      right="phone"
+                      leftLabel={alias.trim() || "This laptop"}
+                      rightLabel="Other device"
+                      active
+                    />
+                  </FrostedPanel>
+                  <div className="et-ring-zone">
+                    <GlyphRing
+                      progress={pct === null ? null : pct / 100}
+                      size={230}
+                    >
+                      {pct !== null && (
+                        <span className="et-ring-percent">
+                          {Math.floor(pct)}%
+                        </span>
+                      )}
+                    </GlyphRing>
+                  </div>
+                  <p className="et-body-text muted et-center">
+                    You can close this and come back.
+                  </p>
+                  <div className="et-gap-12" />
+                  <DestinationBadge label="Files go to" path={receiveFolder} />
+                </div>
+              );
+            }
+            if (failed) {
+              return (
+                <div className="et-screen et-fixed">
+                  <div className="et-center-fill et-center-col">
+                    <h1 className="et-screen-title et-center">Didn&apos;t finish</h1>
+                    <div className="et-gap-8" />
+                    <p className="et-body-text et-center">
+                      You can try again &mdash; files already received are kept.
+                    </p>
+                  </div>
+                  <DestinationBadge label="Files go to" path={receiveFolder} />
+                  <div className="et-gap-12" />
+                  <button
+                    type="button"
+                    className="et-btn primary full"
+                    onClick={() => {
+                      void toggleReady();
+                    }}
+                  >
+                    Be ready to receive
+                  </button>
+                  <div className="et-gap-12" />
+                  <button
+                    type="button"
+                    className="et-btn variant full"
+                    onClick={() => {
+                      setRecvDone(false);
+                      setScreen("home");
+                    }}
+                  >
+                    Home
+                  </button>
+                </div>
+              );
+            }
+            return (
+              <div className="et-screen et-fixed">
+                <div className="et-pinned-head">
+                  <BackChip onClick={() => setScreen("home")} />
+                  <div className="et-gap-12" />
+                  <h1 className="et-screen-title et-center">Waiting for files&hellip;</h1>
+                </div>
+                <div className="et-gap-8" />
+                <p className="et-body-text muted et-center">
+                  {serveId
+                    ? "Send from your phone. Files come here on their own."
+                    : "Tap below, then send from your phone."}
+                </p>
+                <div className="et-gap-20" />
+                <FrostedPanel className="et-device-panel">
+                  <DeviceArt
+                    left="laptop"
+                    right="phone"
+                    leftLabel={alias.trim() || "This laptop"}
+                    rightLabel="Other device"
+                    active={serveId !== null}
+                  />
+                </FrostedPanel>
+                <div className="et-ring-zone">
+                  <GlyphRing progress={null} size={230} />
+                </div>
+                {!serveId && (
+                  <>
+                    <button
+                      type="button"
+                      className="et-btn primary full"
+                      onClick={() => void toggleReady()}
+                    >
+                      Be ready to receive
+                    </button>
+                    <div className="et-gap-12" />
+                  </>
+                )}
+                <DestinationBadge label="Files go to" path={receiveFolder} />
+              </div>
+            );
+          })()}
+
+        {screen === "otherways" && (
+          <div className="et-screen et-fixed">
+            <div className="et-pinned-head">
+              <BackChip onClick={() => setScreen("device")} />
+              <div className="et-gap-12" />
+              <h1 className="et-screen-title geist">Other ways to connect</h1>
+            </div>
+            <div className="et-body et-scroll">
+              <div className="et-gap-20" />
+              <DeviceCardRow
+                kind="globe"
+                name="Far away"
+                sub={"Send over the internet \u2014 show a code, no typing"}
+                onClick={() => {
+                  setFarBack("otherways");
+                  setScreen("far");
+                }}
+              />
+              <div className="et-gap-20" />
+              <p className="et-body-text">
+                Fastest when your phone is right here: turn on this laptop&apos;s
+                hotspot, then scan its code on the phone or tap this laptop&apos;s
+                name when it appears.
+              </p>
+              <div className="et-gap-12" />
+              {hotspotStatus?.state === "on" && hotspotStatus.ssid ? (
+                <>
+                  <strong className="et-title-medium">
+                    Laptop hotspot: {hotspotStatus.ssid}
+                  </strong>
+                  <p className="et-body-text muted">
+                    Password: {hotspotStatus.passphrase}
+                  </p>
+                  {hotspotQrDataUrl && (
+                    <img
+                      className="et-qr"
+                      src={hotspotQrDataUrl}
+                      alt="Hotspot code to scan with the phone"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="et-btn variant full"
+                    disabled={hotspotBusy}
+                    onClick={() => void turnHotspotOff()}
+                  >
+                    Turn off hotspot
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="et-btn primary full"
+                    disabled={hotspotBusy || !hotspotStatus}
+                    onClick={() => void turnHotspotOn()}
+                  >
+                    {hotspotBusy ? "Turning on\u2026" : "Turn on laptop hotspot"}
+                  </button>
+                  {!hotspotStatus && (
+                    <p className="et-small muted et-center">
+                      Hotspot control unavailable here &mdash; turn on Windows Mobile
+                      hotspot in Settings.
+                    </p>
+                  )}
+                </>
+              )}
+              <div className="et-gap-24" />
+            </div>
+          </div>
+        )}
+
+        {screen === "far" && (
+          <div className="et-screen et-fixed">
+            <div className="et-pinned-head">
+              <BackChip onClick={() => setScreen(farBack)} />
+              <div className="et-gap-12" />
+              <h1 className="et-screen-title geist">Far away</h1>
+            </div>
+            <div className="et-body et-scroll">
+              <div className="et-gap-8" />
+              <p className="et-body-text">
+                No typing here. Show a code or scan one, pick a file, tap Send.
+              </p>
+              <div className="et-gap-20" />
+              {!signalingUrl.trim() ? (
+                <>
+                  <p className="et-body-text">
+                    Internet sending needs a one-time setup. Tap below, then come
+                    back here &mdash; after that it is just codes and buttons.
+                  </p>
+                  <div className="et-gap-12" />
+                  <button
+                    type="button"
+                    className="et-btn primary full"
+                    onClick={() => setScreen("advanced")}
+                  >
+                    Open one-time setup
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h2 className="et-title-medium">Receive from far away</h2>
+                  <div className="et-gap-8" />
+                  <button
+                    type="button"
+                    className="et-btn primary full"
+                    onClick={() => void generateWanPairing()}
+                  >
+                    Show a code for the other device
+                  </button>
+                  {wanQrDataUrl && (
+                    <img
+                      className="et-qr"
+                      src={wanQrDataUrl}
+                      alt="Code for the other device to scan"
+                    />
+                  )}
+                  <div className="et-gap-12" />
+                  <button
+                    type="button"
+                    className="et-btn primary full"
+                    disabled={
+                      !wanRoomHex ||
+                      !wanSecretHex ||
+                      directServeId !== null
+                    }
+                    onClick={() => void startDirectReceive(wanRoomHex, wanSecretHex)}
+                  >
+                    Be ready to receive from far away
+                  </button>
+                  <div className="et-gap-12" />
+                  <button
+                    type="button"
+                    className="et-btn variant full"
+                    disabled={directServeId === null}
+                    onClick={() => void stopDirectReceive()}
+                  >
+                    Stop waiting
+                  </button>
+                  {directReceiveProgress && (
+                    <FrostedPanel className="et-progress-card">
+                      <span className="et-kicker">RECEIVING</span>
+                      <strong>{Math.floor(directReceivePercent)}%</strong>
+                      <span className="et-small muted">
+                        {formatBytes(directReceiveProgress.bytes_done)} of{" "}
+                        {formatBytes(directReceiveProgress.bytes_total)}
+                      </span>
+                    </FrostedPanel>
+                  )}
+                  <div className="et-gap-24" />
+                  <h2 className="et-title-medium">Send to far away</h2>
+                  <div className="et-gap-8" />
+                  <p className="et-body-text muted">
+                    Sending from this laptop needs the other device&apos;s room
+                    code and secret &mdash; open Advanced tools to paste them.
+                  </p>
+                  <div className="et-gap-12" />
+                  <button
+                    type="button"
+                    className="et-btn variant full"
+                    onClick={() => setScreen("advanced")}
+                  >
+                    Open Advanced tools
+                  </button>
+                  <div className="et-gap-24" />
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {screen === "history" && (
+          <div className="et-screen et-fixed">
+            <div className="et-head-row">
+              <BackChip onClick={() => setScreen("home")} />
+              <span className="et-flex-spacer" />
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  className="et-text-btn"
+                  onClick={() => setShowClearHistory(true)}
+                >
+                  Clear history
+                </button>
+              )}
+            </div>
+            <div className="et-gap-12" />
+            <h1 className="et-screen-title">History</h1>
+            <div className="et-gap-8" />
+            <p className="et-body-text muted">Sent and received files.</p>
+            <div className="et-body et-scroll et-history-body">
+              <div className="et-gap-20" />
+              {history.length === 0 ? (
+                <p className="et-body-text muted">
+                  No transfers yet. Send or receive a file and it shows up here.
+                </p>
+              ) : (
+                history.map((e, i) => {
                   const single = e.files.length === 1;
                   const title = single
                     ? e.files[0]
                     : e.files.length === 0
                       ? "Transfer"
                       : `${e.files.length} files`;
-                  const tile = single ? fileTile(e.files[0]) : { label: "FILE", cls: "" };
-                  const clickable = e.direction === "received" && e.ok && !!e.dest;
-                  const sub = `${
-                    e.direction === "sent" ? `Sent to ${e.peer}` : `From ${e.peer}`
-                  } · ${formatBytes(e.total_bytes)} · ${historyTimeLabel(e.ts_ms)}${
-                    e.ok ? "" : " · Didn’t finish"
-                  }`;
+                  const kind = single ? fileIconKind(e.files[0]) : "file";
+                  const dirText =
+                    e.direction === "sent"
+                      ? `Sent to ${e.peer}`
+                      : `From ${e.peer}`;
+                  const sub = `${dirText}${
+                    e.total_bytes > 0 ? ` \u00b7 ${formatBytes(e.total_bytes)}` : ""
+                  } \u00b7 ${historyTimeLabel(e.ts_ms)}${e.ok ? "" : " \u00b7 Didn\u2019t finish"}`;
+                  const clickable =
+                    e.direction === "received" && e.ok && !!e.dest;
                   return (
-                    <li key={`${e.ts_ms}-${i}`}>
+                    <div
+                      key={`${e.ts_ms}-${i}`}
+                      className="et-stagger"
+                      style={{ animationDelay: `${Math.min(i, 8) * 60}ms` }}
+                    >
                       <button
                         type="button"
-                        className="history-row"
+                        className={`et-history-row glass${e.ok ? "" : " failed"}`}
                         disabled={!clickable}
                         title={clickable ? "Open the folder" : undefined}
                         onClick={() => void openHistoryDest(e)}
                       >
-                        <span className={`file-tile ${tile.cls}`} aria-hidden="true">
-                          {tile.label}
-                        </span>
-                        <span className="history-text">
+                        <EtIcon kind={kind} size={26} />
+                        <span className="et-history-text">
                           <strong>{title}</strong>
-                          <small className={e.ok ? "" : "history-failed"}>{sub}</small>
+                          <span className={`et-history-sub${e.ok ? "" : " failed"}`}>{sub}</span>
                           {!single && e.files.length > 1 && (
-                            <small>{e.files.join(" · ")}</small>
+                            <span className="et-history-sub">
+                              {e.files.join(" \u00b7 ")}
+                            </span>
                           )}
                         </span>
                         <EtIcon
                           kind={e.direction === "sent" ? "send" : "receive"}
                           size={20}
-                          className="history-dir"
+                          className="et-muted-icon"
                         />
                       </button>
-                    </li>
+                      {i < history.length - 1 && <div className="et-gap-12" />}
+                    </div>
                   );
-                })}
-              </ul>
-              {showClearHistory ? (
-                <div className="history-clear-confirm">
-                  <p className="plain-text">
-                    Clear history? Files already sent or received are not affected.
-                  </p>
-                  <button type="button" className="big-button danger" onClick={() => void clearHistory()}>
-                    Clear history
-                  </button>
-                  <button
-                    type="button"
-                    className="big-button secondary"
-                    onClick={() => setShowClearHistory(false)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="big-button secondary"
-                  onClick={() => setShowClearHistory(true)}
-                >
-                  Clear history
-                </button>
+                })
               )}
-            </>
-          )}
-        </section>
-      )}
+              <div className="et-gap-24" />
+            </div>
+          </div>
+        )}
 
-      {advanced && (
-        <>
+        {screen === "settings" && (
+          <div className="et-screen et-fixed">
+            <div className="et-pinned-head">
+              <BackChip onClick={() => setScreen("home")} />
+              <div className="et-gap-12" />
+              <h1 className="et-screen-title">Settings</h1>
+              <div className="et-gap-8" />
+              <p className="et-body-text muted">Look and folders.</p>
+            </div>
+            <div className="et-body et-scroll et-settings-body">
+              <div className="et-gap-28" />
+              <SettingsGroupLabel>Appearance</SettingsGroupLabel>
+              <SegmentedPick
+                options={[
+                  { value: "system" as const, label: "System" },
+                  { value: "light" as const, label: "Light" },
+                  { value: "dark" as const, label: "Dark" },
+                ]}
+                value={themeMode}
+                onChange={setThemeMode}
+              />
+              <div className="et-gap-36" />
+              <SettingsGroupLabel>Files</SettingsGroupLabel>
+              <SettingsRow
+                icon="folder"
+                label="Files go to"
+                sub={receiveDir.trim() || "Downloads\\EasyTransfer"}
+                onClick={() => void pickReceiveDir()}
+              />
+              <div className="et-gap-36" />
+              <SettingsGroupLabel>Tools</SettingsGroupLabel>
+              <SettingsRow
+                icon="gear"
+                label="Advanced tools"
+                sub="Console, port, WAN, log"
+                onClick={() => setScreen("advanced")}
+              />
+              <div className="et-gap-24" />
+            </div>
+          </div>
+        )}
+
+        {screen === "advanced" && (
+          <>
+            <div className="et-pinned-head">
+              <BackChip onClick={() => setScreen("settings")} />
+              <div className="et-gap-12" />
+              <h1 className="et-screen-title">Advanced tools</h1>
+              <div className="et-gap-8" />
+              <p className="et-small muted">Version {version}</p>
+            </div>
+            <div className="et-body et-scroll et-adv">
       <section className="card plain-card">
         <h2>Look</h2>
         <p className="plain-text">Same screens either way. Pick light, dark, or follow this computer.</p>
@@ -2682,62 +3012,87 @@ export default function App() {
           )}
         </div>
       </section>
-        </>
-      )}
+            </div>
+          </>
+        )}
+      </div>
 
       {currentPrepare && (
-        <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Receive files?">
-          <div className="modal-card">
-            <h2>
-              {currentPrepare.sender_alias?.trim() || "Another device"} wants to send you files
-            </h2>
-            <p className="plain-text">
-              {formatBytes(currentPrepare.total_bytes)} in total. They’ll go to the folder you
-              chose.
-            </p>
-            <details className="prepare-details">
-              <summary>Details</summary>
-              <p className="hint">
-                Device code: {currentPrepare.sender_fingerprint}
-                <br />
-                From: {currentPrepare.peer}
-                {currentPrepare.via ? <><br />How it connects: {currentPrepare.via}</> : null}
-              </p>
-            </details>
-
-            <ul className="file-list prepare-files">
-              {(currentPrepare.files ?? []).map((f, i) => (
-                <li key={`${f.name}-${i}`}>
-                  <span className="file-name">{f.name}</span>
-                  <span className="file-size">{formatBytes(f.size)}</span>
-                </li>
-              ))}
-            </ul>
-
-            <p className="hint">
-              If nobody taps, this goes away in 2 minutes.
-              {prepareQueue.length > 1
-                ? ` ${prepareQueue.length - 1} more ${prepareQueue.length - 1 === 1 ? "request is" : "requests are"} waiting.`
-                : ""}
-            </p>
-
-            <div className="row modal-actions">
-              <button type="button" className="big-button" onClick={() => void respondPrepare(true, false)}>
-                Yes, receive
-              </button>
-              <button type="button" className="big-button secondary" onClick={() => void respondPrepare(true, true)}>
-                Always receive from this device
-              </button>
-              <button
-                type="button"
-                className="big-button danger"
-                onClick={() => void respondPrepare(false, false)}
-              >
-                No
-              </button>
-            </div>
+        <GlassDialog
+          label="Receive files?"
+          onDismiss={() => void respondPrepare(false, false)}
+        >
+          <h2 className="et-dialog-title">
+            {currentPrepare.sender_alias?.trim() || "Another device"} wants to send you files
+          </h2>
+          <p className="et-body-text muted">
+            {formatBytes(currentPrepare.total_bytes)} in total. They&apos;ll go to the folder you
+            chose.
+          </p>
+          <ul className="et-prepare-files">
+            {(currentPrepare.files ?? []).map((f, i) => (
+              <li key={`${f.name}-${i}`}>
+                <span className="et-file-row-name">{f.name}</span>
+                <span className="et-file-size">{formatBytes(f.size)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="et-small muted">
+            If nobody taps, this goes away in 2 minutes.
+            {prepareQueue.length > 1
+              ? ` ${prepareQueue.length - 1} more ${prepareQueue.length - 1 === 1 ? "request is" : "requests are"} waiting.`
+              : ""}
+          </p>
+          <div className="et-dialog-actions vertical">
+            <button
+              type="button"
+              className="et-btn primary full"
+              onClick={() => void respondPrepare(true, false)}
+            >
+              Yes, receive
+            </button>
+            <button
+              type="button"
+              className="et-btn variant full"
+              onClick={() => void respondPrepare(true, true)}
+            >
+              Always receive from this device
+            </button>
+            <button
+              type="button"
+              className="et-btn variant full"
+              onClick={() => void respondPrepare(false, false)}
+            >
+              No
+            </button>
           </div>
-        </div>
+        </GlassDialog>
+      )}
+
+      {showClearHistory && (
+        <GlassDialog label="Clear history?" onDismiss={() => setShowClearHistory(false)}>
+          <h2 className="et-dialog-title">Clear history?</h2>
+          <p className="et-body-text muted">
+            This removes the list of past transfers on this device. Files already
+            sent or received are not affected.
+          </p>
+          <div className="et-dialog-actions">
+            <button
+              type="button"
+              className="et-btn variant half"
+              onClick={() => setShowClearHistory(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="et-btn primary half"
+              onClick={() => void clearHistory()}
+            >
+              Clear
+            </button>
+          </div>
+        </GlassDialog>
       )}
     </main>
   );
