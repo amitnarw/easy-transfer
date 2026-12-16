@@ -679,6 +679,9 @@ private fun EtIcon(
  *  every screen — 24dp gutters/sections, 20dp before content,
  *  12dp between items and after headers, 8dp title-to-subtitle. */
 private val SpaceScreen = 24.dp
+// Gap between the status bar and the app content — half the side
+// gutter so the header sits close to the top edge.
+private val SpaceTop = 12.dp
 private val SpaceAfterHeader = 12.dp
 private val SpaceTitleToSub = 8.dp
 private val SpaceSubToContent = 20.dp
@@ -690,15 +693,15 @@ private val CardPadV = 14.dp
 private val IconGap = 12.dp
 
 /**
- * Premium layered shadow system: every raised surface draws TWO soft
- * layers behind its shape — a tight contact shadow and a wide, low
- * ambient shadow — in a cool ink-black (Light) or pure black (Dark)
- * instead of Material's default grey elevation. Replaces every
- * `Surface(shadowElevation = …)`. API < 28 falls back to the platform
- * elevation shadow (BlurMaskFilter needs hardware-accelerated canvas
- * support introduced in P).
+ * Premium shadow system: every raised surface draws two layers behind
+ * its shape — a wide, low-opacity ambient shadow and a whisper-quiet
+ * contact shadow — in a cool ink-black (Light) or pure black (Dark).
+ * Deliberately soft: no tight dark rim, just a diffused lift off the
+ * page. Replaces every `Surface(shadowElevation = …)`. API < 28 falls
+ * back to the platform elevation shadow (BlurMaskFilter needs
+ * hardware-accelerated canvas support introduced in P).
  */
-private enum class ShadowTier { Chip, Card, Raised, Dialog }
+private enum class ShadowTier { Card, Raised, Dialog }
 
 private data class ShadowSpec(
     val ambientAlpha: Float,
@@ -710,35 +713,29 @@ private data class ShadowSpec(
 )
 
 private fun shadowSpec(tier: ShadowTier, dark: Boolean): ShadowSpec = when (tier) {
-    ShadowTier.Chip -> if (dark) {
-        ShadowSpec(0.55f, 10f, 3f, 0.45f, 3f, 1f)
-    } else {
-        ShadowSpec(0.10f, 10f, 3f, 0.08f, 3f, 1f)
-    }
     ShadowTier.Card -> if (dark) {
-        ShadowSpec(0.55f, 18f, 6f, 0.45f, 4f, 1.5f)
+        ShadowSpec(0.34f, 32f, 8f, 0.16f, 14f, 2f)
     } else {
-        ShadowSpec(0.12f, 18f, 6f, 0.08f, 4f, 1.5f)
+        ShadowSpec(0.075f, 32f, 8f, 0.028f, 14f, 2f)
     }
     ShadowTier.Raised -> if (dark) {
-        ShadowSpec(0.62f, 24f, 8f, 0.50f, 5f, 2f)
+        ShadowSpec(0.38f, 36f, 10f, 0.18f, 16f, 2f)
     } else {
-        ShadowSpec(0.16f, 24f, 8f, 0.10f, 5f, 2f)
+        ShadowSpec(0.085f, 36f, 10f, 0.032f, 16f, 2f)
     }
     ShadowTier.Dialog -> if (dark) {
-        ShadowSpec(0.72f, 36f, 14f, 0.55f, 8f, 3f)
+        ShadowSpec(0.46f, 44f, 14f, 0.22f, 16f, 3f)
     } else {
-        ShadowSpec(0.22f, 36f, 14f, 0.12f, 8f, 3f)
+        ShadowSpec(0.12f, 44f, 14f, 0.04f, 16f, 3f)
     }
 }
 
 private val ShadowLightInk = Color(0xFF0B1526)
 
 private fun ShadowTier.fallbackElevation(): Dp = when (this) {
-    ShadowTier.Chip -> 3.dp
-    ShadowTier.Card -> 6.dp
-    ShadowTier.Raised -> 8.dp
-    ShadowTier.Dialog -> 12.dp
+    ShadowTier.Card -> 4.dp
+    ShadowTier.Raised -> 5.dp
+    ShadowTier.Dialog -> 8.dp
 }
 
 /** Attach BEFORE the surface's own background/clip modifiers. */
@@ -879,8 +876,7 @@ private fun BackChip(onClick: () -> Unit) {
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
-                }
-                .premiumShadow(22.dp, ShadowTier.Chip, circle = true),
+                },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 SurfaceGradientOverlay(22.dp, Modifier.fillMaxSize())
@@ -2638,7 +2634,7 @@ private fun SettingsGroupLabel(text: String) {
             fontWeight = FontWeight.SemiBold,
         ),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = SpaceSubToContent, bottom = SpaceTitleToSub),
+        modifier = Modifier.padding(bottom = 12.dp),
     )
 }
 
@@ -2659,7 +2655,7 @@ private fun SettingsRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(vertical = 14.dp),
+                .padding(vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconTile(icon, size = 24, tile = 48)
@@ -3948,7 +3944,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             .padding(
                 start = SpaceScreen,
                 end = SpaceScreen,
-                top = SpaceScreen,
+                top = SpaceTop,
                 bottom = if (isFixedLayout) SpaceScreen else 0.dp,
             )
     ) {
@@ -5114,22 +5110,56 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Column(
+                    val settingsAppearance: @Composable () -> Unit = {
+                        Column {
+                            SettingsGroupLabel("Appearance")
+                            appearancePicker()
+                        }
+                    }
+                    val settingsFiles: @Composable () -> Unit = {
+                        Column {
+                            SettingsGroupLabel("Files")
+                            SettingsRow(
+                                icon = "folder",
+                                label = "Files go to",
+                                sub = receiveFolder,
+                                onClick = { treePicker.launch(null) },
+                            )
+                        }
+                    }
+                    BoxWithConstraints(
                         Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .verticalScroll(screenScroll)
-                            .padding(bottom = SpaceScreen),
+                            .weight(1f),
                     ) {
-                    SettingsGroupLabel("Appearance")
-                    appearancePicker()
-                    SettingsGroupLabel("Files")
-                    SettingsRow(
-                        icon = "folder",
-                        label = "Files go to",
-                        sub = receiveFolder,
-                        onClick = { treePicker.launch(null) },
-                    )
+                        // Only two sparse groups: distribute them across
+                        // the viewport with generous gaps so the page
+                        // doesn't bunch at the top; scroll on short
+                        // viewports.
+                        if (maxHeight >= 520.dp) {
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(top = 20.dp, bottom = SpaceScreen),
+                            ) {
+                                Spacer(Modifier.weight(0.16f))
+                                settingsAppearance()
+                                Spacer(Modifier.weight(0.46f))
+                                settingsFiles()
+                                Spacer(Modifier.weight(0.38f))
+                            }
+                        } else {
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(screenScroll)
+                                    .padding(top = SpaceSubToContent, bottom = SpaceScreen),
+                            ) {
+                                settingsAppearance()
+                                Spacer(Modifier.height(32.dp))
+                                settingsFiles()
+                            }
+                        }
                     }
                     // Advanced tools are hidden from Settings: rarely
                     // used, so the full console is reachable only from

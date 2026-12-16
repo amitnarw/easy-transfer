@@ -1117,6 +1117,35 @@ on Home/Pick tiles/cards/dialogs. Reset to System theme, Home
 idle, no service running; test history cleared; desktop app
 closed. Desktop untouched (port still gated on owner verdict).
 
+**Owner feedback round 8 (Increment K, 2026-12-16):** softer
+shadows, border-only back chip, tighter top gap, distributed
+Settings spacing. Android only.
+
+- **Softer shadows:** `shadowSpec` retuned to a whisper-quiet
+  contact layer (Light α 0.028–0.04, blur 14–16dp, dy 2–3dp) under
+  a wide diffused ambient layer (Light α 0.075–0.12, blur
+  32–44dp, dy 8–14dp); Dark α lowered from 0.55–0.72 to
+  0.34–0.46. The tight 4–5dp contact ring that read as a grey rim
+  is gone; API < 28 fallback elevations lowered (4/5/8dp).
+- **Back chip:** `premiumShadow` removed from `BackChip`; frosted
+  tint, hairline border and gradient sheen stay. The now-unused
+  `Chip` shadow tier was deleted.
+- **Top gap halved:** new `SpaceTop = 12.dp` used as the root
+  column's top padding (was the 24dp `SpaceScreen` gutter); side
+  and bottom gutters remain 24dp.
+- **Settings rhythm:** group labels use bottom-only 12dp spacing
+  (`top` moved to layout), row vertical padding 14→20dp, and the
+  body distributes the two sparse groups (Appearance, Files)
+  across the available height with weighted spacers (slight top
+  bias, bottom 24dp gutter). Viewports below 520dp tall fall back
+  to a scrolling column with a fixed 32dp gap.
+
+Verified on-device 2026-12-16 on A024, Light + Dark: soft diffuse
+shadow under the Receive card/Home tiles (no dark rim), border-only
+BackChip, reduced status-bar-to-content gap on Home and Settings,
+Settings sections spread down the page in both themes. Reset to
+System theme, Home idle, no service running. Desktop untouched.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
