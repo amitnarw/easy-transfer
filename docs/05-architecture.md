@@ -45,7 +45,7 @@
 | `transport` | LAN TCP+TLS (`rustls`), QUIC (`quinn`), WebRTC data channel client, TURN client | 🟡 LAN TCP+TLS + WAN AEAD tunnel via signaling (2026-12-12); iroh direct primary since Phase 3 — gates 1–3 PASS (2026-12-13), behind the `BoxedStream` seam (see `14-p3-wan-design.md`/`15-p3-phase3-spike.md`); ❌ QUIC/WebRTC direct P2P in the shipped path — WebRTC preserved (P4-forced for browser), no paid TURN (free-only) |
 | `transfer` | Streaming sender/receiver, parallel chunk streams, flow control, cancel | 🟡 single-stream sender/receiver + progress/cancel tokens; ❌ parallel streams, flow control |
 | `crypto` | BLAKE3/SHA-256 verification, X25519 device keys, PAKE session keys (WAN) | 🟡 BLAKE3 + Ed25519 device identity/cert pinning (2026-12-12); ❌ PAKE/X25519 (WAN phases) |
-| `store` | On-disk bitmap persistence, partial-file management, history DB | 🟡 bitmap sidecar + partials (persist per chunk); ❌ history DB |
+| `store` | On-disk bitmap persistence, partial-file management, history DB | 🟡 bitmap sidecar + partials (persist per chunk); ✅ history journal shipped 2026-12-16 as per-app stores (Android `TransferHistory.kt`, desktop `transfer_history.json` in app config dir; engine `history DB` module still ❌ — shells record settled transfers incl. failures, cap 200, History screens on both apps) |
 
 Shells: Android (UniFFI + foreground service) ✅ implemented; desktop
 Tauri 🟡 first slice implemented 2026-12-11 (send/manual-peer,
