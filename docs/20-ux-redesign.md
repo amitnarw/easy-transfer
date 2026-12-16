@@ -1059,6 +1059,64 @@ staggering in, chip/badge/buttons rising after) and settled
 deleted from phone + PC, service stopped, phone on Home
 idle. Desktop untouched (port still gated on owner verdict).
 
+**Owner feedback round 7 (Increment J, 2026-12-16):** pinned
+headers, full-screen Sending, Choose-device redesign, top-right
+Clear history, premium shadows, animated device link. Android
+only.
+
+- **Pinned headers:** the back chip, title and subtitle of every
+  tall screen stay fixed at the top; only the body below scrolls
+  (Pick category/folder lists, Other ways, Far away, Settings,
+  History, Advanced console). Fixed-viewport screens (Home, Pick
+  hub, all Sending states, all Receive states, Choose device)
+  fill the column with weighted children.
+- **Sending full-screen + Doto:** the in-progress state uses the
+  same full-height spread as Receiving: title and subtitle on
+  top, the frosted DeviceArt card, the adaptive dotted ring
+  (232/200/160dp) with the Doto percent centred in the flexible
+  middle, the close hint, and a full-width "Stop sending"
+  anchored to the bottom gutter. "Sending…", "Receiving…" and
+  "Didn't finish" now use the Doto pixel face (32sp bold), like
+  Waiting/Settings/History; Choose device + History titles too.
+- **Choose device rebuilt:** Doto title, a "Files to send" frosted
+  card listing every queued file (type glyph, name, size; count +
+  total in the header, scrolls inside the card past ~4 rows),
+  then a centred "Nearby devices" group (label + device cards;
+  recently seen peers marked "Recent · Laptop"); empty state
+  centres the search pulse + Look again; a full-width "Other
+  ways to connect" is pinned to the bottom so Far away/hotspot/QR
+  never disappear once a device is found.
+- **History:** Clear history moved from the list bottom to the
+  top-right of the pinned header row (same row as the back
+  chip); shown only while the journal has entries.
+- **Premium shadow system:** one `premiumShadow` modifier draws
+  two soft layers behind every raised surface (tight contact
+  shadow + wide low ambient shadow) in cool ink-black (Light) or
+  pure black (Dark) via BlurMaskFilter, replacing all
+  `Surface(shadowElevation)` call sites (back chip, dialogs,
+  frosted panels/destination badge, Home tiles, bento tiles,
+  folder tiles, device rows, history rows, picker cards,
+  Choose-device files card, Done chip). API < 28 falls back to
+  platform elevation.
+- **DeviceArt + Wi-Fi animation:** the connector is rebuilt as an
+  edge-to-edge evenly pitched dotted track between the actual
+  device footprints (laptop 116dp, phone 44dp) with a Canvas
+  Wi-Fi beacon at centre whose three arcs broadcast inner → outer
+  — slow gentle pulse in Waiting, faster/stronger with two
+  travelling dot waves flowing left → right during transfers;
+  static under reduced motion. Labels align to the outer edges
+  under each shape (no clipping).
+
+Verified on-device 2026-12-16 on A024, Light + Dark: pinned
+Downloads header while scrolling the list, full-screen Sending
+with animated beacon + adaptive ring, Done mid-animation and
+settled, Choose device with queued files + centred device card,
+Far away/Other ways, Settings, History with top-right Clear →
+borderless glass confirm → cleared empty state, soft shadows
+on Home/Pick tiles/cards/dialogs. Reset to System theme, Home
+idle, no service running; test history cleared; desktop app
+closed. Desktop untouched (port still gated on owner verdict).
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

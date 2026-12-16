@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.drawable.ColorDrawable
 import android.view.WindowManager
 import android.net.ConnectivityManager
@@ -59,6 +60,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -108,8 +110,17 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -678,6 +689,114 @@ private val CardPadH = 16.dp
 private val CardPadV = 14.dp
 private val IconGap = 12.dp
 
+/**
+ * Premium layered shadow system: every raised surface draws TWO soft
+ * layers behind its shape — a tight contact shadow and a wide, low
+ * ambient shadow — in a cool ink-black (Light) or pure black (Dark)
+ * instead of Material's default grey elevation. Replaces every
+ * `Surface(shadowElevation = …)`. API < 28 falls back to the platform
+ * elevation shadow (BlurMaskFilter needs hardware-accelerated canvas
+ * support introduced in P).
+ */
+private enum class ShadowTier { Chip, Card, Raised, Dialog }
+
+private data class ShadowSpec(
+    val ambientAlpha: Float,
+    val ambientBlur: Float,
+    val ambientDy: Float,
+    val contactAlpha: Float,
+    val contactBlur: Float,
+    val contactDy: Float,
+)
+
+private fun shadowSpec(tier: ShadowTier, dark: Boolean): ShadowSpec = when (tier) {
+    ShadowTier.Chip -> if (dark) {
+        ShadowSpec(0.55f, 10f, 3f, 0.45f, 3f, 1f)
+    } else {
+        ShadowSpec(0.10f, 10f, 3f, 0.08f, 3f, 1f)
+    }
+    ShadowTier.Card -> if (dark) {
+        ShadowSpec(0.55f, 18f, 6f, 0.45f, 4f, 1.5f)
+    } else {
+        ShadowSpec(0.12f, 18f, 6f, 0.08f, 4f, 1.5f)
+    }
+    ShadowTier.Raised -> if (dark) {
+        ShadowSpec(0.62f, 24f, 8f, 0.50f, 5f, 2f)
+    } else {
+        ShadowSpec(0.16f, 24f, 8f, 0.10f, 5f, 2f)
+    }
+    ShadowTier.Dialog -> if (dark) {
+        ShadowSpec(0.72f, 36f, 14f, 0.55f, 8f, 3f)
+    } else {
+        ShadowSpec(0.22f, 36f, 14f, 0.12f, 8f, 3f)
+    }
+}
+
+private val ShadowLightInk = Color(0xFF0B1526)
+
+private fun ShadowTier.fallbackElevation(): Dp = when (this) {
+    ShadowTier.Chip -> 3.dp
+    ShadowTier.Card -> 6.dp
+    ShadowTier.Raised -> 8.dp
+    ShadowTier.Dialog -> 12.dp
+}
+
+/** Attach BEFORE the surface's own background/clip modifiers. */
+@Composable
+private fun Modifier.premiumShadow(
+    corner: Dp,
+    tier: ShadowTier,
+    circle: Boolean = false,
+): Modifier {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        val shape = if (circle) CircleShape else RoundedCornerShape(corner)
+        return this.shadow(tier.fallbackElevation(), shape, clip = false)
+    }
+    return this.drawBehind {
+        val spec = shadowSpec(tier, dark)
+        val color = if (dark) Color.Black else ShadowLightInk
+        val r = if (circle) size.minDimension / 2f else corner.toPx()
+        val outline = Path().apply {
+            if (circle) {
+                addOval(Rect(0f, 0f, size.width, size.height))
+            } else {
+                addRoundRect(
+                    RoundRect(
+                        0f, 0f, size.width, size.height,
+                        CornerRadius(r, r),
+                    ),
+                )
+            }
+        }.asAndroidPath()
+        drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            val ambient = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color.copy(alpha = spec.ambientAlpha).toArgb()
+                maskFilter = BlurMaskFilter(
+                    spec.ambientBlur.dp.toPx(),
+                    BlurMaskFilter.Blur.NORMAL,
+                )
+            }
+            native.save()
+            native.translate(0f, spec.ambientDy.dp.toPx())
+            native.drawPath(outline, ambient)
+            native.restore()
+            val contact = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color.copy(alpha = spec.contactAlpha).toArgb()
+                maskFilter = BlurMaskFilter(
+                    spec.contactBlur.dp.toPx(),
+                    BlurMaskFilter.Blur.NORMAL,
+                )
+            }
+            native.save()
+            native.translate(0f, spec.contactDy.dp.toPx())
+            native.drawPath(outline, contact)
+            native.restore()
+        }
+    }
+}
+
 /** Bare icon with a fixed footprint for row alignment — no ring,
  *  no filled disc (owner rule: icons never wear a border). One
  *  vocabulary everywhere (categories, devices, file rows). */
@@ -755,13 +874,13 @@ private fun BackChip(onClick: () -> Unit) {
             color = glassTint(),
             contentColor = MaterialTheme.colorScheme.onSurface,
             border = glassBorder(),
-            shadowElevation = 4.dp,
             modifier = Modifier
                 .size(44.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
-                },
+                }
+                .premiumShadow(22.dp, ShadowTier.Chip, circle = true),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 SurfaceGradientOverlay(22.dp, Modifier.fillMaxSize())
@@ -951,11 +1070,11 @@ private fun GlassDialog(
                         scaleX = enter.value
                         scaleY = enter.value
                         alpha = fade
-                    },
+                    }
+                    .premiumShadow(24.dp, ShadowTier.Dialog),
                 shape = RoundedCornerShape(24.dp),
                 color = glassTint(),
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 12.dp,
             ) {
                 Box {
                     SurfaceGradientOverlay(24.dp, Modifier.matchParentSize())
@@ -1049,11 +1168,11 @@ private fun ExitConfirmDialog(
                         scaleX = enter.value
                         scaleY = enter.value
                         alpha = fade
-                    },
+                    }
+                    .premiumShadow(24.dp, ShadowTier.Dialog),
                 shape = RoundedCornerShape(24.dp),
                 color = glassTint(),
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 12.dp,
             ) {
                 Box {
                     SurfaceGradientOverlay(24.dp, Modifier.matchParentSize())
@@ -1195,36 +1314,141 @@ private fun DeviceShape(kind: String) {
     }
 }
 
-/** One run of travelling dots (3) on a device-art link. */
+/** Rendered footprint of each DeviceShape, so the link can run edge
+ *  to edge from the laptop outline (116dp) to the phone (44dp). */
+private fun deviceShapeWidthDp(kind: String): Int = when (kind) {
+    "phone" -> 44
+    "laptop", "tv" -> 116
+    else -> 60
+}
+
+/**
+ * The animated connector between the two devices: an evenly pitched
+ * dotted track running edge to edge with a Wi-Fi beacon at its centre.
+ * The beacon's three arcs broadcast in sequence (inner -> outer) — a
+ * gentle slow pulse while idle and a stronger, faster one during a
+ * transfer, when dot waves also travel left -> right along the track.
+ * Static under reduced motion.
+ */
 @Composable
-private fun DotRun(active: Boolean, phase: Float, modifier: Modifier) {
-    val ink = MaterialTheme.colorScheme.onSurfaceVariant
-    Canvas(modifier.height(16.dp)) {
-        val n = 3
-        val step = size.width / (n + 0.5f)
-        for (i in 0 until n) {
-            val t = (i + 0.75f) / (n + 0.5f)
-            val wave = if (active) {
-                val d = ((phase - t) % 1f + 1f) % 1f
-                val dist = minOf(d, 1f - d)
-                1f - (dist * 2.4f).coerceAtMost(1f)
-            } else {
-                0f
+private fun DeviceLink(active: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val reduceMotion = remember {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (t: Throwable) {
+            false
+        }
+    }
+    val ink = MaterialTheme.colorScheme.onSurface
+    val transition = rememberInfiniteTransition(label = "deviceLink")
+    val wave by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(if (active) 1100 else 2600, easing = LinearEasing),
+            RepeatMode.Restart,
+        ),
+        label = "linkWave",
+    )
+    Canvas(modifier) {
+        val cy = size.height / 2f
+        val midX = size.width / 2f
+        val gap = 11.dp.toPx()
+        val count = maxOf(3, ((size.width - gap) / gap).toInt() + 1)
+        val span = (count - 1) * gap
+        val startX = (size.width - span) / 2f
+        val clear = 22.dp.toPx()
+        // Evenly pitched dots across the whole connector (the beacon
+        // centre is left clear so the arcs read cleanly).
+        for (i in 0 until count) {
+            val x = startX + i * gap
+            if (kotlin.math.abs(x - midX) < clear) continue
+            val frac = if (count > 1) i / (count - 1f) else 0.5f
+            var alpha = 0.30f
+            var radius = 1.8.dp.toPx()
+            if (active && !reduceMotion) {
+                // Two soft glows sweeping sender -> receiver.
+                var w = 0f
+                for (k in 0..1) {
+                    val ph = (wave + k * 0.5f) % 1f
+                    val d = ((ph - frac) % 1f + 1f) % 1f
+                    w = maxOf(w, (1f - minOf(d, 1f - d) * 3.0f).coerceIn(0f, 1f))
+                }
+                alpha += w * 0.72f
+                radius *= 1f + w * 0.60f
             }
-            val alpha = if (active) 0.3f + 0.7f * wave else 0.55f
             drawCircle(
                 color = ink.copy(alpha = alpha),
-                radius = 2.dp.toPx() * (if (active) 0.8f + 0.45f * wave else 1f),
-                center = Offset(step * (i + 0.75f), size.height / 2f),
+                radius = radius,
+                center = Offset(x, cy),
             )
         }
+        // Wi-Fi beacon: soft glow when active, arcs pulsing inner ->
+        // outer, and the base dot.
+        val bx = midX
+        val baseY = cy + 9.dp.toPx()
+        val strength = if (active) 1f else 0.62f
+        if (active) {
+            val glow = if (reduceMotion) {
+                0.5f
+            } else {
+                0.5f + 0.5f * sin((wave * 2 * PI).toFloat())
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(ink.copy(alpha = 0.10f * glow), Color.Transparent),
+                    center = Offset(bx, cy),
+                    radius = 20.dp.toPx(),
+                ),
+                radius = 20.dp.toPx(),
+                center = Offset(bx, cy),
+            )
+        }
+        val radii = listOf(8f, 13.5f, 19f)
+        for ((i, rDp) in radii.withIndex()) {
+            val r = rDp.dp.toPx()
+            val pulse = if (reduceMotion) {
+                0.55f
+            } else {
+                val t = ((wave + i * 0.20f) % 1f + 1f) % 1f
+                0.5f - 0.5f * cos((t * 2 * PI).toFloat())
+            }
+            val alpha = 0.26f + (0.36f + 0.38f * strength) * pulse * strength
+            drawArc(
+                color = ink.copy(alpha = alpha.coerceIn(0f, 1f)),
+                startAngle = 225f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(bx - r, baseY - r),
+                size = androidx.compose.ui.geometry.Size(r * 2, r * 2),
+                style = Stroke(
+                    width = (2.2f + 0.5f * pulse).dp.toPx(),
+                    cap = StrokeCap.Round,
+                ),
+            )
+        }
+        val dotAlpha = if (reduceMotion) {
+            0.72f
+        } else {
+            0.55f + 0.45f * (0.5f - 0.5f * cos(((wave + 0.55f) % 1f * 2 * PI).toFloat()))
+        }
+        drawCircle(
+            color = ink.copy(alpha = dotAlpha),
+            radius = 2.4.dp.toPx(),
+            center = Offset(bx, baseY),
+        )
     }
 }
 
 /**
- * Device-to-device line art: proper phone/laptop outlines, a
- * dotted Wi-Fi link between them (dots travel while [active]),
- * and the real device names underneath.
+ * Device-to-device line art: proper phone/laptop outlines, the
+ * animated dotted Wi-Fi link running edge to edge between them, and
+ * the real device names centred under each shape.
  */
 @Composable
 private fun DeviceArt(
@@ -1234,61 +1458,48 @@ private fun DeviceArt(
     rightLabel: String,
     active: Boolean = false,
 ) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val transition = rememberInfiniteTransition(label = "deviceDots")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            tween(1400, easing = LinearEasing),
-            RepeatMode.Restart,
-        ),
-        label = "dotPhase",
+    val leftW = deviceShapeWidthDp(left).dp
+    val rightW = deviceShapeWidthDp(right).dp
+    val labelStyle = MaterialTheme.typography.bodySmall.copy(
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
     )
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.weight(1f),
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            DeviceShape(left)
-            Spacer(Modifier.height(6.dp))
+            Box(Modifier.width(leftW), contentAlignment = Alignment.Center) {
+                DeviceShape(left)
+            }
+            DeviceLink(
+                active = active,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 2.dp)
+                    .height(88.dp),
+            )
+            Box(Modifier.width(rightW), contentAlignment = Alignment.Center) {
+                DeviceShape(right)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth()) {
             Text(
                 leftLabel,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                ),
+                style = labelStyle,
                 maxLines = 1,
-                softWrap = false,
-                textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.weight(1f),
             )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1.1f).padding(horizontal = 4.dp),
-        ) {
-            DotRun(active, phase, Modifier.weight(1f))
-            EtIcon("wifi", size = 22, tint = muted)
-            DotRun(active, phase, Modifier.weight(1f))
-        }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.weight(1f),
-        ) {
-            DeviceShape(right)
-            Spacer(Modifier.height(6.dp))
             Text(
                 rightLabel,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                ),
+                style = labelStyle,
                 maxLines = 1,
-                softWrap = false,
-                textAlign = TextAlign.Center,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -1530,9 +1741,8 @@ private fun FrostedPanel(
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = glassTint(),
-        shadowElevation = 6.dp,
         border = glassBorder(),
-        modifier = modifier,
+        modifier = modifier.premiumShadow(28.dp, ShadowTier.Card),
     ) {
         Box {
             SurfaceGradientOverlay(28.dp, Modifier.matchParentSize())
@@ -1700,13 +1910,13 @@ private fun HomeTile(
             } else {
                 glassBorder()
             },
-            shadowElevation = if (filled) 8.dp else 5.dp,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
-                },
+                }
+                .premiumShadow(28.dp, ShadowTier.Raised),
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 SurfaceGradientOverlay(28.dp)
@@ -2159,11 +2369,11 @@ private fun PickCategoryTile(
         onClick = onClick,
         shape = RoundedCornerShape(28.dp),
         color = glassTint(),
-        shadowElevation = 5.dp,
         border = glassBorder(),
         modifier = modifier
             .then(if (heightDp > 0) Modifier.height(heightDp.dp) else Modifier.fillMaxHeight())
-            .StaggerIn(staggerIndex),
+            .StaggerIn(staggerIndex)
+            .premiumShadow(28.dp, ShadowTier.Card),
     ) {
         Box(Modifier.fillMaxSize()) {
             SurfaceGradientOverlay(28.dp)
@@ -2374,9 +2584,8 @@ private fun DeviceCardRow(
         // elevation and a cylindrical gradient, hairline border.
         color = glassTint(),
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 6.dp,
         border = glassBorder(selected),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().premiumShadow(24.dp, ShadowTier.Card),
     ) {
         Box {
             SurfaceGradientOverlay(24.dp)
@@ -2519,10 +2728,10 @@ private fun HistoryRow(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = glassTint(),
-        shadowElevation = 4.dp,
         border = glassBorder(),
         modifier = modifier
             .fillMaxWidth()
+            .premiumShadow(20.dp, ShadowTier.Card)
             .clickable(enabled = clickable, onClick = onClick),
     ) {
         Box {
@@ -3719,15 +3928,16 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
         label = "screenNav",
     ) { key ->
     val screenScroll = remember(key) { ScrollState(0) }
-    // Fixed-viewport screens (home, pick hub, sending done/failed,
-    // receive) fill the inset column with weighted children — no
-    // magic screenHeightDp arithmetic, so the bottom gap is the
-    // same 24dp gutter everywhere. Tall/list screens scroll.
+    // Fixed-viewport screens fill the inset column with weighted
+    // children (the bottom gap is the same 24dp gutter everywhere);
+    // tall/list screens pin their header (back chip + title) and
+    // scroll only the body below it.
     val isFixedLayout = when (key) {
         "home" -> true
         "pick" -> pickKind == null
-        "sending" -> sendOutcome == "done" || sendOutcome == "failed"
+        "sending" -> true
         "receive" -> true
+        "device" -> true
         else -> false
     }
     Column(
@@ -3735,15 +3945,11 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .then(
-                if (isFixedLayout) Modifier
-                else Modifier.verticalScroll(screenScroll),
-            )
             .padding(
                 start = SpaceScreen,
                 end = SpaceScreen,
                 top = SpaceScreen,
-                bottom = SpaceScreen,
+                bottom = if (isFixedLayout) SpaceScreen else 0.dp,
             )
     ) {
         if (key != "advanced") {
@@ -3879,7 +4085,6 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.height(SpaceSubToContent))
                     }
                     if (pickKind == null) {
                         // Bento board: two big tiles, one wide tile,
@@ -3948,7 +4153,17 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             }
                         }
                         }
-                    } else if (pickLoading) {
+                    } else {
+                    // Category/folder list: the header above stays
+                    // pinned; only this body scrolls.
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(screenScroll)
+                            .padding(top = SpaceSubToContent, bottom = SpaceScreen),
+                    ) {
+                    if (pickLoading) {
                         PickSkeleton(
                             grid = pickKind == "Photos" || pickKind == "Videos",
                             reduceMotion = reduceMotion,
@@ -3958,9 +4173,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             Surface(
                                 shape = RoundedCornerShape(24.dp),
                                 color = glassTint(),
-                                shadowElevation = 6.dp,
                                 border = glassBorder(),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth()
+                                    .premiumShadow(24.dp, ShadowTier.Card),
                             ) {
                                 Box {
                                     SurfaceGradientOverlay(24.dp)
@@ -4028,11 +4243,11 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                             onClick = { tapPickEntry(entry) },
                                             shape = RoundedCornerShape(24.dp),
                                             color = glassTint(),
-                                            shadowElevation = 4.dp,
                                             border = glassBorder(),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(120.dp)
+                                                .premiumShadow(24.dp, ShadowTier.Card)
                                                 .StaggerIn(minOf(rowIndex * 2 + colIndex, 8)),
                                         ) {
                                             Box(Modifier.fillMaxSize()) {
@@ -4158,13 +4373,13 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                     if (pickChecked.isNotEmpty() || staging) {
                         Spacer(Modifier.height(96.dp))
                     }
-                    if (pickKind != null) {
-                        Spacer(Modifier.height(SpaceItem))
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-                                Text("Browse any file…")
-                            }
+                    Spacer(Modifier.height(SpaceItem))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                            Text("Browse any file…")
                         }
+                    }
+                    }
                     }
                 }
                 "device" -> {
@@ -4172,103 +4387,208 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         screen = if (queuedFiles.isEmpty()) "home" else "pick"
                     })
                     Spacer(Modifier.height(SpaceAfterHeader))
-                    Text("Choose device", style = MaterialTheme.typography.headlineMedium)
-                    Spacer(Modifier.height(SpaceTitleToSub))
+                    Text(
+                        "Choose device",
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = DotoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 32.sp,
+                            lineHeight = 36.sp,
+                        ),
+                    )
                     val totalBytes = queuedFiles.sumOf { it.length() }
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = glassTint(),
-                        shadowElevation = 4.dp,
-                        border = glassBorder(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Box {
-                            SurfaceGradientOverlay(20.dp)
-                            Row(
-                                Modifier.padding(horizontal = CardPadH, vertical = CardPadV),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                EtIcon(
-                                    if (queuedFiles.size == 1) {
-                                        fileIconForName(queuedFiles.first().name)
-                                    } else {
-                                        "file"
-                                    },
-                                    size = 28,
-                                )
-                                Spacer(Modifier.size(IconGap))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        if (queuedFiles.size == 1) {
-                                            queuedFiles.first().name
-                                        } else {
-                                            "${queuedFiles.size} files"
-                                        },
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (totalBytes > 0) {
-                                        Spacer(Modifier.height(2.dp))
+                    // What is about to go: one frosted card with every
+                    // queued file listed (the list scrolls inside the
+                    // card once it has more than ~3 rows).
+                    if (queuedFiles.isNotEmpty()) {
+                        Spacer(Modifier.height(SpaceSubToContent))
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = glassTint(),
+                            border = glassBorder(),
+                            modifier = Modifier.fillMaxWidth()
+                                .premiumShadow(24.dp, ShadowTier.Card),
+                        ) {
+                            Box {
+                                SurfaceGradientOverlay(24.dp, Modifier.matchParentSize())
+                                Column(
+                                    Modifier.padding(
+                                        horizontal = CardPadH,
+                                        vertical = CardPadV,
+                                    ),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Text(
-                                            formatPickSize(totalBytes).uppercase(),
+                                            "FILES TO SEND",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                letterSpacing = 0.7.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                letterSpacing = 0.9.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                             ),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            "${queuedFiles.size} " +
+                                                (if (queuedFiles.size == 1) "file" else "files") +
+                                                if (totalBytes > 0) {
+                                                    " · ${formatPickSize(totalBytes)}"
+                                                } else {
+                                                    ""
+                                                },
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                letterSpacing = 0.5.sp,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(SpaceTitleToSub))
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 156.dp)
+                                            .verticalScroll(rememberScrollState()),
+                                    ) {
+                                        queuedFiles.forEachIndexed { index, file ->
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                EtIcon(fileIconForName(file.name), size = 22)
+                                                Spacer(Modifier.size(IconGap))
+                                                Text(
+                                                    file.name,
+                                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                                        fontWeight = FontWeight.Medium,
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Spacer(Modifier.size(10.dp))
+                                                Text(
+                                                    formatPickSize(file.length()).uppercase(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        letterSpacing = 0.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            if (index < queuedFiles.lastIndex) {
+                                                HorizontalDivider(
+                                                    color = MaterialTheme.colorScheme.outline
+                                                        .copy(alpha = 0.30f),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(SpaceSubToContent))
                     val mergedDevices = discovered +
                         recentPeers.filter { r -> discovered.none { it.address == r.address } }
+                    val nearbyLabel: @Composable () -> Unit = {
+                        Text(
+                            "NEARBY DEVICES",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                letterSpacing = 0.9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     if (mergedDevices.isEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Empty state fills the flexible middle so the
+                        // screen stays balanced top to bottom.
+                        Column(
+                            Modifier.fillMaxWidth().weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            nearbyLabel()
+                            Spacer(Modifier.height(SpaceSubToContent))
                             SearchPulse()
-                            Spacer(Modifier.size(12.dp))
+                            Spacer(Modifier.height(SpaceItem))
                             Text(
-                                "Looking for devices… Make sure your laptop is " +
-                                    "open and on the same Wi-Fi.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.weight(1f),
+                                "Looking for devices…",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                textAlign = TextAlign.Center,
                             )
-                        }
-                        Spacer(Modifier.height(SpaceItem))
-                        Button(
-                            onClick = { ensureDiscover() },
-                            modifier = Modifier.fillMaxWidth().height(ButtonHeight),
-                            shape = RoundedCornerShape(20.dp),
-                        ) { Text("Look again") }
-                        Spacer(Modifier.height(SpaceTitleToSub))
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TextButton(onClick = { screen = "otherways" }) {
-                                Text("Laptop not showing? Other ways to connect")
-                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Make sure your laptop is open and on the same Wi-Fi.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(SpaceSubToContent))
+                            Button(
+                                onClick = { ensureDiscover() },
+                                modifier = Modifier.fillMaxWidth().height(ButtonHeight),
+                                shape = RoundedCornerShape(20.dp),
+                            ) { Text("Look again", style = MaterialTheme.typography.titleMedium) }
                         }
                     } else {
-                        mergedDevices.forEachIndexed { index, p ->
-                            val name = p.label.substringBefore(" (").ifBlank { p.label }
-                            // Pop in staggered as devices are discovered.
-                            Box(Modifier.StaggerIn(index)) {
-                                DeviceCardRow(
-                                    kind = deviceKind(p.label),
-                                    name = name,
-                                    sub = deviceKind(p.label).replaceFirstChar { it.uppercase() },
-                                    selected = false,
-                                    onClick = { sendStagedTo(p) },
-                                )
-                            }
-                            if (index < mergedDevices.lastIndex) {
-                                Spacer(Modifier.height(SpaceItem))
+                        // Centred when the list is short, scrolls inside
+                        // the middle band when there are many devices.
+                        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = maxHeight)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                nearbyLabel()
+                                Spacer(Modifier.height(SpaceTitleToSub))
+                                mergedDevices.forEachIndexed { index, p ->
+                                    val name = p.label.substringBefore(" (").ifBlank { p.label }
+                                    val kind = deviceKind(p.label)
+                                    val kindLabel = kind.replaceFirstChar { it.uppercase() }
+                                    val isDiscovered =
+                                        discovered.any { it.address == p.address }
+                                    // Pop in staggered as devices are discovered.
+                                    Box(Modifier.StaggerIn(index)) {
+                                        DeviceCardRow(
+                                            kind = kind,
+                                            name = name,
+                                            sub = if (isDiscovered) {
+                                                kindLabel
+                                            } else {
+                                                "Recent · $kindLabel"
+                                            },
+                                            selected = false,
+                                            onClick = { sendStagedTo(p) },
+                                        )
+                                    }
+                                    if (index < mergedDevices.lastIndex) {
+                                        Spacer(Modifier.height(SpaceItem))
+                                    }
+                                }
                             }
                         }
                     }
+                    // Always reachable: the Far-away / hotspot / QR
+                    // options no longer disappear once a device shows up.
+                    Spacer(Modifier.height(SpaceItem))
+                    Button(
+                        onClick = { screen = "otherways" },
+                        modifier = Modifier.fillMaxWidth().height(ButtonHeight),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    ) { Text("Other ways to connect", style = MaterialTheme.typography.titleMedium) }
                 }
                 "sending" -> {
                     val peerName = (discovered + recentPeers)
@@ -4303,9 +4623,9 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                         Surface(
                                             shape = RoundedCornerShape(20.dp),
                                             color = glassTint(),
-                                            shadowElevation = 4.dp,
                                             border = glassBorder(),
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier.fillMaxWidth()
+                                                .premiumShadow(20.dp, ShadowTier.Card),
                                         ) {
                                             Box {
                                                 SurfaceGradientOverlay(
@@ -4394,7 +4714,12 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
                                         "Didn’t finish",
-                                        style = MaterialTheme.typography.headlineMedium,
+                                        style = MaterialTheme.typography.headlineMedium.copy(
+                                            fontFamily = DotoFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 32.sp,
+                                            lineHeight = 36.sp,
+                                        ),
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
@@ -4424,27 +4749,33 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             ) { Text("Home") }
                         }
                         else -> {
+                            // Full-screen sending layout: back + title +
+                            // summary on top, the frosted device card
+                            // under them, the adaptive ring centred in
+                            // the flexible middle, and "Stop sending"
+                            // anchored at the bottom gutter.
                             BackChip(onClick = { screen = "home" })
                             Spacer(Modifier.height(SpaceAfterHeader))
                             Text(
                                 "Sending…",
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontFamily = DotoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 32.sp,
+                                    lineHeight = 36.sp,
+                                ),
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Spacer(Modifier.height(SpaceTitleToSub))
                             Text(
-                                "$filesSummary to $peerName" +
-                                    if (transferProgress >= 0f) {
-                                        " — ${(transferProgress * 100).toInt()}%"
-                                    } else {
-                                        ""
-                                    },
+                                "$filesSummary to $peerName",
                                 style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Spacer(Modifier.height(SpaceItem))
+                            Spacer(Modifier.height(SpaceSubToContent))
                             FrostedPanel(Modifier.fillMaxWidth()) {
                                 Box(
                                     Modifier.padding(
@@ -4465,42 +4796,55 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(SpaceSubToContent))
-                            Box(
-                                Modifier.fillMaxWidth(),
+                            BoxWithConstraints(
+                                Modifier.fillMaxWidth().weight(1f),
                                 contentAlignment = Alignment.Center,
                             ) {
+                                val ringSize = when {
+                                    maxHeight >= 240.dp -> 232
+                                    maxHeight >= 190.dp -> 200
+                                    else -> 160
+                                }
                                 GlyphRing(
                                     progress = if (transferProgress >= 0f) {
                                         transferProgress.coerceIn(0f, 1f)
                                     } else {
                                         null
                                     },
+                                    sizeDp = ringSize,
                                 )
                                 if (transferProgress >= 0f) {
                                     Text(
                                         "${(transferProgress * 100).toInt()}%",
-                                        style = MaterialTheme.typography.headlineLarge.copy(fontFamily = DotoFamily),
+                                        style = MaterialTheme.typography.headlineLarge.copy(
+                                            fontFamily = DotoFamily,
+                                        ),
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(SpaceItem))
                             Text(
                                 "You can close this and come back.",
                                 style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Spacer(Modifier.height(SpaceSubToContent))
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                TextButton(onClick = {
+                            Spacer(Modifier.height(SpaceItem))
+                            Button(
+                                onClick = {
                                     val intent = Intent(context, TransferService::class.java).apply {
                                         action = TransferService.ACTION_CANCEL
                                     }
                                     ContextCompat.startForegroundService(context, intent)
                                     log("cancel requested")
-                                }) { Text("Stop sending") }
-                            }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(ButtonHeight),
+                                shape = RoundedCornerShape(20.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) { Text("Stop sending", style = MaterialTheme.typography.titleMedium) }
                         }
                     }
                 }
@@ -4568,11 +4912,16 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             Column(Modifier.fillMaxWidth().weight(1f)) {
                                 Text(
                                     "Receiving…",
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontFamily = DotoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 32.sp,
+                                        lineHeight = 36.sp,
+                                    ),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                Spacer(Modifier.height(SpaceItem))
+                                Spacer(Modifier.height(SpaceSubToContent))
                                 FrostedPanel(Modifier.fillMaxWidth()) {
                                     Box(
                                         Modifier.padding(
@@ -4696,7 +5045,13 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         "Other ways to connect",
                         style = MaterialTheme.typography.headlineMedium,
                     )
-                    Spacer(Modifier.height(SpaceSubToContent))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(screenScroll)
+                            .padding(top = SpaceSubToContent, bottom = SpaceScreen),
+                    ) {
                     DeviceCardRow(
                         kind = "globe",
                         name = "Far away",
@@ -4737,6 +5092,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     ) { Text("Scan a code") }
+                    }
                 }
                 "settings" -> {
                     // Nothing OS settings: circular back chip, big
@@ -4758,6 +5114,13 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(screenScroll)
+                            .padding(bottom = SpaceScreen),
+                    ) {
                     SettingsGroupLabel("Appearance")
                     appearancePicker()
                     SettingsGroupLabel("Files")
@@ -4767,13 +5130,28 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         sub = receiveFolder,
                         onClick = { treePicker.launch(null) },
                     )
+                    }
                     // Advanced tools are hidden from Settings: rarely
                     // used, so the full console is reachable only from
                     // the Far-away one-time setup button, where it is
                     // actually needed.
                 }
                 "history" -> {
-                    BackChip(onClick = { screen = "home" })
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BackChip(onClick = { screen = "home" })
+                        Spacer(Modifier.weight(1f))
+                        if (historyEntries.isNotEmpty()) {
+                            TextButton(onClick = { showClearHistory = true }) {
+                                Text(
+                                    "Clear history",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(SpaceAfterHeader))
                     Text(
                         "History",
@@ -4790,7 +5168,13 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(SpaceSubToContent))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(screenScroll)
+                            .padding(top = SpaceSubToContent, bottom = SpaceScreen),
+                    ) {
                     if (historyEntries.isEmpty()) {
                         Text(
                             "No transfers yet. Send or receive a file and " +
@@ -4812,10 +5196,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                                 Spacer(Modifier.height(SpaceItem))
                             }
                         }
-                        Spacer(Modifier.height(SpaceItem))
-                        TextButton(onClick = { showClearHistory = true }) {
-                            Text("Clear history")
-                        }
+                    }
                     }
                 }
                 "far" -> {
@@ -4827,7 +5208,13 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         "No typing here. Show a code or scan one, pick a file, tap Send.",
                         style = MaterialTheme.typography.bodyLarge,
                     )
-                    Spacer(Modifier.height(SpaceSubToContent))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(screenScroll)
+                            .padding(top = SpaceSubToContent, bottom = SpaceScreen),
+                    ) {
                     if (signalingUrl.isBlank()) {
                         Text(
                             "Internet sending needs a one-time setup. Tap below, then come back here — after that it is just codes and buttons.",
@@ -4897,12 +5284,19 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                         }
                     }
                     simpleProgress()
+                    }
                 }
 
             }
         } else {
         BackChip(onClick = { advanced = false })
-        Spacer(Modifier.height(SpaceAfterHeader))
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(screenScroll)
+                .padding(top = SpaceAfterHeader, bottom = SpaceScreen),
+        ) {
         Text("Look", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(SpaceTitleToSub))
         appearancePicker()
@@ -5301,6 +5695,7 @@ private fun EasyTransferScreen(themeMode: String, onThemeModeChange: (String) ->
                 "(or scan QR) in the WAN section above — works across networks incl. mobile data.",
             style = MaterialTheme.typography.bodySmall
         )
+        }
         }
     }
     }
