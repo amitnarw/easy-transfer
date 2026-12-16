@@ -1146,6 +1146,15 @@ BackChip, reduced status-bar-to-content gap on Home and Settings,
 Settings sections grouped at the top with a calm fixed rhythm. Reset to
 System theme, Home idle, no service running. Desktop untouched.
 
+**Home tile tap feedback fix (2026-12-16):** the SEND/RECEIVE
+ring burst was keyed to `pressed`, so releasing a quick tap
+cancelled it before it was ever seen — only a hold showed it. It
+is now triggered from the tile's press interaction on press-down
+and runs to completion on release; a click replays the burst from
+zero, keeps the tile in its pressed scale for 150ms, then
+navigates while the ring finishes during the outgoing screen
+transition. Holds keep their press-in animation.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

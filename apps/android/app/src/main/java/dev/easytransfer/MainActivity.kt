@@ -133,6 +133,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import kotlin.math.PI
 import kotlin.math.cos
@@ -1867,18 +1868,30 @@ private fun HomeTile(
     onClick: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    var launched by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
+        targetValue = if (pressed || launched) 0.97f else 1f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
         label = "tilePress",
     )
+    // Trigger the ring burst on press-down and let it run to
+    // completion even if the finger lifts immediately — a quick tap
+    // gets the same feedback as a hold (keying it to `pressed`
+    // cancelled the animation on release before it was ever seen).
+    var burstTick by remember { mutableStateOf(0) }
+    LaunchedEffect(interaction) {
+        interaction.interactions.collect { event ->
+            if (event is PressInteraction.Press) burstTick += 1
+        }
+    }
     val ripple = remember { Animatable(0f) }
-    LaunchedEffect(pressed) {
-        if (pressed) {
+    LaunchedEffect(burstTick) {
+        if (burstTick > 0) {
             ripple.snapTo(0f)
-            ripple.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
+            ripple.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
         }
     }
     val ink = if (filled) {
@@ -1894,8 +1907,18 @@ private fun HomeTile(
     Box(modifier = modifier.StaggerIn(staggerIndex)) {
         Surface(
             onClick = {
+                if (launched) return@Surface
+                launched = true
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onClick()
+                // Replay the full burst from the click itself, then
+                // let the tile's press feedback read before moving on
+                // (outgoing Home stays visible through the screen
+                // transition, so the ring finishes there).
+                burstTick += 1
+                scope.launch {
+                    delay(150)
+                    onClick()
+                }
             },
             interactionSource = interaction,
             shape = RoundedCornerShape(28.dp),
