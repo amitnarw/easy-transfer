@@ -1216,6 +1216,82 @@ transfer (11 B accepted through the prompt, saved to
 Downloads\EasyTransfer, history row written). Test received file,
 test history entries and test queue file removed afterwards.
 
+## Desktop layout pass (2026-12-17)
+
+The Android-look port reused the phone geometry verbatim: `.et-shell`
+was capped at 520px inside a 900x640 window, so the desktop app showed
+a centered phone-width column with stacked SEND/RECEIVE cards and
+Android touch wording ("tap a device"). A first pass only widened
+that column (larger tiles, side-by-side cards, per-screen max-widths);
+the owner rejected it as "still a phone UI enlarged" and flagged that
+Settings still exposed Advanced tools, which Android round 5 hides.
+Rebuilt as a genuinely desktop-native structure with a restrained
+Nothing-OS look:
+
+- **Window:** default 1120x760, centered, minWidth 860, minHeight 600
+  (`tauri.conf.json`).
+- **Desktop shell (>= 820px):** a persistent 232px glass sidebar sits
+  left of the main pane — brand lockup (logo + Doto wordmark), Home /
+  History nav, then pinned at the bottom a "This device" block (ready
+  dot + Ready for files / Not receiving, alias, destination folder)
+  and Settings. The sidebar is the only top-level navigation, so Home,
+  History and Settings lose their Back chips; Back chips remain only
+  on task screens (Choose device, Other ways, Far away, Sending,
+  Advanced tools). The status toast moves from top-center to
+  bottom-right of the window. Below 820px the sidebar and desktop-only
+  elements are hidden and the original 520px phone layout (header
+  chips, Back chips, stacked cards) is unchanged.
+- **Restrained Nothing-OS:** palette, glass surfaces, dot grid, bloom,
+  red accent, Geist/Doto and glass dialogs are kept; Doto is used
+  sparingly (sidebar wordmark, 36px SEND/RECEIVE, flow titles, Done,
+  ring percents). Rings stay compact (156px home motif, 230px flows),
+  buttons drop to 44px desktop height, body text 14–15px, spacing
+  tighter; no full-height hero cards.
+- **Home hub:** pane header "Transfer files", compact SEND + RECEIVE
+  tiles side by side (264px tall, 36px Doto words; RECEIVE carries a
+  wide-only ready-status pill), and a "Recent transfers" card below
+  listing the last 4 history entries (View all → History; received
+  rows open the folder; compact empty state when history is empty).
+- **Flow screens (Sending, Waiting/Receiving, Other ways, Far away):**
+  two-column layout — device panel + destination/badge on the left,
+  ring + status + action on the right, vertically centred in the pane.
+  Done / receive-done shows the dot-ring hero left and summary card +
+  horizontal actions right; "Didn't finish" uses the same split.
+- **Choose device:** two columns when files are queued — files card
+  left (list scrolls inside the card height), nearby devices right
+  (two-column peer grid from 1280px); "Other ways to connect" is an
+  auto-width button under the left column.
+- **Other ways / Far away:** Far-away card beside the hotspot-direct
+  card; Far away shows the one-time setup card when no signaling URL
+  is set, otherwise two side-by-side cards (Receive / Send from far
+  away).
+- **History:** pane header with Clear history on the right; entries
+  sit in one list card and, from 1040px, lay out as a table with
+  aligned Name / Device / Size / When columns plus direction and
+  failure state. Empty state is a compact glass panel.
+- **Settings:** main-pane page with Appearance and Files as grouped
+  glass cards (same grouping hidden on the narrow phone layout).
+  Advanced tools is removed from Settings (matching Android round 5);
+  it is reachable only from Far away ("Open one-time setup" / "Open
+  Advanced tools"), and its Back chip returns to Far away. The
+  fallback error copy now matches Android ("Something went wrong. Try
+  again."), with details still in the log/Advanced console.
+- **Advanced tools:** unchanged functionality, cards split into two
+  balanced columns from 1100px.
+
+Verified: `npm run build` PASS; headless-Chrome CDP screenshots of the
+production bundle with mocked IPC (Light + Dark): Home with history /
+empty history, Choose device (3 files, 18 files, 4 peers at 1440px),
+Sending, Done, Send failed, Waiting for files (not ready + ready),
+Receiving, Receive done, Receive failed, Other ways, Far away
+(unconfigured + signaling set), Advanced tools (Light/Dark), History
+with entries and empty, Settings; 860x600 minimum window (Home,
+Choose device, Sending, Receive) and 760x640 narrow fallback (Home,
+Choose device, Sending, Done, Receive, History, Settings, Advanced
+tools) confirming the phone layout is untouched. `tauri build
+--no-bundle` PASS after closing the previously running EasyTransfer
+app that had been locking `target/release/easy-transfer-desktop.exe`.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,

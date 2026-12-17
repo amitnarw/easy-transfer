@@ -119,12 +119,14 @@ export function HomeTile({
   sub,
   icon,
   filled,
+  status,
   onClick,
 }: {
   title: string;
   sub: string;
   icon: IconKind;
   filled?: boolean;
+  status?: { label: string; on: boolean };
   onClick: () => void;
 }) {
   const [burst, setBurst] = useState(0);
@@ -183,6 +185,12 @@ export function HomeTile({
       <span className="et-tile-icon">
         <EtIcon kind={icon} size={34} />
       </span>
+      {status && (
+        <span className="et-tile-status">
+          <span className={`et-tile-status-dot${status.on ? " on" : ""}`} />
+          {status.label}
+        </span>
+      )}
       <span className="et-tile-bottom">
         <span className="et-tile-word">{title}</span>
         <span className="et-tile-sub">{sub}</span>

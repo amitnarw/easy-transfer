@@ -1604,6 +1604,1051 @@ input:focus-visible {
   align-items: flex-start;
 }
 
+/* ---------- Desktop shell / pane primitives ----------
+   Shared markup for the desktop shell. Everything new is hidden or
+   styled as the phone layout below 820px, then opened up in the wide
+   block beneath. */
+.et-main {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.et-sidebar {
+  display: none;
+}
+.et-home-head {
+  margin-bottom: 20px;
+}
+.et-pane-head {
+  display: none;
+  align-items: center;
+  gap: 16px;
+  flex: none;
+}
+.et-pane-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.et-pane-title {
+  margin: 0;
+  font-family: var(--geist);
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  color: var(--on-surface);
+}
+.et-pane-sub {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+}
+
+/* Home: tile status pill + recent transfers (wide only). */
+.et-tile-status {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  z-index: 2;
+  display: none;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0.7px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+.et-tile-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--outline);
+  flex: none;
+}
+.et-tile-status-dot.on {
+  background: var(--red);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 16%, transparent);
+}
+.et-home-recent {
+  display: none;
+}
+.et-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.et-section-title {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: var(--on-surface);
+}
+.et-section-head .et-text-btn {
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.et-recent-list {
+  border-radius: 20px;
+}
+.et-recent-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 16px;
+  text-align: left;
+  color: var(--on-surface);
+  cursor: default;
+  border-bottom: 1px solid var(--divider-soft);
+  transition: background 140ms ease;
+}
+.et-recent-row:not(:disabled) {
+  cursor: pointer;
+}
+.et-recent-row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--on-surface) 5%, transparent);
+}
+.et-recent-row:last-child {
+  border-bottom: none;
+}
+.et-recent-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--surface-variant) 85%, transparent);
+  flex: none;
+}
+.et-recent-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.et-recent-text strong {
+  font-size: 14px;
+  line-height: 19px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.et-recent-text > span {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.et-recent-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 20px;
+}
+.et-recent-empty-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.et-recent-empty-text strong {
+  font-size: 14px;
+  line-height: 19px;
+  font-weight: 600;
+}
+.et-recent-empty-text span {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+/* Flow screens (sending / receiving): single column on phone widths. */
+.et-flow-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: none;
+}
+.et-back-slot {
+  display: flex;
+  margin-bottom: 2px;
+}
+.et-flow-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+.et-flow-sub {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--on-surface-variant);
+}
+.et-flow-note {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+  text-align: center;
+}
+.et-flow-grid {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 20px;
+}
+.et-flow-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  min-height: 0;
+}
+.et-flow-side {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.et-flow-side .et-ring-zone {
+  flex: 1;
+  width: 100%;
+}
+
+/* Done / Didn't finish: stacked on phone widths. */
+.et-done-wide {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.et-done-wide .et-done-center {
+  flex: 1;
+  justify-content: center;
+}
+.et-done-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.et-done-side > .et-flow-sub {
+  text-align: center;
+}
+.et-done-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+}
+.et-done-actions .et-btn {
+  width: 100%;
+}
+.et-state-wide {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.et-state-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+}
+.et-state-main .et-destination {
+  text-align: left;
+  margin-top: 8px;
+}
+.et-state-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Choose device: files card + connections. */
+.et-device-body.has-files .et-nearby-scroll {
+  margin: 0;
+}
+
+/* Other ways / Far away: stacked on phone widths, cards on desktop. */
+.et-two-col {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.et-two-col-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.et-hotspot-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 18px 20px;
+  border-radius: 24px;
+}
+.et-hotspot-panel .et-qr {
+  margin-left: 0;
+}
+.et-far-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.et-far-card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 18px 20px;
+  border-radius: 24px;
+}
+.et-far-card .et-qr {
+  margin-left: 0;
+}
+.et-far-setup {
+  max-width: 620px;
+}
+
+/* History: list card + desktop columns. */
+.et-history-table-head {
+  display: none;
+}
+.et-history-list {
+  display: flex;
+  flex-direction: column;
+}
+.et-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.et-h-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.et-h-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.et-h-title strong {
+  font-size: 16px;
+  line-height: 21px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.et-h-files {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.et-h-peer,
+.et-h-size,
+.et-h-when {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+.et-h-peer {
+  padding-left: 34px;
+}
+.et-h-dir {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--on-surface-variant);
+}
+.et-h-fail {
+  color: var(--error);
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.et-empty-panel {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 22px;
+  max-width: 540px;
+}
+.et-empty-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--surface-variant) 85%, transparent);
+  flex: none;
+}
+.et-empty-panel strong {
+  display: block;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.et-empty-panel p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+}
+
+/* Settings: plain stack on phone widths, grouped cards on desktop. */
+.et-settings-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+  padding-top: 28px;
+  max-width: 640px;
+}
+.et-settings-group.glass {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.et-settings-group.glass::before {
+  display: none;
+}
+
+/* Advanced console: column wrappers shared by both layouts. */
+.et-adv-cols {
+  display: flex;
+  flex-direction: column;
+}
+.et-adv-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.et-adv-col > .card:first-child {
+  margin-top: 0;
+}
+
+/* ---------- Desktop window layout (wide) ----------
+   >= 820px wide (the Tauri window's min width is 860px): a persistent
+   sidebar + main pane replace the phone's stacked pages. Below 820px
+   the single 520px column above is untouched. */
+@media (min-width: 820px) {
+  .et-narrow-only {
+    display: none !important;
+  }
+  .et-shell {
+    max-width: none;
+    padding: 0;
+    flex-direction: row;
+  }
+  .et-main {
+    padding: 24px 36px 28px;
+    overflow: hidden;
+  }
+  .et-main > .et-screen {
+    width: 100%;
+    max-width: 920px;
+  }
+  .et-shell[data-screen="sending"] .et-screen,
+  .et-shell[data-screen="receive"] .et-screen,
+  .et-shell[data-screen="otherways"] .et-screen,
+  .et-shell[data-screen="far"] .et-screen {
+    max-width: 900px;
+  }
+  .et-shell[data-screen="history"] .et-screen {
+    max-width: 960px;
+  }
+  .et-shell[data-screen="settings"] .et-screen {
+    max-width: 760px;
+  }
+  .et-shell[data-screen="advanced"] .et-screen {
+    max-width: 1180px;
+  }
+
+  /* Desktop button density (dialogs keep their own 56px actions). */
+  .et-btn {
+    height: 44px;
+    border-radius: 14px;
+    padding: 0 20px;
+    font-size: 14px;
+  }
+  .et-btn.small {
+    height: 36px;
+    padding: 0 14px;
+    font-size: 13px;
+    border-radius: 12px;
+  }
+
+  /* Sidebar */
+  .et-sidebar {
+    display: flex;
+    flex-direction: column;
+    width: 232px;
+    flex: none;
+    padding: 24px 14px 18px;
+    background: color-mix(in srgb, var(--glass) 88%, transparent);
+    border-right: 1px solid var(--glass-border);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+  }
+  .et-sidebar-brand {
+    display: flex;
+    align-items: center;
+    padding: 2px 8px 22px;
+  }
+  .et-sidebar-brand .et-logo {
+    margin-right: 10px;
+  }
+  .et-sidebar-brand .et-wordmark {
+    font-size: 18px;
+  }
+  .et-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .et-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 14px;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--on-surface-variant);
+    text-align: left;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .et-nav-item:hover {
+    background: color-mix(in srgb, var(--on-surface) 7%, transparent);
+    color: var(--on-surface);
+  }
+  .et-nav-item.active {
+    background: var(--primary);
+    color: var(--on-primary);
+    font-weight: 600;
+  }
+  .et-nav-item:focus-visible {
+    outline: 2px solid var(--on-surface);
+    outline-offset: 2px;
+  }
+  .et-sidebar-spacer {
+    flex: 1;
+    min-height: 16px;
+  }
+  .et-side-device {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 12px;
+    margin-bottom: 10px;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--on-surface) 5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--on-surface) 10%, transparent);
+  }
+  .et-side-state {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 10px;
+    line-height: 14px;
+    letter-spacing: 0.7px;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: var(--on-surface-variant);
+  }
+  .et-ready-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--outline);
+    flex: none;
+  }
+  .et-ready-dot.on {
+    background: var(--red);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 16%, transparent);
+  }
+  .et-side-alias {
+    font-size: 14px;
+    line-height: 19px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .et-side-path {
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--on-surface-variant);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .et-nav-foot {
+    margin-top: 2px;
+  }
+
+  /* Pane headers */
+  .et-pane-head {
+    display: flex;
+  }
+  .et-pinned-head {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .et-pinned-head > .et-gap-8,
+  .et-pinned-head > .et-gap-12 {
+    display: none;
+  }
+  .et-shell[data-screen="advanced"] .et-pinned-head .et-small {
+    margin-left: 2px;
+  }
+
+  /* Home hub: compact tiles + recent transfers */
+  .et-shell[data-screen="home"] .et-home-screen {
+    max-width: 920px;
+    overflow-y: auto;
+    padding-right: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--outline) transparent;
+  }
+  .et-shell[data-screen="home"] .et-pane-head {
+    margin-bottom: 18px;
+  }
+  .et-home-tiles {
+    flex: none;
+    flex-direction: row;
+    gap: 16px;
+    width: 100%;
+    height: 264px;
+    max-height: none;
+    margin: 0;
+  }
+  .et-tile {
+    padding: 22px 24px;
+    border-radius: 24px;
+  }
+  .et-tile-ring {
+    width: 156px;
+    height: 156px;
+    top: 48%;
+  }
+  .et-tile-word {
+    font-size: 36px;
+    line-height: 40px;
+  }
+  .et-tile-sub {
+    font-size: 14px;
+    line-height: 19px;
+  }
+  .et-tile-status {
+    display: inline-flex;
+    top: 22px;
+    right: 22px;
+  }
+  .et-tile-burst i {
+    animation-name: etBurstWide;
+  }
+  .et-home-recent {
+    display: block;
+    margin-top: 26px;
+  }
+
+  /* Choose device: files card left, nearby devices right. */
+  .et-shell[data-screen="device"] .et-device-body {
+    margin-top: 16px;
+  }
+  .et-shell[data-screen="device"] .et-device-body.has-files {
+    display: grid;
+    grid-template-columns: clamp(250px, 40%, 360px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 24px;
+    align-items: stretch;
+  }
+  .et-shell[data-screen="device"] .et-device-body.has-files .et-files-card {
+    align-self: start;
+    max-height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .et-shell[data-screen="device"] .et-device-body.has-files .et-files-head {
+    flex: none;
+  }
+  .et-shell[data-screen="device"] .et-device-body.has-files .et-files-list {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+  .et-shell[data-screen="device"] .et-nearby-scroll {
+    margin: 0;
+  }
+  .et-shell[data-screen="device"] .et-nearby {
+    margin: 0;
+  }
+  .et-shell[data-screen="device"] .et-empty-device {
+    padding: 4px 0;
+  }
+  .et-shell[data-screen="device"] .et-empty-device .et-btn.full {
+    width: auto;
+    min-width: 180px;
+  }
+  .et-shell[data-screen="device"] .et-screen > .et-btn.full {
+    width: auto;
+    min-width: 220px;
+    padding: 0 24px;
+    align-self: flex-start;
+  }
+
+  /* Flow screens: two columns (link/destination left, ring/action right) */
+  .et-flow-head {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 12px;
+  }
+  .et-flow-heading {
+    gap: 6px;
+  }
+  .et-flow-sub {
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .et-flow-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+    gap: 32px;
+    align-items: center;
+    align-content: center;
+    margin-top: 8px;
+  }
+  .et-flow-main {
+    gap: 16px;
+  }
+  .et-flow-side {
+    align-items: center;
+    gap: 14px;
+  }
+  .et-flow-side .et-ring-zone {
+    flex: none;
+    width: 100%;
+    min-height: 252px;
+    padding: 0;
+  }
+  .et-flow-side .et-btn.full {
+    width: auto;
+    min-width: 220px;
+  }
+
+  /* Done / Didn't finish: hero left, summary + actions right */
+  .et-done-wide {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 32px;
+    width: 100%;
+    padding: 8px 0 24px;
+  }
+  .et-done-wide .et-done-center {
+    flex: none;
+    justify-content: center;
+  }
+  .et-done-side {
+    gap: 16px;
+    align-items: stretch;
+    max-width: 400px;
+  }
+  .et-done-side > .et-flow-sub {
+    text-align: left;
+  }
+  .et-done-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 6px;
+  }
+  .et-done-actions .et-btn {
+    width: auto;
+    min-width: 132px;
+    padding: 0 22px;
+  }
+  .et-state-wide {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 32px;
+    width: 100%;
+    padding-bottom: 24px;
+  }
+  .et-state-main {
+    flex: none;
+    align-items: flex-start;
+    justify-content: center;
+    text-align: left;
+    gap: 10px;
+  }
+  .et-state-main .et-destination {
+    margin-top: 12px;
+  }
+  .et-state-side {
+    align-items: flex-start;
+  }
+
+  /* Other ways / Far away: side-by-side cards */
+  .et-two-col {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .et-hotspot-panel .et-btn.full,
+  .et-two-col-col .et-btn.full {
+    width: auto;
+    min-width: 220px;
+    align-self: flex-start;
+  }
+  .et-far-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  .et-far-card .et-btn.full {
+    width: auto;
+    min-width: 220px;
+    align-self: flex-start;
+  }
+
+  /* History: one list card; table columns arrive at >= 1000px */
+  .et-history-body {
+    padding-bottom: 8px;
+  }
+  .et-history-list {
+    background-color: var(--glass);
+    border: 1px solid var(--glass-border);
+    border-radius: 22px;
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+  .et-history-list .et-gap-12 {
+    display: none;
+  }
+  .et-history-list .et-stagger:not(:last-child) {
+    border-bottom: 1px solid var(--divider-soft);
+  }
+  .et-shell[data-screen="history"] .et-history-row {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .et-shell[data-screen="history"] .et-history-row::before {
+    display: none;
+  }
+  .et-shell[data-screen="history"] .et-history-row:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--on-surface) 5%, transparent);
+  }
+
+  /* Settings: grouped cards */
+  .et-shell[data-screen="settings"] .et-settings-groups {
+    padding-top: 24px;
+    gap: 20px;
+  }
+  .et-settings-group.glass {
+    padding: 18px 20px 20px;
+    border-radius: 24px;
+    background-color: var(--glass);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+  .et-settings-group.glass::before {
+    display: block;
+  }
+  .et-settings-group .et-settings-label {
+    margin-bottom: 12px;
+  }
+  .et-settings-group .et-settings-row {
+    padding: 14px 0 4px;
+  }
+  .et-settings-group .et-settings-row-wrap:last-child::after {
+    display: none;
+  }
+  .et-shell[data-screen="settings"] .et-segment,
+  .et-shell[data-screen="advanced"] .et-segment {
+    max-width: 420px;
+  }
+
+  /* Advanced console */
+  .et-adv {
+    padding-top: 8px;
+  }
+
+  /* Status toast sits bottom-right of the window */
+  .et-status {
+    top: auto;
+    bottom: 24px;
+    left: auto;
+    right: 28px;
+    transform: none;
+    width: auto;
+    max-width: 380px;
+  }
+}
+
+/* History table columns once the pane is wide enough. */
+@media (min-width: 1040px) {
+  .et-history-table-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 150px 68px 124px 108px;
+    gap: 12px;
+    align-items: center;
+    padding: 0 16px 8px;
+    font-size: 11px;
+    line-height: 14px;
+    letter-spacing: 0.9px;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: var(--on-surface-variant);
+  }
+  .et-shell[data-screen="history"] .et-history-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 150px 68px 124px 108px;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: nowrap;
+    padding: 12px 16px;
+  }
+  .et-shell[data-screen="history"] .et-h-name {
+    flex: none;
+    gap: 10px;
+  }
+  .et-shell[data-screen="history"] .et-h-title strong {
+    font-size: 14px;
+    line-height: 19px;
+  }
+  .et-shell[data-screen="history"] .et-h-files {
+    font-size: 11px;
+    line-height: 15px;
+  }
+  .et-shell[data-screen="history"] .et-h-peer,
+  .et-shell[data-screen="history"] .et-h-size,
+  .et-shell[data-screen="history"] .et-h-when {
+    padding-left: 0;
+    font-size: 13px;
+    line-height: 18px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .et-shell[data-screen="history"] .et-h-dir {
+    margin-left: 0;
+    justify-self: end;
+  }
+}
+
+/* Advanced console: two balanced columns on wide windows. */
+@media (min-width: 1100px) {
+  .et-adv-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .et-adv-col > .card {
+    margin-top: 0;
+    margin-bottom: 16px;
+  }
+  .et-adv-col > .card:last-child {
+    margin-bottom: 0;
+  }
+}
+
+/* Nearby devices: two-column grid once there is room beside files. */
+@media (min-width: 1280px) {
+  .et-shell[data-screen="device"] .et-nearby {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-content: start;
+  }
+  .et-nearby > .et-kicker {
+    grid-column: 1 / -1;
+  }
+  .et-nearby > .et-gap-8,
+  .et-nearby .et-stagger > .et-gap-12 {
+    display: none;
+  }
+  .et-nearby .et-stagger {
+    min-width: 0;
+  }
+  .et-nearby .et-device-card {
+    height: 100%;
+  }
+}
+
+@keyframes etBurstWide {
+  0% {
+    opacity: 0.55;
+    transform: rotate(var(--a)) translateY(0) scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateY(-92px) scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
