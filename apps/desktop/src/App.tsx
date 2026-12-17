@@ -1625,7 +1625,9 @@ export default function App() {
   const mergedPeers = [
     ...peers,
     ...recentPeers.filter((r) => !peers.some((p) => peerKey(p) === peerKey(r))),
-  ];
+  ].filter(
+    (p) => (p.alias || "").trim().toLowerCase() !== (alias || "").trim().toLowerCase(),
+  );
 
   const appearanceRow = (
     <SegmentedPick

@@ -394,6 +394,10 @@ details summary {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+.et-screen-title.et-center {
+  width: 100%;
+  text-align: center;
+}
 .et-screen-title.geist {
   font-family: var(--geist);
   font-weight: 600;

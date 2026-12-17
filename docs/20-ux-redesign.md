@@ -1155,6 +1155,67 @@ zero, keeps the tile in its pressed scale for 150ms, then
 navigates while the ring finishes during the outgoing screen
 transition. Holds keep their press-in animation.
 
+## Desktop Android-look port (2026-12-17)
+
+Owner asked for the desktop UI to match the Android app. The
+desktop React frontend now uses the same Nothing-OS design system
+(backend/Tauri commands, history store, discovery, WAN and hotspot
+logic are unchanged):
+
+- **Fonts + palette + backdrop:** bundled Geist + Doto variable
+  fonts (`apps/desktop/public/fonts`), Light/Dark tokens matched to
+  the Android schemes (warm off-white / pure black, ink primary,
+  red `#D71921` accent used sparingly), fixed 32dp dot grid with
+  drifting red/warm ambient bloom, soft two-layer shadows and
+  frosted glass surfaces (button-style BackChip has border only,
+  no shadow).
+- **Home + flow:** centered phone-width column inside the 900x640
+  window. Header logo/wordmark with History + Settings chips;
+  full-height SEND/RECEIVE tiles with Doto words, dotted ring
+  motif, press scale, click dot-ring burst and 150ms feedback hold.
+  SEND opens the native Windows picker when nothing is queued, then
+  Choose device.
+- **Choose device:** frosted Files-to-send card (type glyph, name,
+  uppercase size, count/total header, inner scroll), centered
+  Nearby devices list with SearchPulse empty state and Look again,
+  pinned Other ways to connect button; own alias filtered out.
+- **Transfer screens:** Sending/Receiving/Waiting with Doto titles,
+  frosted DeviceArt card (laptop/phone outlines + animated dotted
+  Wi-Fi beacon and travelling dot waves), 48-dot GlyphRing with
+  Doto percent, Stop sending, DestinationBadge; Done with the
+  canvas DoneHero (sealing ring, dot-matrix check, halo, ripple +
+  particle burst), per-letter Done word, file/destination chip and
+  bottom actions; Didn't finish with Try again / Home.
+- **History:** top-right Clear history text button (only when
+  entries exist) opening a borderless frosted glass confirm dialog
+  over a blurred scrim; glass row cards with type glyph, direction
+  glyph, failed sub in error red, received rows open the folder.
+- **Settings:** same cohesive fixed rhythm as Android (28px after
+  subtitle, 36px between groups, 12px label gap, 20px rows):
+  Appearance segmented pill (System/Light/Dark), Files row
+  ("Files go to" opens the folder picker), plus a Tools group with
+  "Advanced tools" so the desktop-only console stays reachable.
+- **Other ways / Far away / Advanced:** Other ways has the Far away
+  card and Windows hotspot controls + QR; Far away has QR pairing,
+  direct receive/stop, progress card and Advanced links; Advanced
+  tools holds the existing full console restyled into glass cards,
+  Android inputs/buttons and the segmented appearance picker.
+- **Desktop-only differences kept on purpose:** native Windows file
+  picker before Choose device; Settings Tools group for Advanced
+  tools (desktop WAN/port/log/hash controls need a route); Windows
+  Mobile Hotspot controls; prepare prompt uses the glass dialog
+  shell (borderless frosted card over blurred backdrop).
+
+Verified 2026-12-17 on Windows (production `npm run build` +
+`tauri build --no-bundle` PASS, CDP screenshots Light + Dark):
+Home, Settings (Light/Dark), History rows + Clear button, Waiting
+for files, Choose device with queued file and self filtered, Other
+ways, Far away, Sending in progress, Didn't finish, glass prepare
+prompt, and Done hero from an end-to-end loopback CLI -> desktop
+transfer (11 B accepted through the prompt, saved to
+Downloads\EasyTransfer, history row written). Test received file,
+test history entries and test queue file removed afterwards.
+
 ## Still to do
 
 - Live first-time-user test with no help (same Wi-Fi send,
